@@ -111,5 +111,8 @@ gha-creds-*.json
 *.pcap
 *.pcapng
 
+# pprof
+*.pprof
+
 !pkg/cryptutil/testdata/*
 junit.xml
