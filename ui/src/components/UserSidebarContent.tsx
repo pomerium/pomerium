@@ -1,3 +1,4 @@
+import BadgeOutlined from "@mui/icons-material/BadgeOutlined";
 import Devices from "@mui/icons-material/Devices";
 import List from "@mui/material/List";
 import ListItemButton from "@mui/material/ListItemButton";
@@ -6,7 +7,6 @@ import ListItemText from "@mui/material/ListItemText";
 import type { ReactNode } from "react";
 import { use } from "react";
 import Link from "react-feather/dist/icons/link";
-import Lock from "react-feather/dist/icons/lock";
 import User from "react-feather/dist/icons/user";
 import Users from "react-feather/dist/icons/users";
 
@@ -41,8 +41,8 @@ const baseSectionList: Subpage[] = [
     pathname: "/.pomerium/routes",
   },
   {
-    title: "Client Bindings",
-    icon: <Lock />,
+    title: "Sessions",
+    icon: <BadgeOutlined />,
     pathname: "/.pomerium/session_binding_info",
   },
 ];
