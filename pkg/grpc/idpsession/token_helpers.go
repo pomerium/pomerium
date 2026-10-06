@@ -1,10 +1,11 @@
 package idpsession
 
 import (
-	"github.com/go-jose/go-jose/v3/jwt"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"golang.org/x/oauth2"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
@@ -16,12 +17,8 @@ func ParseIDToken(idToken string) (*IDToken, error) {
 		return nil, nil
 	}
 
-	token, err := jwt.ParseSigned(idToken)
-	if err != nil {
-		return nil, err
-	}
 	var claims jwt.Claims
-	if err := token.UnsafeClaimsWithoutVerification(&claims); err != nil {
+	if err := cryptutil.UnverifiedClaims(idToken, cryptutil.IDTokenAlgorithms, &claims); err != nil {
 		return nil, err
 	}
 	return &IDToken{
