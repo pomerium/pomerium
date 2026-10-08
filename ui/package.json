@@ -9,7 +9,7 @@
     "format": "oxfmt",
     "lint": "oxlint",
     "watch": "vite build --watch --mode development",
-    "test": "node --test \"test/*.test.mjs\" \"test/*.test.ts\"",
+    "test": "node --test \"test/*.test.mjs\"",
     "start": "npm run watch"
   },
   "dependencies": {

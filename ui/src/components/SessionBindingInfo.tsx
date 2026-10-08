@@ -18,8 +18,8 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Fragment, useState } from "react";
 
+import { groupIdpSess, sortIdpSessGroups } from "../lib/bindings";
 import type { IDPSessionData, SessionBindingData, SessionBindingInfoPageData } from "../types";
-import { groupIdpSess, sortIdpSessGroups } from "./bindings";
 import Section from "./Section";
 import SidebarPage from "./SidebarPage";
 import SmallTooltip from "./Tooltips";
