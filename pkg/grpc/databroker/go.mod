@@ -1,6 +1,6 @@
 module github.com/pomerium/pomerium/pkg/grpc/databroker
 
-go 1.26.9
+go 1.27.4
 
 require (
 	github.com/google/go-cmp v0.7.0
