@@ -26,6 +26,7 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/ipc"
+	"github.com/pomerium/pomerium/pkg/netutil"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 	slicesutil "github.com/pomerium/pomerium/pkg/slices"
 )
@@ -181,7 +182,7 @@ func (srv *Server) probeExtensionHealth(ctx context.Context, configuredExtension
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			info, err := srv.envoyDynamicExtStatus(ctx)
+			info, err := envoyDynamicExtStatus(ctx, srv.process.Load().adminAddress)
 			if err != nil {
 				health.ReportError(health.EnvoyDynamicExtensions, fmt.Errorf("failed to check extension status : %w", err))
 			} else {
@@ -199,11 +200,7 @@ func (srv *Server) probeExtensionHealth(ctx context.Context, configuredExtension
 	}
 }
 
-func (srv *Server) envoyDynamicExtStatus(ctx context.Context) (*extensionStatusInfo, error) {
-	srv.mu.Lock()
-	adminAddress := srv.adminAddress
-	srv.mu.Unlock()
-
+func envoyDynamicExtStatus(ctx context.Context, adminAddress netutil.InternalAddress) (*extensionStatusInfo, error) {
 	u := &url.URL{
 		Scheme: "http",
 		Host:   "unix",
