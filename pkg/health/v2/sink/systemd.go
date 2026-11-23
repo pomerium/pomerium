@@ -2,6 +2,7 @@ package sink
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/pkg/contextutil"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -22,8 +24,15 @@ const (
 	sdNotifyStatusMaxLen = 80
 )
 
+// TODO : bad comments
 type SystemdOptions struct {
+	// configures the interval at which WATHCDOG=1 is expected to be sent to systemd
 	WatchdogInterval time.Duration
+	// configures the allowed amount of time for STOPPING=1 one to complete in systemd
+	StopGracePeriod time.Duration
+
+	// configures how often to check whether the graceful shutdown is progressing cleanly.
+	StopExtendProbe time.Duration
 }
 
 // Systemd writes nothing to the socket while it is disabled. When it is enabled
@@ -35,19 +44,16 @@ type Systemd struct {
 	conn     io.WriteCloser
 	log      zerolog.Logger
 
-	latest       *pendingSnapshot
-	reportedInit bool
-	lastStatus   string
-	statusSent   bool
+	latest     *pendingSnapshot
+	lastStatus string
+	statusSent bool
+
+	reportedInit     bool
+	reportedShutdown bool
 
 	stopping sync.Once
 	done     chan struct{}
 }
-
-// conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: opts.Addr, Net: "unixgram"})
-// if err != nil {
-// 	return nil, err
-// }
 
 var _ healthv2.HealthSink = (*Systemd)(nil)
 
@@ -83,10 +89,14 @@ func (s *Systemd) Notify(snap healthv2.Snapshot) {
 // or its retry has given up. Safe to call concurrently with Notify.
 func (s *Systemd) Shutdown(ctx context.Context) {
 	s.stopping.Do(func() {
-		cause := context.Cause(ctx)
-		ctx = log.Ctx(ctx).With().Str("component", "sd_notify").Logger().WithContext(context.WithoutCancel(ctx))
-		log.Ctx(ctx).Info().Err(cause).Msg("shutting down")
-		s.sendWithRetry(ctx, sdNotifyStopping)
+		if cause := context.Cause(ctx); cause != nil && !errors.Is(contextutil.ErrShutdown, cause) {
+			s.log.Error().Err(cause).Msg("shutting down")
+		} else {
+			s.log.Info().Msg("shutting down")
+		}
+		s.sendWithRetry(context.WithoutCancel(ctx), sdNotifyStopping)
+		s.reportedShutdown = true
+		go s.runGracefulShutdownHook()
 	})
 }
 
@@ -98,13 +108,13 @@ func (s *Systemd) processSnapshots() {
 		case <-s.latest.signal:
 			// it is ok to block inside this function since we're not
 			// in the Notify hot-path.
-			s.sendUpdate(s.latest.load())
+			s.sendStatusUpdate(s.latest.load())
 		}
 	}
 }
 
-func (s *Systemd) sendUpdate(snap healthv2.Snapshot) {
-	if !s.reportedInit {
+func (s *Systemd) sendStatusUpdate(snap healthv2.Snapshot) {
+	if !s.reportedInit && !s.reportedShutdown {
 		initialized, reason := snap.InitializedAndReason()
 		switch {
 		case !initialized && reason != "":
@@ -125,7 +135,7 @@ func (s *Systemd) sendUpdate(snap healthv2.Snapshot) {
 	case reason == "":
 		s.setStatus("Error")
 	default:
-		s.setStatus("Error : " + reason)
+		s.setStatus("Error: " + reason)
 	}
 }
 
@@ -158,6 +168,44 @@ func (s *Systemd) runWatchdog() {
 				s.send(sdNotifyWatchdog)
 			} else {
 				s.log.Warn().Time("last-poll", s.progress.LastPoll()).Msg("health manager stalled, skipping watchdog heartbeat")
+			}
+		}
+	}
+}
+
+func (s *Systemd) gracefulShutdownDeadline() time.Duration {
+	if s.StopGracePeriod == 0 {
+		return time.Second * 600
+	}
+	return s.StopGracePeriod
+}
+
+func (s *Systemd) stopProbeDuration() time.Duration {
+	if s.StopExtendProbe == 0 {
+		return time.Second * 30
+	}
+	return s.StopExtendProbe
+}
+
+// Extends the `TimeoutStopSec` of the systemd service while graceful shutdown completes.
+// The default TimeoutStopSec seems to be distribution specific, on Ubuntu 26.04 it is 1m30s.
+func (s *Systemd) runGracefulShutdownHook() {
+	interval := s.stopProbeDuration()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	deadline := s.gracefulShutdownDeadline()
+	for {
+		select {
+		case <-time.After(deadline):
+			return
+		case <-s.done:
+			return
+		case <-t.C:
+			snap := s.latest.load()
+			// with the Ubuntu defaults & our defaults, this would tolerate ~3 unhealthy probes during graceful
+			// shutdown which feels reasonable.
+			if snap.Healthy() {
+				s.send(fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", interval.Milliseconds()))
 			}
 		}
 	}

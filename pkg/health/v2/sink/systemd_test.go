@@ -132,7 +132,7 @@ func TestSystemdNotifications(t *testing.T) {
 			"STATUS=Initialization error : Proxy/b",
 			"READY=1",
 			"STATUS=",
-			"STATUS=Error : Proxy/b: databroker not available",
+			"STATUS=Error: Proxy/b: databroker not available",
 		), wc.read())
 	}, time.Millisecond*20, time.Millisecond)
 
@@ -149,7 +149,7 @@ func TestSystemdNotifications(t *testing.T) {
 			"STATUS=Initialization error : Proxy/b",
 			"READY=1",
 			"STATUS=",
-			"STATUS=Error : Proxy/b: databroker not available",
+			"STATUS=Error: Proxy/b: databroker not available",
 			"STATUS=",
 		), wc.read())
 	}, time.Millisecond*20, time.Millisecond)
@@ -161,7 +161,7 @@ func TestSystemdNotifications(t *testing.T) {
 			"STATUS=Initialization error : Proxy/b",
 			"READY=1",
 			"STATUS=",
-			"STATUS=Error : Proxy/b: databroker not available",
+			"STATUS=Error: Proxy/b: databroker not available",
 			"STATUS=",
 			"STOPPING=1",
 		), wc.read())
@@ -171,6 +171,7 @@ func TestSystemdNotifications(t *testing.T) {
 func TestSystemdWatchdog(t *testing.T) {
 	t.Parallel()
 
+	// watchdog detects stalls
 	synctest.Test(t, func(t *testing.T) {
 		const interval = time.Second
 
@@ -228,82 +229,105 @@ func TestSystemdWatchdog(t *testing.T) {
 		), wc.read())
 	})
 
-	// TODO : shutdown edge case tests
-}
+	// watchdog continues during shutdown
+	synctest.Test(t, func(t *testing.T) {
+		wc := &fakeWriteCloser{
+			buf: bytes.NewBuffer([]byte{}),
+		}
+		interval := time.Second
+		var stalled atomic.Bool
+		clockWithStall := fakeProgress(func() time.Time {
+			if stalled.Load() {
+				return time.Time{}
+			}
+			return time.Now()
+		})
+		sink := NewSystemd(wc, clockWithStall, SystemdOptions{WatchdogInterval: interval})
+		defer sink.stop()
+		sink.Run()
 
-// type fakeNotifyConn struct {
-// 	mu       sync.Mutex
-// 	failOn   string
-// 	failures int
-// 	msgs     []string
-// }
+		sink.Shutdown(t.Context())
+		assert.Equal(t, connMessages(
+			"STOPPING=1",
+		), wc.read())
 
-// func (c *fakeNotifyConn) Write(b []byte) (int, error) {
-// 	c.mu.Lock()
-// 	defer c.mu.Unlock()
-// 	c.msgs = append(c.msgs, string(b))
-// 	if string(b) == c.failOn && c.failures > 0 {
-// 		c.failures--
-// 		return 0, errors.New("write failed")
-// 	}
-// 	return len(b), nil
-// }
+		time.Sleep(3 * interval / 2)
+		synctest.Wait()
+		assert.Equal(t, connMessages(
+			"STOPPING=1",
+			"WATCHDOG=1",
+			"WATCHDOG=1",
+			"WATCHDOG=1",
+		), wc.read())
+	})
 
-// func (c *fakeNotifyConn) Close() error { return nil }
+	// extends TimeoutStopSec when healthy
+	synctest.Test(t, func(t *testing.T) {
+		wc := &fakeWriteCloser{
+			buf: bytes.NewBuffer([]byte{}),
+		}
+		probe := time.Second
+		var stalled atomic.Bool
+		clockWithStall := fakeProgress(func() time.Time {
+			if stalled.Load() {
+				return time.Time{}
+			}
+			return time.Now()
+		})
+		sink := NewSystemd(wc, clockWithStall, SystemdOptions{
+			WatchdogInterval: 2 * probe,
+			StopExtendProbe:  probe,
+		})
+		defer sink.stop()
+		sink.Run()
 
-// func (c *fakeNotifyConn) sent() []string {
-// 	c.mu.Lock()
-// 	defer c.mu.Unlock()
-// 	return slices.Clone(c.msgs)
-// }
+		// offset the probe ticks onto the half-second so they never coincide with watchdog ticks
+		time.Sleep(probe / 2)
+		sink.Shutdown(t.Context())
+		assert.Equal(t, connMessages(
+			"STOPPING=1",
+		), wc.read())
 
-func TestSystemdShutdownSendsStopping(t *testing.T) {
-	// t.Parallel()
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{{
+			Service:     healthv2.ServiceControlPlane,
+			Component:   "envoy",
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condOK(),
+		}}})
 
-	// shutdownCtx, cancel := context.WithCancel(t.Context())
-	// cancel()
+		time.Sleep(2 * probe)
+		synctest.Wait()
+		assert.Equal(t, connMessages(
+			"STOPPING=1",
+			"STATUS=",
+			"WATCHDOG=1",
+			"EXTEND_TIMEOUT_USEC=1000",
+			"WATCHDOG=1",
+			"EXTEND_TIMEOUT_USEC=1000",
+		), wc.read())
 
-	// t.Run("sent", func(t *testing.T) {
-	// 	t.Parallel()
-	// 	conn := &fakeNotifyConn{}
-	// 	sink := newSystemd(conn, fakeProgress(time.Now), SystemdOptions{})
-	// 	sink.Shutdown(shutdownCtx)
-	// 	assert.Equal(t, []string{"STOPPING=1"}, conn.sent())
-	// })
-	// t.Run("retry", func(t *testing.T) {
-	// 	t.Parallel()
-	// 	conn := &fakeNotifyConn{failOn: "STOPPING=1", failures: 1}
-	// 	sink := newSystemd(conn, fakeProgress(time.Now), SystemdOptions{})
-	// 	sink.Shutdown(shutdownCtx)
-	// 	assert.Equal(t, []string{"STOPPING=1", "STOPPING=1"}, conn.sent())
-	// 	assert.Zero(t, conn.failures)
-	// })
-}
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{{
+			Service:     healthv2.ServiceControlPlane,
+			Component:   "envoy",
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condFail("graceful drain failed"),
+		}}})
 
-func TestSystemdWatchdogContinuesAfterShutdown(t *testing.T) {
-	// t.Parallel()
+		time.Sleep(2 * probe)
+		synctest.Wait()
+		assert.Equal(t, connMessages(
+			"STOPPING=1",
+			"STATUS=",
+			"WATCHDOG=1",
+			"EXTEND_TIMEOUT_USEC=1000",
+			"WATCHDOG=1",
+			"EXTEND_TIMEOUT_USEC=1000",
+			"STATUS=Error: ControlPlane/envoy: graceful drain failed",
+			"WATCHDOG=1",
+			"WATCHDOG=1",
+		), wc.read())
 
-	// const interval = 50 * time.Millisecond
-	// addr, conn := listenNotifySocket(t)
-	// m, err := healthv2.NewManager(time.Millisecond, 50*time.Millisecond)
-	// require.NoError(t, err)
-	// m.RegisterEvaluator(newSimpleEvaluator("a"))
-	// sink, err := NewSystemd(m, SystemdOptions{Addr: addr, WatchdogInterval: interval})
-	// require.NoError(t, err)
-	// m.RegisterSink(sink)
-	// shutdownCtx, shutdown := context.WithCancel(t.Context())
-	// context.AfterFunc(shutdownCtx, func() { sink.Shutdown(shutdownCtx) })
-
-	// runManager(t, m)
-	// awaitNotify(t, conn, "WATCHDOG=1", 4*interval)
-
-	// shutdown()
-	// awaitNotify(t, conn, "STOPPING=1", 4*interval)
-	// time.Sleep(2 * interval)
-	// for {
-	// 	if _, err := readNotify(t, conn, time.Millisecond); err != nil {
-	// 		break
-	// 	}
-	// }
-	// awaitNotify(t, conn, "WATCHDOG=1", 4*interval)
+	})
 }
