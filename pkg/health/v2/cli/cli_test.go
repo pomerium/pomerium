@@ -17,8 +17,8 @@ func TestCLI(t *testing.T) {
 
 	ok := healthv2.Condition{OK: true}
 	failed := healthv2.Condition{Info: healthv2.Info{Reason: "boom"}}
-	status := func(name string, initialized, ready, healthy healthv2.Condition) healthv2.CheckerStatus {
-		return healthv2.CheckerStatus{Service: healthv2.ServiceProxy, Name: name, Initialized: initialized, Ready: ready, Healthy: healthy}
+	status := func(name string, initialized, ready, healthy healthv2.Condition) healthv2.EvalStatus {
+		return healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: name, Initialized: initialized, Ready: ready, Healthy: healthy}
 	}
 
 	for _, tc := range []struct {
@@ -29,25 +29,25 @@ func TestCLI(t *testing.T) {
 	}{
 		{
 			name:    "ok",
-			snap:    healthv2.Snapshot{Checkers: []healthv2.CheckerStatus{status("a", ok, ok, ok)}},
+			snap:    healthv2.Snapshot{Results: []healthv2.EvalStatus{status("a", ok, ok, ok)}},
 			healthy: true,
 		},
 		{
 			name:    "not_ready",
-			snap:    healthv2.Snapshot{Checkers: []healthv2.CheckerStatus{status("a", ok, failed, ok)}},
+			snap:    healthv2.Snapshot{Results: []healthv2.EvalStatus{status("a", ok, failed, ok)}},
 			healthy: true,
 		},
 		{
 			name: "starting",
-			snap: healthv2.Snapshot{Checkers: []healthv2.CheckerStatus{status("a", failed, failed, ok)}},
+			snap: healthv2.Snapshot{Results: []healthv2.EvalStatus{status("a", failed, failed, ok)}},
 		},
 		{
 			name: "unhealthy",
-			snap: healthv2.Snapshot{Checkers: []healthv2.CheckerStatus{status("a", ok, ok, failed)}},
+			snap: healthv2.Snapshot{Results: []healthv2.EvalStatus{status("a", ok, ok, failed)}},
 		},
 		{
 			name: "excluded",
-			snap: healthv2.Snapshot{Checkers: []healthv2.CheckerStatus{
+			snap: healthv2.Snapshot{Results: []healthv2.EvalStatus{
 				status("a", ok, ok, ok),
 				status("b", ok, ok, failed),
 			}},
