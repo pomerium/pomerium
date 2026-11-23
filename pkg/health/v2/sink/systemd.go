@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -25,7 +23,6 @@ const (
 )
 
 type SystemdOptions struct {
-	Addr             string
 	WatchdogInterval time.Duration
 }
 
@@ -38,41 +35,34 @@ type Systemd struct {
 	conn     io.WriteCloser
 	log      zerolog.Logger
 
-	enabled atomic.Bool
-
-	latest        *latestSnapshot
-	notifiedReady bool
-	sentReasons   map[string]string
+	latest       *pendingSnapshot
+	reportedInit bool
+	lastStatus   string
+	statusSent   bool
 
 	stopping sync.Once
+	done     chan struct{}
 }
+
+// conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: opts.Addr, Net: "unixgram"})
+// if err != nil {
+// 	return nil, err
+// }
 
 var _ healthv2.HealthSink = (*Systemd)(nil)
 
-func NewSystemd(progress pollProgress, opts SystemdOptions) (*Systemd, error) {
-	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: opts.Addr, Net: "unixgram"})
-	if err != nil {
-		return nil, err
-	}
-	return newSystemd(conn, progress, opts), nil
-}
-
-func newSystemd(conn io.WriteCloser, progress pollProgress, opts SystemdOptions) *Systemd {
-	s := &Systemd{
+func NewSystemd(
+	sdNotifySock io.WriteCloser,
+	progress pollProgress,
+	opts SystemdOptions,
+) *Systemd {
+	return &Systemd{
 		SystemdOptions: opts,
 		progress:       progress,
-		conn:           conn,
+		conn:           sdNotifySock,
 		log:            log.With().Str("component", "sd_notify").Logger(),
-		latest:         newLatestSnapshot(),
-		sentReasons:    map[string]string{},
-	}
-	s.enabled.Store(true)
-	return s
-}
-
-func (s *Systemd) SetEnabled(enabled bool) {
-	if wasEnabled := s.enabled.Swap(enabled); enabled && !wasEnabled {
-		s.latest.resignal()
+		latest:         newPendingSnapshot(),
+		done:           make(chan struct{}),
 	}
 }
 
@@ -85,15 +75,14 @@ func (s *Systemd) Run() {
 }
 
 // Notify sends READY=1 at most once, when the snapshot is first initialized.
-func (s *Systemd) Notify(snap healthv2.Snapshot) { s.latest.store(snap) }
+func (s *Systemd) Notify(snap healthv2.Snapshot) {
+	s.latest.store(snap)
+}
 
 // Shutdown sends STOPPING=1 at most once and returns after it has been written
 // or its retry has given up. Safe to call concurrently with Notify.
 func (s *Systemd) Shutdown(ctx context.Context) {
 	s.stopping.Do(func() {
-		if !s.enabled.Load() {
-			return
-		}
 		cause := context.Cause(ctx)
 		ctx = log.Ctx(ctx).With().Str("component", "sd_notify").Logger().WithContext(context.WithoutCancel(ctx))
 		log.Ctx(ctx).Info().Err(cause).Msg("shutting down")
@@ -102,65 +91,92 @@ func (s *Systemd) Shutdown(ctx context.Context) {
 }
 
 func (s *Systemd) processSnapshots() {
-	for range s.latest.signal {
-		s.report(s.latest.load())
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-s.latest.signal:
+			// it is ok to block inside this function since we're not
+			// in the Notify hot-path.
+			s.sendUpdate(s.latest.load())
+		}
 	}
 }
 
-func (s *Systemd) report(snap healthv2.Snapshot) {
-	if !s.enabled.Load() {
+func (s *Systemd) sendUpdate(snap healthv2.Snapshot) {
+	if !s.reportedInit {
+		initialized, reason := snap.InitializedAndReason()
+		switch {
+		case !initialized && reason != "":
+			s.setStatus("Initialization error : " + reason)
+			return
+		case !initialized:
+			s.setStatus("Initializing")
+			return
+		}
+		s.sendWithRetry(s.log.WithContext(context.Background()), sdNotifyReady)
+		s.reportedInit = true
+	}
+
+	healthy, reason := snap.HealthyAndReason()
+	switch {
+	case healthy:
+		s.setStatus("")
+	case reason == "":
+		s.setStatus("Error")
+	default:
+		s.setStatus("Error : " + reason)
+	}
+}
+
+func (s *Systemd) setStatus(status string) {
+	if s.statusSent && status == s.lastStatus {
 		return
 	}
-	s.reportReasons(snap)
-	if !s.notifiedReady && snap.Initialized() {
-		s.notifiedReady = true
-		go s.sendWithRetry(s.log.WithContext(context.Background()), sdNotifyReady)
-	}
+	s.lastStatus, s.statusSent = status, true
+	s.sendStatus(status)
 }
 
-func (s *Systemd) reportReasons(snap healthv2.Snapshot) {
-	reasons := map[string]string{}
-	for _, c := range snap.Checkers {
-		reason, ok := reportableReason(c)
-		if !ok {
-			continue
-		}
-		reasons[c.Key()] = reason
-		if s.sentReasons[c.Key()] != reason {
-			s.send(truncate(fmt.Sprintf("STATUS=%s: %s", c.Key(), reason), sdNotifyStatusMaxLen))
-		}
+func (s *Systemd) sendStatus(status string) {
+	err := s.send(truncate(fmt.Sprintf("STATUS=%s", status), sdNotifyStatusMaxLen))
+	if err != nil {
+		s.statusSent = false
+	} else {
+		s.statusSent = true
 	}
-	s.sentReasons = reasons
-}
-
-func reportableReason(c healthv2.CheckerStatus) (string, bool) {
-	reason, failed := c.Reason()
-	return reason, failed && reason != ""
 }
 
 func (s *Systemd) runWatchdog() {
 	t := time.NewTicker(s.WatchdogInterval / 2)
 	defer t.Stop()
-	for range t.C {
-		if !s.enabled.Load() {
-			continue
-		}
-		if s.shouldHeartbeat() {
-			s.send(sdNotifyWatchdog)
-		} else {
-			s.log.Warn().Time("last-poll", s.progress.LastPoll()).Msg("health manager stalled, skipping watchdog heartbeat")
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-t.C:
+			if s.shouldHeartbeat() {
+				s.send(sdNotifyWatchdog)
+			} else {
+				s.log.Warn().Time("last-poll", s.progress.LastPoll()).Msg("health manager stalled, skipping watchdog heartbeat")
+			}
 		}
 	}
+}
+
+func (s *Systemd) stop() {
+	close(s.done)
 }
 
 func (s *Systemd) shouldHeartbeat() bool {
 	return time.Since(s.progress.LastPoll()) <= s.WatchdogInterval/2
 }
 
-func (s *Systemd) send(msg string) {
-	if _, err := s.conn.Write([]byte(msg)); err != nil {
+func (s *Systemd) send(msg string) error {
+	_, err := s.conn.Write([]byte(msg))
+	if err != nil {
 		s.log.Error().Err(err).Str("msg", msg).Msg("failed to notify systemd")
 	}
+	return err
 }
 
 func (s *Systemd) sendWithRetry(ctx context.Context, msg string) {

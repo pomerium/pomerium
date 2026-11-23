@@ -81,8 +81,8 @@ func (m *Metrics) Notify(snap healthv2.Snapshot) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for _, c := range snap.Checkers {
-		key := metricKey{c.Service, c.Name}
+	for _, c := range snap.Results {
+		key := metricKey{c.Service, c.Component}
 		state := c.State()
 		if m.statusChangedLocked(key, state) {
 			m.recordStatusLocked(context.Background(), key, m.statusLocked(state))
@@ -126,7 +126,7 @@ func (m *Metrics) statusLocked(state healthv2.State) string {
 	return stateStatus(state)
 }
 
-func (m *Metrics) firstInitializedLocked(key metricKey, c healthv2.CheckerStatus) bool {
+func (m *Metrics) firstInitializedLocked(key metricKey, c healthv2.EvalStatus) bool {
 	_, started := m.started[key]
 	return !started && c.Initialized.OK
 }

@@ -11,32 +11,34 @@ type pollProgress interface {
 	LastPoll() time.Time
 }
 
-type latestSnapshot struct {
+// pendingSnapshot is used to store the latest snapshot seen
+// and used to signal a non-blocking wake-up in health Sink implementations
+// for processing
+type pendingSnapshot struct {
 	snap   atomic.Pointer[healthv2.Snapshot]
 	signal chan struct{}
 }
 
-func newLatestSnapshot() *latestSnapshot {
-	l := &latestSnapshot{signal: make(chan struct{}, 1)}
+func newPendingSnapshot() *pendingSnapshot {
+	l := &pendingSnapshot{signal: make(chan struct{}, 1)}
 	l.snap.Store(&healthv2.Snapshot{})
 	return l
 }
 
 // store never blocks.
-func (l *latestSnapshot) store(s healthv2.Snapshot) {
+func (l *pendingSnapshot) store(s healthv2.Snapshot) {
 	l.snap.Store(&s)
 	l.resignal()
 }
 
 // resignal never blocks.
-func (l *latestSnapshot) resignal() {
+func (l *pendingSnapshot) resignal() {
 	select {
 	case l.signal <- struct{}{}:
 	default:
 	}
 }
 
-// load returns the newest snapshot; a reader that falls behind skips older ones.
-func (l *latestSnapshot) load() healthv2.Snapshot {
+func (l *pendingSnapshot) load() healthv2.Snapshot {
 	return *l.snap.Load()
 }

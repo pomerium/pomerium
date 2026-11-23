@@ -16,10 +16,10 @@ import (
 
 func goldenSnapshot() healthv2.Snapshot {
 	return snapshotOf(
-		checkerStatus("a", pass(map[string]string{"role": "leader"}), pass(nil)),
-		checkerStatus("b", healthv2.Condition{Info: healthv2.Info{Reason: "syncing", Details: map[string]string{"foo": "bar"}}}, pass(nil)),
-		checkerStatus("c", healthv2.Condition{OK: true, Info: healthv2.Info{Reason: "stale"}}, fail("some error")),
-		uninitialized(checkerStatus("d", pass(nil), pass(map[string]string{"k": "v"})), "loading"),
+		checkerStatus("a", condOK("role", "leader"), condOK()),
+		checkerStatus("b", healthv2.Condition{Info: healthv2.Info{Reason: "syncing", Details: map[string]string{"foo": "bar"}}}, condOK()),
+		checkerStatus("c", healthv2.Condition{OK: true, Info: healthv2.Info{Reason: "stale"}}, condFail("some error")),
+		uninitialized(checkerStatus("d", condOK(), condOK("k", "v")), "loading"),
 	)
 }
 
@@ -78,12 +78,12 @@ func TestHTTPProbeCodes(t *testing.T) {
 		},
 		{
 			name:    "not_ready",
-			snap:    snapshotOf(checkerStatus("a", fail("syncing"), pass(nil))),
+			snap:    snapshotOf(checkerStatus("a", condFail("syncing"), condOK())),
 			started: http.StatusOK, ready: http.StatusServiceUnavailable, live: http.StatusOK,
 		},
 		{
 			name:    "unhealthy",
-			snap:    snapshotOf(checkerStatus("a", pass(nil), fail("boom"))),
+			snap:    snapshotOf(checkerStatus("a", condOK(), condFail("boom"))),
 			started: http.StatusOK, ready: http.StatusOK, live: http.StatusServiceUnavailable,
 		},
 		{

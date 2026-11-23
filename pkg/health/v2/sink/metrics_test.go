@@ -67,12 +67,12 @@ func TestMetrics(t *testing.T) {
 	require.NoError(t, err)
 	group := string(healthv2.ServiceProxy)
 
-	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", pass(nil), fail("boom")), "loading"), uninitialized(running("c"), "loading")))
-	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", pass(nil), fail("boom")), "loading"), uninitialized(running("c"), "loading")))
+	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", condOK(), condFail("error")), "loading"), uninitialized(running("c"), "loading")))
+	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", condOK(), condFail("error")), "loading"), uninitialized(running("c"), "loading")))
 	sink.Notify(snapshotOf(
-		checkerStatus("a", pass(map[string]string{"k": "v"}), pass(nil)),
-		uninitialized(checkerStatus("b", pass(nil), fail("other")), "loading"),
-		checkerStatus("c", fail("syncing"), pass(nil)),
+		checkerStatus("a", condOK("k", "v"), condOK()),
+		uninitialized(checkerStatus("b", condOK(), condFail("other")), "loading"),
+		checkerStatus("c", condFail("syncing"), condOK()),
 	))
 
 	got := collectMetrics(t, reader)
@@ -99,7 +99,7 @@ func TestMetricsShutdown(t *testing.T) {
 	shutdownCtx, cancel := context.WithCancel(t.Context())
 	cancel()
 
-	sink.Notify(snapshotOf(running("a"), checkerStatus("b", pass(nil), fail("boom"))))
+	sink.Notify(snapshotOf(running("a"), checkerStatus("b", condOK(), condFail("error"))))
 	wantCounts := map[metricPoint]int64{
 		{group, "a", "ok"}:          1,
 		{group, "a", "terminating"}: 1,
@@ -139,8 +139,8 @@ func TestMetricsSameNameInDifferentGroups(t *testing.T) {
 	require.NoError(t, err)
 
 	snap := snapshotOf(
-		healthv2.CheckerStatus{Service: healthv2.ServiceAuthorize, Name: "c", Initialized: pass(nil), Ready: pass(nil), Healthy: pass(nil)},
-		healthv2.CheckerStatus{Service: healthv2.ServiceProxy, Name: "c", Initialized: pass(nil), Ready: pass(nil), Healthy: fail("boom")},
+		healthv2.EvalStatus{Service: healthv2.ServiceAuthorize, Component: "c", Initialized: condOK(), Ready: condOK(), Healthy: condOK()},
+		healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: "c", Initialized: condOK(), Ready: condOK(), Healthy: condFail("error")},
 	)
 	sink.Notify(snap)
 	sink.Notify(snap)

@@ -12,70 +12,77 @@ import (
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
-func pass(details map[string]string) healthv2.Condition {
-	return healthv2.Condition{OK: true, Info: healthv2.Info{Details: details}}
+func condOK(details ...string) healthv2.Condition {
+	if len(details)%2 != 0 {
+		panic("requires k1,v1,k2,v2 format")
+	}
+	if len(details) == 0 {
+		return healthv2.Condition{OK: true}
+	}
+	m := make(map[string]string, len(details)/2)
+	for i := 0; i < len(details); i += 2 {
+		m[details[i]] = details[i+1]
+	}
+	return healthv2.Condition{OK: true, Info: healthv2.Info{Details: m}}
 }
 
-func fail(reason string) healthv2.Condition {
+func condFail(reason string) healthv2.Condition {
 	return healthv2.Condition{Info: healthv2.Info{Reason: reason}}
 }
 
-func checkerStatus(name string, ready, healthy healthv2.Condition) healthv2.CheckerStatus {
-	return healthv2.CheckerStatus{Service: healthv2.ServiceProxy, Name: name, Initialized: pass(nil), Ready: ready, Healthy: healthy}
+func checkerStatus(name string, ready, healthy healthv2.Condition) healthv2.EvalStatus {
+	return healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: name, Initialized: condOK(), Ready: ready, Healthy: healthy}
 }
 
-func uninitialized(c healthv2.CheckerStatus, reason string) healthv2.CheckerStatus {
-	c.Initialized = fail(reason)
-	c.Ready = fail(reason)
+func uninitialized(c healthv2.EvalStatus, reason string) healthv2.EvalStatus {
+	c.Initialized = condFail(reason)
 	return c
 }
 
-func running(name string) healthv2.CheckerStatus {
-	return checkerStatus(name, pass(nil), pass(nil))
+func running(name string) healthv2.EvalStatus {
+	return checkerStatus(name, condOK(), condOK())
 }
 
-func snapshotOf(checkers ...healthv2.CheckerStatus) healthv2.Snapshot {
-	return healthv2.Snapshot{Checkers: checkers}
+func snapshotOf(checkers ...healthv2.EvalStatus) healthv2.Snapshot {
+	return healthv2.Snapshot{Results: checkers}
 }
 
-type testChecker struct {
+type testEvaluator struct {
 	name    string
 	ready   atomic.Pointer[healthv2.Condition]
 	healthy atomic.Pointer[healthv2.Condition]
 }
 
-func newChecker(name string) *testChecker {
-	c := &testChecker{name: name}
-	c.set(pass(nil), pass(nil))
+func newSimpleEvaluator(name string) *testEvaluator {
+	c := &testEvaluator{name: name}
+	c.set(condOK(), condOK())
 	return c
 }
 
-func (c *testChecker) set(ready, healthy healthv2.Condition) {
+func (c *testEvaluator) set(ready, healthy healthv2.Condition) {
 	c.ready.Store(&ready)
 	c.healthy.Store(&healthy)
 }
 
-func (c *testChecker) Service() healthv2.ServiceID { return healthv2.ServiceProxy }
+func (c *testEvaluator) Service() healthv2.ServiceID { return healthv2.ServiceProxy }
 
-func (c *testChecker) Component() string { return c.name }
+func (c *testEvaluator) Component() string { return c.name }
 
-func (c *testChecker) Initialized(context.Context) (bool, healthv2.Info) {
+func (c *testEvaluator) Initialized(context.Context) (bool, healthv2.Info) {
 	return true, healthv2.Info{}
 }
 
-func (c *testChecker) Ready(context.Context) (bool, healthv2.Info) {
+func (c *testEvaluator) Ready(context.Context) (bool, healthv2.Info) {
 	r := c.ready.Load()
 	return r.OK, r.Info
 }
 
-func (c *testChecker) Healthy(context.Context) (bool, healthv2.Info) {
+func (c *testEvaluator) Healthy(context.Context) (bool, healthv2.Info) {
 	h := c.healthy.Load()
 	return h.OK, h.Info
 }
 
-func (c *testChecker) OnShutdown(context.Context, error) {
-	// TODO : health check v2
-}
+func (c *testEvaluator) OnShutdown(context.Context, error) {}
 
 func readGolden(t *testing.T, name string) []byte {
 	t.Helper()

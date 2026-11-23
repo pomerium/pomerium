@@ -46,26 +46,26 @@ type httpStatusPayload struct {
 }
 
 type httpProbe struct {
-	name string
-	cond func(healthv2.CheckerStatus) healthv2.Condition
-	pass func(healthv2.Snapshot) bool
+	name      string
+	cond      func(healthv2.EvalStatus) healthv2.Condition
+	checkCond func(healthv2.Snapshot) bool
 }
 
 var (
 	startupProbe = httpProbe{
-		name: "initialized",
-		cond: func(c healthv2.CheckerStatus) healthv2.Condition { return c.Initialized },
-		pass: healthv2.Snapshot.Initialized,
+		name:      "initialized",
+		cond:      func(c healthv2.EvalStatus) healthv2.Condition { return c.Initialized },
+		checkCond: healthv2.Snapshot.Initialized,
 	}
 	readyProbe = httpProbe{
-		name: "ready",
-		cond: func(c healthv2.CheckerStatus) healthv2.Condition { return c.Ready },
-		pass: healthv2.Snapshot.Ready,
+		name:      "ready",
+		cond:      func(c healthv2.EvalStatus) healthv2.Condition { return c.Ready },
+		checkCond: healthv2.Snapshot.Ready,
 	}
 	livenessProbe = httpProbe{
-		name: "healthy",
-		cond: func(c healthv2.CheckerStatus) healthv2.Condition { return c.Healthy },
-		pass: healthv2.Snapshot.Healthy,
+		name:      "healthy",
+		cond:      func(c healthv2.EvalStatus) healthv2.Condition { return c.Healthy },
+		checkCond: healthv2.Snapshot.Healthy,
 	}
 )
 
@@ -109,7 +109,7 @@ func (h *HTTP) probe(w http.ResponseWriter, r *http.Request, p httpProbe) {
 	payload, _ := json.MarshalIndent(p.entries(snap), "", "  ")
 
 	w.Header().Set("Content-Type", "application/json")
-	if p.pass(snap) {
+	if p.checkCond(snap) {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -121,7 +121,7 @@ func (h *HTTP) probe(w http.ResponseWriter, r *http.Request, p httpProbe) {
 
 func (p httpProbe) entries(snap healthv2.Snapshot) map[string]map[string]any {
 	entries := map[string]map[string]any{}
-	for _, c := range snap.Checkers {
+	for _, c := range snap.Results {
 		cond := newHTTPCondition(p.cond(c))
 		entry := map[string]any{p.name: cond.OK}
 		if cond.Reason != "" {
@@ -137,7 +137,7 @@ func (p httpProbe) entries(snap healthv2.Snapshot) map[string]map[string]any {
 
 func httpEntries(snap healthv2.Snapshot) map[string]httpEntry {
 	entries := map[string]httpEntry{}
-	for _, c := range snap.Checkers {
+	for _, c := range snap.Results {
 		entries[c.Key()] = httpEntry{
 			Status:      c.State().String(),
 			Initialized: newHTTPCondition(c.Initialized),

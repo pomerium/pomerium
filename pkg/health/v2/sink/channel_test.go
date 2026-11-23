@@ -20,19 +20,76 @@ func TestChannel(t *testing.T) {
 		}
 	}
 
-	sink := NewChannel()
-	for _, step := range []struct {
-		name      string
-		snap      healthv2.Snapshot
-		wantReady bool
-	}{
-		{"empty", healthv2.Snapshot{}, false},
-		{"starting", snapshotOf(running("a"), uninitialized(running("b"), "loading")), false},
-		{"not_ready", snapshotOf(running("a"), checkerStatus("b", fail("syncing"), pass(nil))), false},
-		{"ready", snapshotOf(running("a"), running("b")), true},
-		{"ready_once", snapshotOf(running("a"), checkerStatus("b", pass(map[string]string{"k": "v"}), pass(nil))), false},
-	} {
-		sink.Notify(step.snap)
-		assert.Equal(t, step.wantReady, signaled(sink.OnReady()), step.name)
+	a := healthv2.EvalStatus{
+		Service:     healthv2.ServiceProxy,
+		Component:   "a",
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condOK(),
 	}
+
+	t.Run("empty", func(t *testing.T) {
+		sink := NewChannel()
+		sink.Notify(healthv2.Snapshot{})
+		assert.False(t, signaled(sink.OnInitialized()))
+	})
+
+	t.Run("starting", func(t *testing.T) {
+		sink := NewChannel()
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{a, {
+			Service:     healthv2.ServiceProxy,
+			Component:   "b",
+			Initialized: condFail("loading"),
+			Ready:       condOK(),
+			Healthy:     condOK(),
+		}}})
+		assert.False(t, signaled(sink.OnInitialized()))
+	})
+
+	t.Run("not yet ready", func(t *testing.T) {
+		sink := NewChannel()
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{a, {
+			Service:     healthv2.ServiceProxy,
+			Component:   "b",
+			Initialized: condOK(),
+			Ready:       condFail("syncing"),
+			Healthy:     condOK(),
+		}}})
+		assert.True(t, signaled(sink.OnInitialized()))
+	})
+
+	t.Run("ready but not initialized", func(t *testing.T) {
+		sink := NewChannel()
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{a, {
+			Service:     healthv2.ServiceProxy,
+			Component:   "b",
+			Initialized: condFail("initializing"),
+			Ready:       condOK(),
+			Healthy:     condOK(),
+		}}})
+		assert.False(t, signaled(sink.OnInitialized()))
+		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{a, {
+			Service:     healthv2.ServiceProxy,
+			Component:   "b",
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condOK(),
+		}}})
+		assert.True(t, signaled(sink.OnInitialized()))
+	})
+
+	t.Run("send once", func(t *testing.T) {
+		sink := NewChannel()
+		snap := healthv2.Snapshot{Results: []healthv2.EvalStatus{a, {
+			Service:     healthv2.ServiceProxy,
+			Component:   "b",
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condOK(),
+		}}}
+		sink.Notify(snap)
+		assert.True(t, signaled(sink.OnInitialized()))
+		sink.Notify(snap)
+		assert.False(t, signaled(sink.OnInitialized()))
+	})
 }

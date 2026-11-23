@@ -37,7 +37,8 @@ type Manager struct {
 
 	sinks []HealthSink
 
-	snapshot atomic.Pointer[Snapshot]
+	snapshot   atomic.Pointer[Snapshot]
+	lastPolled atomic.Pointer[time.Time]
 
 	done     chan struct{}
 	stopOnce sync.Once
@@ -84,6 +85,11 @@ func (m *Manager) RegisterEvaluator(evaluators ...ServiceEvaluator) {
 	}
 }
 
+// LastPoll helps some Sink implementations detect stalls/ send appropriate hearbeats.
+func (m *Manager) LastPoll() time.Time {
+	return *m.lastPolled.Load()
+}
+
 // RegisterSink registers an integration like HTTP probes, systemd, metrics, etc.
 // as destinations of the health evaluators registered by this manager.
 //
@@ -123,10 +129,10 @@ func (m *Manager) poll(ctx context.Context) {
 		wg.Go(func() { statuses[i] = m.checkWithTimeout(ctx, st) })
 	}
 	wg.Wait()
+	m.lastPolled.Store(new(time.Now()))
 	slices.SortFunc(statuses, func(a, b EvalStatus) int {
 		return cmp.Or(cmp.Compare(a.Service, b.Service), cmp.Compare(a.Component, b.Component))
 	})
-
 	m.publish(Snapshot{Results: statuses})
 }
 

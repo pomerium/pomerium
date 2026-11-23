@@ -24,7 +24,7 @@ import (
 const grpcPeriodicUpdate = 90 * time.Second
 
 type GRPC struct {
-	latest      *latestSnapshot
+	latest      *pendingSnapshot
 	batchWindow time.Duration
 	sharedKey   func() []byte
 
@@ -41,7 +41,7 @@ var (
 
 func NewGRPC(batchWindow time.Duration, sharedKey func() []byte) *GRPC {
 	return &GRPC{
-		latest:      newLatestSnapshot(),
+		latest:      newPendingSnapshot(),
 		batchWindow: batchWindow,
 		sharedKey:   sharedKey,
 		subscribers: map[string]chan struct{}{},
@@ -148,16 +148,16 @@ func (g *GRPC) SyncHealth(_ *healthpb.HealthStreamRequest, server grpc.ServerStr
 func snapshotToPb(snap healthv2.Snapshot) *healthpb.HealthMessage {
 	statuses := map[string]*healthpb.ComponentStatus{}
 	var starting, notReady, unhealthy []string
-	for _, c := range snap.Checkers {
-		statuses[c.Key()] = checkerToPb(c)
+	for _, e := range snap.Results {
+		statuses[e.Key()] = checkerToPb(e)
 		switch {
-		case !c.Initialized.OK:
-			starting = append(starting, c.Key())
-		case !c.Ready.OK:
-			notReady = append(notReady, c.Key())
+		case !e.Initialized.OK:
+			starting = append(starting, e.Key())
+		case !e.Ready.OK:
+			notReady = append(notReady, e.Key())
 		}
-		if !c.Healthy.OK {
-			unhealthy = append(unhealthy, c.Key())
+		if !e.Healthy.OK {
+			unhealthy = append(unhealthy, e.Key())
 		}
 	}
 	slices.Sort(starting)
@@ -193,16 +193,13 @@ func overallErr(starting, notReady, unhealthy []string) *string {
 	return new(strings.Join(parts, "; "))
 }
 
-func checkerToPb(c healthv2.CheckerStatus) *healthpb.ComponentStatus {
+func checkerToPb(c healthv2.EvalStatus) *healthpb.ComponentStatus {
 	msg := &healthpb.ComponentStatus{
 		Status:      stateToPb(c.State()),
 		Attributes:  map[string]string{},
 		Initialized: conditionToPb(c.Initialized),
 		Ready:       conditionToPb(c.Ready),
 		Healthy:     conditionToPb(c.Healthy),
-	}
-	if reason, failed := c.Reason(); failed {
-		msg.Err = new(reason)
 	}
 	for k, v := range c.Initialized.Info.Details {
 		msg.Attributes["initialized."+k] = v
