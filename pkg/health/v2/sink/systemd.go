@@ -89,7 +89,7 @@ func (s *Systemd) Notify(snap healthv2.Snapshot) {
 // or its retry has given up. Safe to call concurrently with Notify.
 func (s *Systemd) Shutdown(ctx context.Context) {
 	s.stopping.Do(func() {
-		if cause := context.Cause(ctx); cause != nil && !errors.Is(contextutil.ErrShutdown, cause) {
+		if cause := context.Cause(ctx); !errors.Is(cause, contextutil.ErrShutdown) {
 			s.log.Error().Err(cause).Msg("shutting down")
 		} else {
 			s.log.Info().Msg("shutting down")
@@ -165,7 +165,7 @@ func (s *Systemd) runWatchdog() {
 			return
 		case <-t.C:
 			if s.shouldHeartbeat() {
-				s.send(sdNotifyWatchdog)
+				_ = s.send(sdNotifyWatchdog)
 			} else {
 				s.log.Warn().Time("last-poll", s.progress.LastPoll()).Msg("health manager stalled, skipping watchdog heartbeat")
 			}
@@ -205,7 +205,7 @@ func (s *Systemd) runGracefulShutdownHook() {
 			// with the Ubuntu defaults & our defaults, this would tolerate ~3 unhealthy probes during graceful
 			// shutdown which feels reasonable.
 			if snap.Healthy() {
-				s.send(fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", interval.Milliseconds()))
+				_ = s.send(fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", interval.Milliseconds()))
 			}
 		}
 	}

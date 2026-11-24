@@ -2,12 +2,8 @@ package sink
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
-
-	"github.com/stretchr/testify/require"
 
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
@@ -32,15 +28,6 @@ func condFail(reason string) healthv2.Condition {
 
 func checkerStatus(name string, ready, healthy healthv2.Condition) healthv2.EvalStatus {
 	return healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: name, Initialized: condOK(), Ready: ready, Healthy: healthy}
-}
-
-func uninitialized(c healthv2.EvalStatus, reason string) healthv2.EvalStatus {
-	c.Initialized = condFail(reason)
-	return c
-}
-
-func running(name string) healthv2.EvalStatus {
-	return checkerStatus(name, condOK(), condOK())
 }
 
 func snapshotOf(checkers ...healthv2.EvalStatus) healthv2.Snapshot {
@@ -83,13 +70,6 @@ func (c *testEvaluator) Healthy(context.Context) (bool, healthv2.Info) {
 }
 
 func (c *testEvaluator) OnShutdown(context.Context, error) {}
-
-func readGolden(t *testing.T, name string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("testdata", name))
-	require.NoError(t, err)
-	return data
-}
 
 func runManager(t *testing.T, m *healthv2.Manager) {
 	t.Helper()

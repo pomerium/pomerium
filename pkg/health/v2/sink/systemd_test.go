@@ -328,6 +328,5 @@ func TestSystemdWatchdog(t *testing.T) {
 			"WATCHDOG=1",
 			"WATCHDOG=1",
 		), wc.read())
-
 	})
 }

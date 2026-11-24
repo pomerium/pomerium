@@ -1,8 +1,8 @@
 package sink
 
 import (
-	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -15,7 +15,9 @@ import (
 )
 
 type metricPoint struct {
-	group, checker, status string
+	service   healthv2.ServiceID
+	component string
+	status    string
 }
 
 type collectedMetrics struct {
@@ -29,7 +31,11 @@ func toPoint(set attribute.Set) metricPoint {
 		v, _ := set.Value(key)
 		return v.AsString()
 	}
-	return metricPoint{group: get("group"), checker: get("checker"), status: get("status")}
+	return metricPoint{
+		service:   healthv2.ServiceID(get("group")),
+		component: get("component"),
+		status:    get("status"),
+	}
 }
 
 func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) collectedMetrics {
@@ -51,7 +57,7 @@ func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) collectedMetri
 				}
 			case metricdata.Gauge[float64]:
 				for _, dp := range data.DataPoints {
-					got.startup[toPoint(dp.Attributes).checker] = dp.Value
+					got.startup[toPoint(dp.Attributes).component] = dp.Value
 				}
 			}
 		}
@@ -59,94 +65,304 @@ func collectMetrics(t *testing.T, reader *sdkmetric.ManualReader) collectedMetri
 	return got
 }
 
+func statusPointsFromCollectedMetrics(t *testing.T, got collectedMetrics) []metricPoint {
+	t.Helper()
+	ret := []metricPoint{}
+	for mp, val := range got.gauge {
+		if val > 1 {
+			assert.Fail(t, "invalid status gauge value")
+		}
+		if val > 0 {
+			ret = append(ret, mp)
+		}
+	}
+	return ret
+}
+
+type statusCount struct {
+	service   healthv2.ServiceID
+	component string
+	count     int64
+}
+
+func statusCountsFromCollectedMetrics(t *testing.T, got collectedMetrics) []statusCount {
+	t.Helper()
+	byComponent := map[statusCount]int64{}
+	for mp, val := range got.counts {
+		if val < 1 {
+			assert.Fail(t, "invalid status count value")
+		}
+		byComponent[statusCount{service: mp.service, component: mp.component}] += val
+	}
+	ret := []statusCount{}
+	for key, count := range byComponent {
+		key.count = count
+		ret = append(ret, key)
+	}
+	return ret
+}
+
 func TestMetrics(t *testing.T) {
 	t.Parallel()
 
-	reader := sdkmetric.NewManualReader()
-	sink, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), time.Now())
-	require.NoError(t, err)
-	group := string(healthv2.ServiceProxy)
-
-	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", condOK(), condFail("error")), "loading"), uninitialized(running("c"), "loading")))
-	sink.Notify(snapshotOf(running("a"), uninitialized(checkerStatus("b", condOK(), condFail("error")), "loading"), uninitialized(running("c"), "loading")))
-	sink.Notify(snapshotOf(
-		checkerStatus("a", condOK("k", "v"), condOK()),
-		uninitialized(checkerStatus("b", condOK(), condFail("other")), "loading"),
-		checkerStatus("c", condFail("syncing"), condOK()),
-	))
-
-	got := collectMetrics(t, reader)
-	assert.Equal(t, map[metricPoint]int64{
-		{group, "a", "ok"}:        1,
-		{group, "b", "unhealthy"}: 1,
-		{group, "c", "starting"}:  1,
-		{group, "c", "not_ready"}: 1,
-	}, got.counts, "unchanged states are not counted again")
-	assertGauge(t, got, map[string]string{"a": "ok", "b": "unhealthy", "c": "not_ready"})
-
-	assert.Contains(t, got.startup, "a")
-	assert.NotContains(t, got.startup, "b", "never initialized")
-	assert.Contains(t, got.startup, "c", "initialized but not ready")
-}
-
-func TestMetricsShutdown(t *testing.T) {
-	t.Parallel()
-
-	reader := sdkmetric.NewManualReader()
-	sink, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), time.Now())
-	require.NoError(t, err)
-	group := string(healthv2.ServiceProxy)
-	shutdownCtx, cancel := context.WithCancel(t.Context())
-	cancel()
-
-	sink.Notify(snapshotOf(running("a"), checkerStatus("b", condOK(), condFail("error"))))
-	wantCounts := map[metricPoint]int64{
-		{group, "a", "ok"}:          1,
-		{group, "a", "terminating"}: 1,
-		{group, "b", "unhealthy"}:   1,
+	newSink := func(t *testing.T) (*Metrics, *sdkmetric.ManualReader) {
+		reader := sdkmetric.NewManualReader()
+		sink, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), time.Now())
+		require.NoError(t, err)
+		return sink, reader
 	}
 
-	t.Run("shutdown", func(t *testing.T) {
-		sink.Shutdown(shutdownCtx)
-		got := collectMetrics(t, reader)
-		assert.Equal(t, wantCounts, got.counts)
-		assertGauge(t, got, map[string]string{"a": "terminating", "b": "unhealthy"})
-	})
-	t.Run("shutdown_once", func(t *testing.T) {
-		sink.Shutdown(shutdownCtx)
-		assert.Equal(t, wantCounts, collectMetrics(t, reader).counts)
-	})
-}
-
-func assertGauge(t *testing.T, got collectedMetrics, want map[string]string) {
-	t.Helper()
-	for checker, current := range want {
-		for _, status := range allStatuses {
-			var v int64
-			if status == current {
-				v = 1
-			}
-			assert.Equal(t, v, got.gauge[metricPoint{string(healthv2.ServiceProxy), checker, status}], "%s/%s", checker, status)
+	healthy := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+		return healthv2.EvalStatus{
+			Service:     service,
+			Component:   component,
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condOK(),
 		}
 	}
-}
 
-func TestMetricsSameNameInDifferentGroups(t *testing.T) {
-	t.Parallel()
+	starting := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+		return healthv2.EvalStatus{
+			Service:   service,
+			Component: component,
+			Initialized: healthv2.Condition{
+				OK: false,
+			},
+			Ready:   condOK(),
+			Healthy: condOK(),
+		}
+	}
 
-	reader := sdkmetric.NewManualReader()
-	sink, err := NewMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)).Meter("test"), time.Now())
-	require.NoError(t, err)
+	notReady := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+		return healthv2.EvalStatus{
+			Service:     service,
+			Component:   component,
+			Initialized: condOK(),
+			Ready: healthv2.Condition{
+				OK: false,
+			},
+			Healthy: condOK(),
+		}
+	}
 
-	snap := snapshotOf(
-		healthv2.EvalStatus{Service: healthv2.ServiceAuthorize, Component: "c", Initialized: condOK(), Ready: condOK(), Healthy: condOK()},
-		healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: "c", Initialized: condOK(), Ready: condOK(), Healthy: condFail("error")},
-	)
-	sink.Notify(snap)
-	sink.Notify(snap)
+	unhealthy := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+		return healthv2.EvalStatus{
+			Service:     service,
+			Component:   component,
+			Initialized: condOK(),
+			Ready:       condOK(),
+			Healthy:     condFail("foo"),
+		}
+	}
 
-	assert.Equal(t, map[metricPoint]int64{
-		{string(healthv2.ServiceAuthorize), "c", "ok"}:    1,
-		{string(healthv2.ServiceProxy), "c", "unhealthy"}: 1,
-	}, collectMetrics(t, reader).counts)
+	t.Run("simple lifecycle", func(t *testing.T) {
+		sink, reader := newSink(t)
+
+		sink.Notify(snapshotOf(
+			starting(healthv2.ServiceControlPlane, "foo"),
+			starting(healthv2.ServiceControlPlane, "bar"),
+			healthy(healthv2.ServiceControlPlane, "baz"),
+		))
+
+		got := collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "starting",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "starting",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "ok",
+			},
+		})
+
+		sink.Notify(snapshotOf(
+			healthy(healthv2.ServiceControlPlane, "foo"),
+			healthy(healthv2.ServiceControlPlane, "bar"),
+			healthy(healthv2.ServiceControlPlane, "baz"),
+		))
+
+		got = collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "ok",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "ok",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "ok",
+			},
+		})
+
+		sink.Notify(snapshotOf(
+			notReady(healthv2.ServiceControlPlane, "foo"),
+			healthy(healthv2.ServiceControlPlane, "bar"),
+			healthy(healthv2.ServiceControlPlane, "baz"),
+		))
+
+		got = collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "not_ready",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "ok",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "ok",
+			},
+		})
+
+		sink.Notify(snapshotOf(
+			notReady(healthv2.ServiceControlPlane, "foo"),
+			unhealthy(healthv2.ServiceControlPlane, "bar"),
+			healthy(healthv2.ServiceControlPlane, "baz"),
+		))
+
+		got = collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "not_ready",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "unhealthy",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "ok",
+			},
+		})
+
+		sink.Shutdown(t.Context())
+
+		got = collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "terminating",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "unhealthy",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "terminating",
+			},
+		})
+
+		sink.Notify(snapshotOf(
+			healthy(healthv2.ServiceControlPlane, "foo"),
+			healthy(healthv2.ServiceControlPlane, "bar"),
+			healthy(healthv2.ServiceControlPlane, "baz"),
+		))
+
+		got = collectMetrics(t, reader)
+		assert.ElementsMatch(t, statusPointsFromCollectedMetrics(t, got), []metricPoint{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				status:    "terminating",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				status:    "terminating",
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				status:    "terminating",
+			},
+		})
+
+		assert.ElementsMatch(t, statusCountsFromCollectedMetrics(t, got), []statusCount{
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "foo",
+				count:     4,
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "bar",
+				count:     4,
+			},
+			{
+				service:   healthv2.ServiceControlPlane,
+				component: "baz",
+				count:     2,
+			},
+		})
+	})
+
+	t.Run("startup", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			sink, reader := newSink(t)
+
+			sink.Notify(snapshotOf(
+				starting(healthv2.ServiceControlPlane, "foo"),
+				healthy(healthv2.ServiceControlPlane, "bar"),
+			))
+			time.Sleep(5 * time.Second)
+
+			sink.Notify(snapshotOf(
+				healthy(healthv2.ServiceControlPlane, "foo"),
+				healthy(healthv2.ServiceControlPlane, "bar"),
+			))
+			assert.Equal(t, map[string]float64{
+				"foo": 5,
+				"bar": 0,
+			}, collectMetrics(t, reader).startup)
+			time.Sleep(5 * time.Second)
+
+			sink.Notify(snapshotOf(
+				notReady(healthv2.ServiceControlPlane, "foo"),
+				unhealthy(healthv2.ServiceControlPlane, "bar"),
+			))
+			sink.Notify(snapshotOf(
+				healthy(healthv2.ServiceControlPlane, "foo"),
+				healthy(healthv2.ServiceControlPlane, "bar"),
+			))
+			assert.Equal(t, map[string]float64{
+				"foo": 5,
+				"bar": 0,
+			}, collectMetrics(t, reader).startup)
+
+			sink.Shutdown(t.Context())
+
+			assert.Equal(t, map[string]float64{
+				"foo": 5,
+				"bar": 0,
+			}, collectMetrics(t, reader).startup)
+		})
+	})
 }

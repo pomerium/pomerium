@@ -45,14 +45,14 @@ var _ healthv2.HealthSink = (*Metrics)(nil)
 func NewMetrics(meter metric.Meter, startTime time.Time) (*Metrics, error) {
 	currentStatus, err := meter.Int64Gauge(
 		"health.status",
-		metric.WithDescription("tracks the current status of each health checker. One of `ok`, `starting`, `not_ready`, `unhealthy` or `terminating`"),
+		metric.WithDescription("tracks the current status of each health sub-component. Status labels are `ok`, `starting`, `not_ready`, `unhealthy` and `terminating`"),
 	)
 	if err != nil {
 		return nil, err
 	}
 	statusCount, err := meter.Int64Counter(
 		"health.status.total",
-		metric.WithDescription("tracks the total number of states reported by each checker"),
+		metric.WithDescription("tracks the total number of states reported by each health sub-component"),
 	)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,7 @@ func NewMetrics(meter metric.Meter, startTime time.Time) (*Metrics, error) {
 	startup, err := meter.Float64Gauge(
 		"health.startup.duration",
 		metric.WithUnit("s"),
-		metric.WithDescription("reports the time until each checker is first initialized"),
+		metric.WithDescription("reports the time until each health sub-component is first initialized"),
 	)
 	if err != nil {
 		return nil, err
@@ -95,9 +95,8 @@ func (m *Metrics) Notify(snap healthv2.Snapshot) {
 	}
 }
 
-// Shutdown reports every checker as terminating in health.status, except an
-// unhealthy checker, which keeps reporting unhealthy. It does not block, has an
-// effect only on the first call, and is safe to call concurrently with Notify.
+// Shutdown reports every health component that is not unhealthy as terminating in
+// health.status, including in later Notify calls.
 func (m *Metrics) Shutdown(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -149,8 +148,9 @@ func stateStatus(state healthv2.State) string {
 
 func metricAttrs(key metricKey) []attribute.KeyValue {
 	return []attribute.KeyValue{
+		// service tends to be an overloaded label
 		attribute.String("group", string(key.service)),
-		attribute.String("checker", key.name),
+		attribute.String("component", key.name),
 	}
 }
 
