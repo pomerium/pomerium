@@ -145,7 +145,7 @@ func BuildHealthCommand() *cobra.Command {
 	return cmd
 }
 
-func getStreamByGrpcAddr(ctx context.Context, grpcAddr, sharedSecret string) (healthpb.HealthNotifierClient, error) {
+func getStreamByGrpcAddr(ctx context.Context, grpcAddr, sharedSecret string) (healthpb.HealthNotifierV2Client, error) {
 	signedKey, err := base64.StdEncoding.DecodeString(sharedSecret)
 	if err != nil {
 		return nil, err
@@ -161,7 +161,7 @@ func getStreamByGrpcAddr(ctx context.Context, grpcAddr, sharedSecret string) (he
 		return nil, err
 	}
 
-	return healthpb.NewHealthNotifierClient(cc), nil
+	return healthpb.NewHealthNotifierV2Client(cc), nil
 }
 
 func BuildHealthWatchCommand() *cobra.Command {
@@ -182,13 +182,13 @@ func BuildHealthWatchCommand() *cobra.Command {
 			}
 			log.Ctx(streamCtx).Info().Msg("acquiried health notifier client")
 
-			cl, err := healthSvc.SyncHealth(streamCtx, &healthpb.HealthStreamRequest{})
+			cl, err := healthSvc.SyncHealthV2(streamCtx, &healthpb.HealthStreamRequestV2{})
 			if err != nil {
 				log.Ctx(streamCtx).Err(err).Msg("failed to stream health")
 				return err
 			}
 
-			initialMsg, err := backoff.RetryWithData(func() (*healthpb.HealthMessage, error) {
+			initialMsg, err := backoff.RetryWithData(func() (*healthpb.HealthMessageV2, error) {
 				initialMsg, err := cl.Recv()
 				if errors.Is(err, io.EOF) {
 					return nil, backoff.Permanent(err)
@@ -213,7 +213,8 @@ func BuildHealthWatchCommand() *cobra.Command {
 				return fmt.Errorf("failed to receive an intiail message from the health stream : %w", err)
 			}
 			w, h, _ := term.GetSize(int(os.Stdout.Fd()))
-			model := newHealthTUI(initialMsg, w, h)
+			model := newHealthTUI(w, h)
+			model.SetState(initialMsg)
 			eg, ctx := errgroup.WithContext(streamCtx)
 			eg.Go(func() error {
 				for {
@@ -273,16 +274,25 @@ func BuildHealthWatchCommand() *cobra.Command {
 type model struct {
 	table          table.Model
 	stateMu        sync.Mutex
-	state          *healthpb.HealthMessage
+	state          *healthpb.StatusUpdate
+	terminating    bool
 	detailsWrapped string
 	width          int
 	height         int
 }
 
-func (m *model) SetState(msg *healthpb.HealthMessage) {
+func (m *model) SetState(msg *healthpb.HealthMessageV2) {
 	m.stateMu.Lock()
 	defer m.stateMu.Unlock()
-	m.state = msg
+	switch msg := msg.GetMessage().(type) {
+	case *healthpb.HealthMessageV2_Init:
+		m.state = nil
+		m.terminating = false
+	case *healthpb.HealthMessageV2_Update:
+		m.state = msg.Update
+	case *healthpb.HealthMessageV2_Term:
+		m.terminating = true
+	}
 }
 
 type tickMsg struct{}
@@ -331,7 +341,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		m.stateMu.Lock()
-		rows := toTableRows(m.state)
+		rows := toTableRows(m.state, m.terminating)
 		m.stateMu.Unlock()
 		m.table.SetRows(rows)
 		return m, tea.Tick(time.Second, func(time.Time) tea.Msg {
@@ -346,7 +356,7 @@ func (m *model) View() tea.View {
 	return tea.NewView(m.table.View() + "\n" + m.detailsWrapped + "\n" + m.table.HelpView())
 }
 
-func newHealthTUI(initialState *healthpb.HealthMessage, w, h int) *model {
+func newHealthTUI(w, h int) *model {
 	wP := w - 2
 	columns := []table.Column{
 		{Title: "Check", Width: wP / 3},
@@ -358,7 +368,7 @@ func newHealthTUI(initialState *healthpb.HealthMessage, w, h int) *model {
 		table.WithHeight(h-2),
 		table.WithWidth(w),
 		table.WithColumns(columns),
-		table.WithRows(toTableRows(initialState)),
+		table.WithRows(toTableRows(nil, false)),
 		table.WithFocused(true),
 	)
 
@@ -374,74 +384,77 @@ func newHealthTUI(initialState *healthpb.HealthMessage, w, h int) *model {
 	tbl.Focus()
 	tbl.SetCursor(0)
 
-	m := &model{table: tbl, state: initialState, width: w, height: h}
+	m := &model{table: tbl, width: w, height: h}
 
 	return m
 }
 
-func toTableRows(msg *healthpb.HealthMessage) []table.Row {
-	rows := []table.Row{}
+type componentRow struct {
+	check  string
+	status string
+	rank   int
+	err    string
+}
 
-	type pair struct {
-		check           string
-		componentStatus *healthpb.ComponentStatus
+func toComponentRow(c *healthpb.Component, terminating bool) componentRow {
+	cond := c.GetCond()
+	row := componentRow{check: c.GetServiceId() + "/" + c.GetComponent()}
+	switch {
+	case !cond.GetInitialized():
+		row.status, row.rank, row.err = "STARTING", 2, cond.GetInitializingReason()
+	case !cond.GetHealthy():
+		row.status, row.rank, row.err = "UNHEALTHY", 4, cond.GetHealthyReason()
+	case !cond.GetReady():
+		row.status, row.rank, row.err = "NOT_READY", 3, cond.GetReadyReason()
+	default:
+		row.status, row.rank = "OK", 0
 	}
-	all := []pair{}
-	for st, details := range msg.GetStatuses() {
-		all = append(all, pair{
-			check:           st,
-			componentStatus: details,
-		})
+	if terminating && row.status != "UNHEALTHY" {
+		row.status, row.rank = "TERMINATING", 1
+	}
+	return row
+}
+
+func toTableRows(update *healthpb.StatusUpdate, terminating bool) []table.Row {
+	all := []componentRow{}
+	for _, c := range update.GetStatuses() {
+		all = append(all, toComponentRow(c, terminating))
 	}
 
-	stdslices.SortFunc(all, func(a, b pair) int {
-		errA := a.componentStatus.GetErr()
-		errB := b.componentStatus.GetErr()
-
+	stdslices.SortFunc(all, func(a, b componentRow) int {
 		// xor
-		if (len(errA) > 0) != (len(errB) > 0) {
-			if len(errB) > 0 {
+		if (len(a.err) > 0) != (len(b.err) > 0) {
+			if len(b.err) > 0 {
 				return 1
 			}
 			return -1
 		}
 
-		if a.componentStatus.Status != b.componentStatus.Status {
-			return int(b.componentStatus.GetStatus() - a.componentStatus.GetStatus())
+		if a.rank != b.rank {
+			return b.rank - a.rank
 		}
 
 		return strings.Compare(a.check, b.check)
 	})
 
+	rows := []table.Row{}
 	for _, val := range all {
-		check := val.check
-		st := ""
-		switch val.componentStatus.GetStatus() {
-		case healthpb.HealthStatus_HEALTH_STATUS_UNKNOWN,
-			healthpb.HealthStatus_HEALTH_STATUS_STARTING:
-			st = warnStyle.Render("STARTING")
-		case healthpb.HealthStatus_HEALTH_STATUS_NOT_READY:
-			st = warnStyle.Render("NOT_READY")
-		case healthpb.HealthStatus_HEALTH_STATUS_UNHEALTHY:
-			st = errStyle.Render("UNHEALTHY")
-		case healthpb.HealthStatus_HEALTH_STATUS_RUNNING:
-			st = okStyle.Render("OK")
-		case healthpb.HealthStatus_HEALTH_STATUS_TERMINATING:
-			st = terminatingStyle.Render("TERMINATING")
+		var st string
+		switch val.status {
+		case "STARTING", "NOT_READY":
+			st = warnStyle.Render(val.status)
+		case "UNHEALTHY":
+			st = errStyle.Render(val.status)
+		case "TERMINATING":
+			st = terminatingStyle.Render(val.status)
+		default:
+			st = okStyle.Render(val.status)
 		}
-		if val.componentStatus.GetErr() != "" {
-			check = errStyle.Render(check)
-		} else {
-			check = okStyle.Render(check)
+		check := okStyle.Render(val.check)
+		if val.err != "" {
+			check = errStyle.Render(val.check)
 		}
-		rows = append(
-			rows,
-			table.Row{
-				check,
-				st,
-				val.componentStatus.GetErr(),
-			},
-		)
+		rows = append(rows, table.Row{check, st, val.err})
 	}
 	return rows
 }

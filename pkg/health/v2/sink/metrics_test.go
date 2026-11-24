@@ -112,50 +112,6 @@ func TestMetrics(t *testing.T) {
 		return sink, reader
 	}
 
-	healthy := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
-		return healthv2.EvalStatus{
-			Service:     service,
-			Component:   component,
-			Initialized: condOK(),
-			Ready:       condOK(),
-			Healthy:     condOK(),
-		}
-	}
-
-	starting := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
-		return healthv2.EvalStatus{
-			Service:   service,
-			Component: component,
-			Initialized: healthv2.Condition{
-				OK: false,
-			},
-			Ready:   condOK(),
-			Healthy: condOK(),
-		}
-	}
-
-	notReady := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
-		return healthv2.EvalStatus{
-			Service:     service,
-			Component:   component,
-			Initialized: condOK(),
-			Ready: healthv2.Condition{
-				OK: false,
-			},
-			Healthy: condOK(),
-		}
-	}
-
-	unhealthy := func(service healthv2.ServiceID, component string) healthv2.EvalStatus {
-		return healthv2.EvalStatus{
-			Service:     service,
-			Component:   component,
-			Initialized: condOK(),
-			Ready:       condOK(),
-			Healthy:     condFail("foo"),
-		}
-	}
-
 	t.Run("simple lifecycle", func(t *testing.T) {
 		sink, reader := newSink(t)
 

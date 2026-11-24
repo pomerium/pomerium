@@ -16,7 +16,7 @@ func TestCLI(t *testing.T) {
 	t.Parallel()
 
 	ok := healthv2.Condition{OK: true}
-	failed := healthv2.Condition{Info: healthv2.Info{Reason: "boom"}}
+	failed := healthv2.Condition{Info: healthv2.Info{Reason: "internal error"}}
 	status := func(name string, initialized, ready, healthy healthv2.Condition) healthv2.EvalStatus {
 		return healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: name, Initialized: initialized, Ready: ready, Healthy: healthy}
 	}
@@ -55,21 +55,18 @@ func TestCLI(t *testing.T) {
 			healthy: true,
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			h := sink.NewHTTP()
-			h.Notify(tc.snap)
-			server := httptest.NewServer(http.HandlerFunc(h.Status))
-			t.Cleanup(server.Close)
+		h := sink.NewHTTP()
+		h.Notify(tc.snap)
+		server := httptest.NewServer(http.HandlerFunc(h.Status))
+		t.Cleanup(server.Close)
 
-			req, err := http.NewRequest(http.MethodGet, server.URL+"/status", nil)
-			require.NoError(t, err)
-			_, err = getHTTPStatus(server.Client(), req, tc.exclude)
-			if tc.healthy {
-				assert.NoError(t, err)
-			} else {
-				assert.ErrorIs(t, err, ErrUnhealthy)
-			}
-		})
+		req, err := http.NewRequest(http.MethodGet, server.URL+"/status", nil)
+		require.NoError(t, err)
+		_, err = getHTTPStatus(server.Client(), req, tc.exclude)
+		if tc.healthy {
+			assert.NoError(t, err)
+		} else {
+			assert.ErrorIs(t, err, ErrUnhealthy)
+		}
 	}
 }

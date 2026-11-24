@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/internal/testutil"
 	healthpb "github.com/pomerium/pomerium/pkg/grpc/health"
@@ -18,15 +17,20 @@ import (
 func TestSnapshotToPb(t *testing.T) {
 	t.Parallel()
 
-	ok := &healthpb.Condition{Ok: true}
-	failed := func(reason string) *healthpb.Condition {
-		return &healthpb.Condition{Reason: new(reason)}
-	}
 	for _, tc := range []struct {
 		name string
 		snap healthv2.Snapshot
-		want *healthpb.HealthMessage
+		want *healthpb.HealthMessageV2
 	}{
+		{
+			name: "empty",
+			snap: healthv2.Snapshot{},
+			want: &healthpb.HealthMessageV2{
+				Message: &healthpb.HealthMessageV2_Update{
+					Update: &healthpb.StatusUpdate{},
+				},
+			},
+		},
 		{
 			name: "starting",
 			snap: healthv2.Snapshot{Results: []healthv2.EvalStatus{
@@ -59,32 +63,51 @@ func TestSnapshotToPb(t *testing.T) {
 					Healthy:     condOK(),
 				},
 			}},
-			want: &healthpb.HealthMessage{
-				OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_STARTING,
-				OverallErr:    new("1 component(s) starting: Proxy/h4; 1 component(s) not ready: Proxy/h3"),
-				Statuses: map[string]*healthpb.ComponentStatus{
-					"Proxy/h1": {
-						Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-						Initialized: ok, Ready: ok, Healthy: ok,
-					},
-					"Proxy/h2": {
-						Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-						Initialized: ok, Ready: ok, Healthy: ok,
-						Attributes: map[string]string{
-							"ready.foo":    "bar",
-							"healthy.role": "leader",
+			want: &healthpb.HealthMessageV2{
+				Message: &healthpb.HealthMessageV2_Update{
+					Update: &healthpb.StatusUpdate{
+						Statuses: []*healthpb.Component{
+							{
+								ServiceId: "Proxy",
+								Component: "h1",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized: true,
+									Ready:       true,
+									Healthy:     true,
+								},
+							},
+							{
+								ServiceId: "Proxy",
+								Component: "h2",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized: true,
+									Ready:       true,
+									Healthy:     true,
+								},
+							},
+							{
+								ServiceId: "Proxy",
+								Component: "h3",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized: true,
+									Ready:       false,
+									ReadyReason: "syncing",
+									Healthy:     true,
+								},
+							},
+							{
+								ServiceId: "Proxy",
+								Component: "h4",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized:        false,
+									InitializingReason: "loading",
+									Ready:              true,
+									Healthy:            true,
+								},
+							},
 						},
 					},
-					"Proxy/h3": {
-						Status: healthpb.HealthStatus_HEALTH_STATUS_NOT_READY, Err: new("syncing"),
-						Initialized: ok, Ready: failed("syncing"), Healthy: ok,
-					},
-					"Proxy/h4": {
-						Status: healthpb.HealthStatus_HEALTH_STATUS_STARTING, Err: new("loading"),
-						Initialized: failed("loading"), Ready: failed("loading"), Healthy: ok,
-					},
 				},
-				Required: []string{"Proxy/h1", "Proxy/h2", "Proxy/h3", "Proxy/h4"},
 			},
 		},
 		{
@@ -98,252 +121,149 @@ func TestSnapshotToPb(t *testing.T) {
 					Healthy:     condOK(),
 				},
 				{
-					Service:     healthv2.ServiceProxy,
+					Service:     healthv2.ServiceAuthorize,
 					Component:   "h2",
 					Initialized: condOK(),
-					Ready:       condOK(),
+					Ready:       condFail("syncing"),
 					Healthy:     condFail("something went wrong"),
 				},
-				{
-					Service:     healthv2.ServiceProxy,
-					Component:   "h3",
-					Initialized: condOK(),
-					Ready:       condOK(),
-					Healthy:     condOK(),
-				},
 			}},
-			want: &healthpb.HealthMessage{
-				OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
-				OverallErr:    new("1 component(s) not healthy: Proxy/h2"),
-				Statuses: map[string]*healthpb.ComponentStatus{
-					"Proxy/h1": {
-						Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-						Initialized: ok, Ready: ok, Healthy: ok,
+			want: &healthpb.HealthMessageV2{
+				Message: &healthpb.HealthMessageV2_Update{
+					Update: &healthpb.StatusUpdate{
+						Statuses: []*healthpb.Component{
+							{
+								ServiceId: "Proxy",
+								Component: "h1",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized: true,
+									Ready:       true,
+									Healthy:     true,
+								},
+							},
+							{
+								ServiceId: "Authorize",
+								Component: "h2",
+								Cond: &healthpb.HealthConditionV2{
+									Initialized:   true,
+									Ready:         false,
+									ReadyReason:   "syncing",
+									Healthy:       false,
+									HealthyReason: "something went wrong",
+								},
+							},
+						},
 					},
-					"Proxy/h2": {
-						Status: healthpb.HealthStatus_HEALTH_STATUS_UNHEALTHY, Err: new("something went wrong"),
-						Initialized: ok, Ready: ok, Healthy: failed("something went wrong"),
-					},
-					"Proxy/h3": {
-						Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-						Initialized: ok, Ready: ok, Healthy: ok,
-					},
-				},
-				Required: []string{"Proxy/h1", "Proxy/h2", "Proxy/h3"},
-			},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			testutil.AssertProtoEqual(t, tc.want, snapshotToPb(tc.snap))
-		})
-	}
-}
-
-func TestSnapshotToPbEmpty(t *testing.T) {
-	t.Parallel()
-
-	msg := snapshotToPb(healthv2.Snapshot{})
-	assert.Equal(t, healthpb.OverallStatus_OVERALL_STATUS_STARTING, msg.OverallStatus)
-}
-
-func TestCheckerToPb(t *testing.T) {
-	t.Parallel()
-
-	ok := &healthpb.Condition{Ok: true}
-	failed := func(reason string) *healthpb.Condition {
-		return &healthpb.Condition{Reason: new(reason)}
-	}
-	for _, tc := range []struct {
-		name   string
-		status healthv2.EvalStatus
-		want   *healthpb.ComponentStatus
-	}{
-		{
-			name: "ok",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK(),
-				Ready:       condOK(),
-				Healthy:     condOK(),
-			},
-			want: &healthpb.ComponentStatus{
-				Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-				Initialized: ok, Ready: ok, Healthy: ok,
-			},
-		},
-		{
-			name: "starting",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condFail("loading"),
-				Ready:       condFail("loading"),
-				Healthy:     condOK(),
-			},
-			want: &healthpb.ComponentStatus{
-				Status: healthpb.HealthStatus_HEALTH_STATUS_STARTING, Err: new("loading"),
-				Initialized: failed("loading"), Ready: failed("loading"), Healthy: ok,
-			},
-		},
-		{
-			name: "not_ready",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK(),
-				Ready:       condFail("syncing"),
-				Healthy:     condOK(),
-			},
-			want: &healthpb.ComponentStatus{
-				Status: healthpb.HealthStatus_HEALTH_STATUS_NOT_READY, Err: new("syncing"),
-				Initialized: ok, Ready: failed("syncing"), Healthy: ok,
-			},
-		},
-		{
-			name: "unhealthy",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK(),
-				Ready:       condOK(),
-				Healthy:     condFail("internal error"),
-			},
-			want: &healthpb.ComponentStatus{
-				Status:      healthpb.HealthStatus_HEALTH_STATUS_UNHEALTHY,
-				Err:         new("internal error"),
-				Initialized: ok, Ready: ok,
-				Healthy: failed("internal error"),
-			},
-		},
-		{
-			name: "healthy_first",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK(),
-				Ready:       condFail("syncing"),
-				Healthy:     condFail("internal error"),
-			},
-			want: &healthpb.ComponentStatus{
-				Status: healthpb.HealthStatus_HEALTH_STATUS_UNHEALTHY, Err: new("internal error"),
-				Initialized: ok, Ready: failed("syncing"), Healthy: failed("internal error"),
-			},
-		},
-		{
-			name: "no_reason",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK(),
-				Ready:       condFail(""),
-				Healthy:     condOK(),
-			},
-			want: &healthpb.ComponentStatus{
-				Status: healthpb.HealthStatus_HEALTH_STATUS_NOT_READY, Err: new(""),
-				Initialized: ok, Ready: &healthpb.Condition{}, Healthy: ok,
-			},
-		},
-		{
-			name: "attributes",
-			status: healthv2.EvalStatus{
-				Service:     healthv2.ServiceProxy,
-				Component:   "a",
-				Initialized: condOK("shared", "i"),
-				Ready:       condOK("role", "follower", "shared", "r"),
-				Healthy:     condOK("shared", "h"),
-			},
-			want: &healthpb.ComponentStatus{
-				Status:      healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-				Initialized: ok, Ready: ok, Healthy: ok,
-				Attributes: map[string]string{
-					"initialized.shared": "i",
-					"ready.role":         "follower",
-					"ready.shared":       "r",
-					"healthy.shared":     "h",
 				},
 			},
 		},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			testutil.AssertProtoEqual(t, tc.want, checkerToPb(tc.status))
-		})
+		testutil.AssertProtoEqual(t, tc.want, snapshotToPbV2(tc.snap), tc.name)
 	}
 }
 
-func TestGRPCStream(t *testing.T) {
+func TestGRPC(t *testing.T) {
 	t.Parallel()
 
-	h1, h2, h3 := newSimpleEvaluator("h1"), newSimpleEvaluator("h2"), newSimpleEvaluator("h3")
-	sharedKey := []byte("key")
-	sink := NewGRPC(time.Millisecond, func() []byte {
-		return sharedKey
+	sharedKey := func() []byte { return []byte("key") }
+
+	newSink := func(t *testing.T, batchWindow time.Duration) (*GRPC, healthpb.HealthNotifierV2Client) {
+		sink := NewGRPC(batchWindow, sharedKey)
+		sink.Run()
+		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
+			healthpb.RegisterHealthNotifierV2Server(s, sink)
+		}, grpc.WithStreamInterceptor(grpcutil.WithStreamSignedJWT(sharedKey)))
+		return sink, healthpb.NewHealthNotifierV2Client(cc)
+	}
+
+	connect := func(t *testing.T, client healthpb.HealthNotifierV2Client) grpc.ServerStreamingClient[healthpb.HealthMessageV2] {
+		stream, err := client.SyncHealthV2(t.Context(), &healthpb.HealthStreamRequestV2{})
+		require.NoError(t, err)
+		return stream
+	}
+
+	recv := func(t *testing.T, stream grpc.ServerStreamingClient[healthpb.HealthMessageV2]) *healthpb.HealthMessageV2 {
+		msg, err := stream.Recv()
+		require.NoError(t, err)
+		return msg
+	}
+
+	t.Run("lifecycle", func(t *testing.T) {
+		sink, client := newSink(t, time.Millisecond)
+		stream := connect(t, client)
+
+		assert.NotNil(t, recv(t, stream).GetInit())
+		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
+
+		snap := snapshotOf(
+			starting(healthv2.ServiceControlPlane, "foo"),
+			healthy(healthv2.ServiceControlPlane, "bar"),
+		)
+		sink.Notify(snap)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+
+		snap = snapshotOf(
+			healthy(healthv2.ServiceControlPlane, "foo"),
+			healthy(healthv2.ServiceControlPlane, "bar"),
+		)
+		sink.Notify(snap)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+
+		snap = snapshotOf(
+			notReady(healthv2.ServiceControlPlane, "foo"),
+			unhealthy(healthv2.ServiceControlPlane, "bar"),
+		)
+		sink.Notify(snap)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+
+		sink.Shutdown(t.Context())
+		assert.NotNil(t, recv(t, stream).GetTerm())
 	})
 
-	m, err := healthv2.NewManager(time.Millisecond, time.Millisecond*50)
-	require.NoError(t, err)
-	for _, c := range []*testEvaluator{h1, h2, h3} {
-		m.RegisterEvaluator(c)
-	}
-	m.RegisterSink(sink)
-	runManager(t, m)
-	require.Eventually(t, func() bool { return m.Snapshot().Ready() }, time.Second, time.Millisecond)
+	t.Run("batching", func(t *testing.T) {
+		sink, client := newSink(t, 100*time.Millisecond)
+		stream := connect(t, client)
 
-	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
-		healthpb.RegisterHealthNotifierServer(s, sink)
-	}, grpc.WithStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte { return sharedKey })))
-	streams := make([]grpc.ServerStreamingClient[healthpb.HealthMessage], 2)
-	for i := range streams {
-		var err error
-		streams[i], err = healthpb.NewHealthNotifierClient(cc).SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
-		require.NoError(t, err)
-	}
+		assert.NotNil(t, recv(t, stream).GetInit())
+		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
 
-	ok := &healthpb.Condition{Ok: true}
-	runningPb := func() *healthpb.ComponentStatus {
-		return &healthpb.ComponentStatus{Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING, Initialized: ok, Ready: ok, Healthy: ok}
-	}
-	initial := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"Proxy/h1": runningPb(),
-			"Proxy/h2": runningPb(),
-			"Proxy/h3": runningPb(),
-		},
-		Required: []string{"Proxy/h1", "Proxy/h2", "Proxy/h3"},
-	}
-	for _, s := range streams {
-		msg, err := s.Recv()
-		require.NoError(t, err)
-		testutil.AssertProtoEqual(t, initial, msg)
-	}
+		sink.Notify(snapshotOf(
+			starting(healthv2.ServiceControlPlane, "foo"),
+		))
+		sink.Notify(snapshotOf(
+			notReady(healthv2.ServiceControlPlane, "foo"),
+		))
+		last := snapshotOf(
+			healthy(healthv2.ServiceControlPlane, "foo"),
+		)
+		sink.Notify(last)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(last), recv(t, stream))
+	})
 
-	h2.set(condOK(), condFail("something went wrong"))
-	want := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
-		OverallErr:    new("1 component(s) not healthy: Proxy/h2"),
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"Proxy/h1": runningPb(),
-			"Proxy/h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_UNHEALTHY, Err: new("something went wrong"),
-				Initialized: ok, Ready: ok, Healthy: &healthpb.Condition{Reason: new("something went wrong")},
-			},
-			"Proxy/h3": runningPb(),
-		},
-		Required: []string{"Proxy/h1", "Proxy/h2", "Proxy/h3"},
-	}
-	for _, s := range streams {
-		for {
-			msg, err := s.Recv()
-			require.NoError(t, err)
-			if proto.Equal(want, msg) {
-				break
-			}
-			testutil.AssertProtoEqual(t, initial, msg, "only the previous state may be repeated")
-		}
-	}
+	t.Run("subscribers", func(t *testing.T) {
+		sink, client := newSink(t, time.Millisecond)
+		first := connect(t, client)
+
+		assert.NotNil(t, recv(t, first).GetInit())
+		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, first))
+
+		snap := snapshotOf(
+			healthy(healthv2.ServiceControlPlane, "foo"),
+		)
+		sink.Notify(snap)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, first))
+
+		second := connect(t, client)
+		assert.NotNil(t, recv(t, second).GetInit())
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, second))
+
+		snap = snapshotOf(
+			unhealthy(healthv2.ServiceControlPlane, "foo"),
+		)
+		sink.Notify(snap)
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, first))
+		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, second))
+	})
 }
 
 func TestGRPCSecure(t *testing.T) {
@@ -353,10 +273,10 @@ func TestGRPCSecure(t *testing.T) {
 		return []byte("key")
 	})
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
-		healthpb.RegisterHealthNotifierServer(s, sink)
+		healthpb.RegisterHealthNotifierV2Server(s, sink)
 	}, grpc.WithStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte { return []byte("wrong") })))
 
-	stream, err := healthpb.NewHealthNotifierClient(cc).SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
+	stream, err := healthpb.NewHealthNotifierV2Client(cc).SyncHealthV2(t.Context(), &healthpb.HealthStreamRequestV2{})
 	require.NoError(t, err)
 	_, err = stream.Recv()
 	require.Error(t, err)

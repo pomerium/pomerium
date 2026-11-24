@@ -4,6 +4,47 @@ package health;
 
 option go_package = "github.com/pomerium/pomerium/pkg/grpc/health";
 
+service HealthNotifierV2 {
+  rpc SyncHealthV2(HealthStreamRequestV2) returns (stream HealthMessageV2);
+}
+
+message HealthStreamRequestV2 {}
+
+message HealthMessageV2 {
+  oneof message {
+    InitMessage        init   = 1;
+    StatusUpdate       update = 2;
+    TerminatingMessage term   = 3;
+  }
+}
+
+// Sent before sending a status update. Client implementations can
+// choose how to interpret this message.
+message InitMessage {}
+
+// Sent when Pomerium is shuttding down. Client implementations can
+// choose how to interpret this message.
+message TerminatingMessage {}
+
+message StatusUpdate {
+  repeated Component statuses = 1;
+}
+
+message Component {
+  string            service_id = 1;
+  string            component  = 2;
+  HealthConditionV2 cond       = 3;
+}
+
+message HealthConditionV2 {
+  bool   initialized         = 1;
+  string initializing_reason = 2;
+  bool   ready               = 3;
+  string ready_reason        = 4;
+  bool   healthy             = 5;
+  string healthy_reason      = 6;
+}
+
 service HealthNotifier {
   rpc SyncHealth(HealthStreamRequest) returns (stream HealthMessage);
 }
@@ -14,9 +55,6 @@ enum HealthStatus {
   HEALTH_STATUS_UNKNOWN     = 0;
   HEALTH_STATUS_RUNNING     = 1;
   HEALTH_STATUS_TERMINATING = 2;
-  HEALTH_STATUS_STARTING    = 3;
-  HEALTH_STATUS_NOT_READY   = 4;
-  HEALTH_STATUS_UNHEALTHY   = 5;
 }
 
 enum OverallStatus {

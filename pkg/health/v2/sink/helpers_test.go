@@ -1,10 +1,6 @@
 package sink
 
 import (
-	"context"
-	"sync/atomic"
-	"testing"
-
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -26,52 +22,46 @@ func condFail(reason string) healthv2.Condition {
 	return healthv2.Condition{Info: healthv2.Info{Reason: reason}}
 }
 
-func checkerStatus(name string, ready, healthy healthv2.Condition) healthv2.EvalStatus {
-	return healthv2.EvalStatus{Service: healthv2.ServiceProxy, Component: name, Initialized: condOK(), Ready: ready, Healthy: healthy}
-}
-
 func snapshotOf(checkers ...healthv2.EvalStatus) healthv2.Snapshot {
 	return healthv2.Snapshot{Results: checkers}
 }
 
-type testEvaluator struct {
-	name    string
-	ready   atomic.Pointer[healthv2.Condition]
-	healthy atomic.Pointer[healthv2.Condition]
+func healthy(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+	return healthv2.EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condOK(),
+	}
 }
 
-func newSimpleEvaluator(name string) *testEvaluator {
-	c := &testEvaluator{name: name}
-	c.set(condOK(), condOK())
-	return c
+func starting(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+	return healthv2.EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condFail("loading"),
+		Ready:       condFail("loading"),
+		Healthy:     condOK(),
+	}
 }
 
-func (c *testEvaluator) set(ready, healthy healthv2.Condition) {
-	c.ready.Store(&ready)
-	c.healthy.Store(&healthy)
+func notReady(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+	return healthv2.EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condFail("syncing"),
+		Healthy:     condOK(),
+	}
 }
 
-func (c *testEvaluator) Service() healthv2.ServiceID { return healthv2.ServiceProxy }
-
-func (c *testEvaluator) Component() string { return c.name }
-
-func (c *testEvaluator) Initialized(context.Context) (bool, healthv2.Info) {
-	return true, healthv2.Info{}
-}
-
-func (c *testEvaluator) Ready(context.Context) (bool, healthv2.Info) {
-	r := c.ready.Load()
-	return r.OK, r.Info
-}
-
-func (c *testEvaluator) Healthy(context.Context) (bool, healthv2.Info) {
-	h := c.healthy.Load()
-	return h.OK, h.Info
-}
-
-func (c *testEvaluator) OnShutdown(context.Context, error) {}
-
-func runManager(t *testing.T, m *healthv2.Manager) {
-	t.Helper()
-	go m.Run(t.Context())
+func unhealthy(service healthv2.ServiceID, component string) healthv2.EvalStatus {
+	return healthv2.EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condFail("foo"),
+	}
 }
