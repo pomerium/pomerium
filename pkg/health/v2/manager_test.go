@@ -26,26 +26,25 @@ func TestManager(t *testing.T) {
 		m := newTestManager(t)
 		m.RegisterEvaluator(&fakeEvaluator{
 			service:     ServiceProxy,
-			component:   "proxy",
+			component:   "foo",
 			initialized: alwaysOK,
 			ready:       alwaysOK,
 			healthy:     alwaysOK,
 		})
 		m.RegisterEvaluator(&fakeEvaluator{
 			service:     ServiceControlPlane,
-			component:   "xds",
+			component:   "bar",
 			initialized: alwaysOK,
 			ready:       alwaysOK,
 			healthy:     alwaysOK,
 		})
 		m.poll(t.Context())
 		assert.Equal(t, Snapshot{Results: []EvalStatus{
-			running(ServiceControlPlane, "xds"),
-			running(ServiceProxy, "proxy"),
+			running(ServiceControlPlane, "bar"),
+			running(ServiceProxy, "foo"),
 		}}, m.Snapshot())
 	})
 
-	// tests that enforces the state transition starting -> ready.
 	t.Run("uninitialized", func(t *testing.T) {
 		t.Parallel()
 		m := newTestManager(t)
@@ -55,7 +54,7 @@ func TestManager(t *testing.T) {
 		var readyCalls atomic.Int32
 		m.RegisterEvaluator(&fakeEvaluator{
 			service:     ServiceProxy,
-			component:   "proxy",
+			component:   "foo",
 			initialized: loadCond(&initialized),
 			ready: func(context.Context) (bool, Info) {
 				readyCalls.Add(1)
@@ -67,7 +66,13 @@ func TestManager(t *testing.T) {
 		m.poll(t.Context())
 		snap := m.Snapshot()
 		assert.Equal(t, []EvalStatus{
-			{Service: ServiceProxy, Component: "proxy", Initialized: loading, Ready: loading, Healthy: condOK()},
+			{
+				Service:     ServiceProxy,
+				Component:   "foo",
+				Initialized: loading,
+				Ready:       loading,
+				Healthy:     condOK(),
+			},
 		}, snap.Results)
 		assert.Zero(t, readyCalls.Load(), "ready is not called before initialized")
 		assert.False(t, snap.Initialized())
@@ -76,28 +81,31 @@ func TestManager(t *testing.T) {
 
 		initialized.Store(new(condOK()))
 		m.poll(t.Context())
-		assert.Equal(t, []EvalStatus{running(ServiceProxy, "proxy")}, m.Snapshot().Results)
+		assert.Equal(t, []EvalStatus{running(ServiceProxy, "foo")}, m.Snapshot().Results)
 		assert.Equal(t, int32(1), readyCalls.Load())
 
 		initialized.Store(&loading)
 		m.poll(t.Context())
-		assert.Equal(t, []EvalStatus{running(ServiceProxy, "proxy")}, m.Snapshot().Results)
+		assert.Equal(t, []EvalStatus{running(ServiceProxy, "foo")}, m.Snapshot().Results)
 		assert.Equal(t, int32(2), readyCalls.Load())
 	})
 
 	t.Run("sink", func(t *testing.T) {
 		t.Parallel()
-		m := newTestManager(t)
-		s1, s2 := &recordingSink{}, &recordingSink{}
-		m.RegisterSink(s1)
-		m.RegisterSink(s2)
-		assert.False(t, s1.isStarted())
-		assert.False(t, s2.isStarted())
+		synctest.Test(t, func(t *testing.T) {
+			m := newTestManager(t)
+			s1, s2 := &recordingSink{}, &recordingSink{}
+			m.RegisterSink(s1)
+			m.RegisterSink(s2)
+			assert.False(t, s1.isStarted())
+			assert.False(t, s2.isStarted())
 
-		go m.Run(t.Context())
-		t.Cleanup(m.Stop)
-		assert.Eventually(t, s1.isStarted, time.Second, time.Millisecond)
-		assert.Eventually(t, s2.isStarted, time.Second, time.Millisecond)
+			go m.Run(t.Context())
+			synctest.Wait()
+			assert.True(t, s1.isStarted())
+			assert.True(t, s2.isStarted())
+			m.Stop()
+		})
 	})
 
 	t.Run("notify", func(t *testing.T) {
@@ -108,7 +116,7 @@ func TestManager(t *testing.T) {
 		healthy.Store(new(condOK()))
 		m.RegisterEvaluator(&fakeEvaluator{
 			service:     ServiceProxy,
-			component:   "proxy",
+			component:   "foo",
 			initialized: alwaysOK,
 			ready:       loadCond(&ready),
 			healthy:     loadCond(&healthy),
@@ -139,49 +147,56 @@ func TestManager(t *testing.T) {
 func TestManagerCheckTimeout(t *testing.T) {
 	t.Parallel()
 
-	m := newTestManager(t)
-	release := make(chan struct{})
-	t.Cleanup(func() { close(release) })
+	synctest.Test(t, func(t *testing.T) {
+		m := newTestManager(t)
+		release := make(chan struct{})
 
-	var slowCalls atomic.Int32
-	m.RegisterEvaluator(&fakeEvaluator{
-		service:     ServiceDataBroker,
-		component:   "slow",
-		initialized: alwaysOK,
-		ready: func(context.Context) (bool, Info) {
-			slowCalls.Add(1)
-			<-release
-			return true, Info{}
-		},
-		healthy: alwaysOK,
+		var slowCalls atomic.Int32
+		m.RegisterEvaluator(&fakeEvaluator{
+			service:     ServiceDataBroker,
+			component:   "slow",
+			initialized: alwaysOK,
+			ready: func(context.Context) (bool, Info) {
+				slowCalls.Add(1)
+				<-release
+				return true, Info{}
+			},
+			healthy: alwaysOK,
+		})
+		m.RegisterEvaluator(&fakeEvaluator{
+			service:     ServiceProxy,
+			component:   "fast",
+			initialized: alwaysOK,
+			ready:       alwaysOK,
+			healthy:     alwaysOK,
+		})
+
+		timedOut := condFail("health check DataBroker/slow timed out")
+		for i := range 3 {
+			start := time.Now()
+			m.poll(t.Context())
+			assert.Less(t, time.Since(start), time.Second, "poll %d is bounded by the check timeout", i)
+
+			snap := m.Snapshot()
+			assert.Equal(t, []EvalStatus{
+				{
+					Service:     ServiceDataBroker,
+					Component:   "slow",
+					Initialized: timedOut,
+					Ready:       timedOut,
+					Healthy:     timedOut,
+				},
+				running(ServiceProxy, "fast"),
+			}, snap.Results)
+			assert.False(t, snap.Ready())
+			assert.False(t, snap.Healthy())
+		}
+		assert.Equal(t, int32(1), slowCalls.Load(), "no second call while the first is in flight")
+
+		close(release)
 	})
-	m.RegisterEvaluator(&fakeEvaluator{
-		service:     ServiceProxy,
-		component:   "fast",
-		initialized: alwaysOK,
-		ready:       alwaysOK,
-		healthy:     alwaysOK,
-	})
-
-	timedOut := condFail("health check DataBroker/slow timed out")
-	for i := range 3 {
-		start := time.Now()
-		m.poll(t.Context())
-		assert.Less(t, time.Since(start), time.Second, "poll %d is bounded by the check timeout", i)
-
-		snap := m.Snapshot()
-		assert.Equal(t, []EvalStatus{
-			{Service: ServiceDataBroker, Component: "slow", Initialized: timedOut, Ready: timedOut, Healthy: timedOut},
-			running(ServiceProxy, "fast"),
-		}, snap.Results)
-		assert.False(t, snap.Ready())
-		assert.False(t, snap.Healthy())
-	}
-	assert.Equal(t, int32(1), slowCalls.Load(), "no second call while the first is in flight")
 }
 
-// makes sure we aren't opening duplicate polls or scheduling them immediately
-// after the last one finished.
 func TestManagerPollIntervalAfterTimeout(t *testing.T) {
 	t.Parallel()
 

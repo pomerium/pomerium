@@ -24,18 +24,14 @@ func condFail(reason string) Condition {
 	return Condition{Info: Info{Reason: reason}}
 }
 
-func evalResult(service ServiceID, name string, initialized, ready, healthy Condition) EvalStatus {
-	return EvalStatus{Service: service, Component: name, Initialized: initialized, Ready: ready, Healthy: healthy}
-}
-
-func uninitialized(c EvalStatus, reason string) EvalStatus {
-	c.Initialized = condFail(reason)
-	c.Ready = condFail(reason)
-	return c
-}
-
-func running(service ServiceID, name string) EvalStatus {
-	return evalResult(service, name, condOK(), condOK(), condOK())
+func running(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condOK(),
+	}
 }
 
 type fakeEvaluator struct {

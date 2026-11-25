@@ -6,14 +6,45 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func starting(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condFail("loading"),
+		Ready:       condFail("loading"),
+		Healthy:     condOK(),
+	}
+}
+
+func notReady(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condFail("syncing"),
+		Healthy:     condOK(),
+	}
+}
+
+func unhealthy(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condFail("unhealthy"),
+	}
+}
+
 func TestSnapshotProbes(t *testing.T) {
 	t.Parallel()
 
 	for _, tc := range []struct {
-		name                        string
-		results                     []EvalStatus
-		initialized, ready, healthy bool
-		keys                        []string
+		name        string
+		results     []EvalStatus
+		initialized bool
+		ready       bool
+		healthy     bool
 	}{
 		{
 			name: "empty",
@@ -21,59 +52,64 @@ func TestSnapshotProbes(t *testing.T) {
 		{
 			name:        "ok",
 			results:     []EvalStatus{running(ServiceProxy, "c")},
-			initialized: true, ready: true, healthy: true,
-			keys: []string{"Proxy/c"},
+			initialized: true,
+			ready:       true,
+			healthy:     true,
 		},
 		{
 			name:    "starting",
-			results: []EvalStatus{uninitialized(running("", "c"), "loading")},
+			results: []EvalStatus{starting("", "c")},
 			healthy: true,
-			keys:    []string{"/c"},
 		},
 		{
 			name:        "not_ready",
-			results:     []EvalStatus{evalResult("", "c", condOK(), condFail("syncing"), condOK())},
-			initialized: true, healthy: true,
-			keys: []string{"/c"},
+			results:     []EvalStatus{notReady("", "c")},
+			initialized: true,
+			healthy:     true,
 		},
 		{
 			name:        "unhealthy",
-			results:     []EvalStatus{evalResult("", "c", condOK(), condOK(), condFail("unhealthy"))},
-			initialized: true, ready: true,
-			keys: []string{"/c"},
-		},
-		{
-			name:    "uninitialized_ready",
-			results: []EvalStatus{evalResult("", "c", condFail("loading"), condOK(), condOK())},
-			ready:   true, healthy: true,
-			keys: []string{"/c"},
+			results:     []EvalStatus{unhealthy("", "c")},
+			initialized: true,
+			ready:       true,
 		},
 		{
 			name: "one_of_many",
 			results: []EvalStatus{
-				running(ServiceAuthorize, "b"),
-				evalResult(ServiceAuthorize, "c", condOK(), condFail("syncing"), condFail("unhealthy")),
 				running(ServiceProxy, "a"),
+				notReady(ServiceAuthorize, "b"),
+				unhealthy(ServiceAuthorize, "c"),
 			},
 			initialized: true,
-			keys:        []string{"Authorize/b", "Authorize/c", "Proxy/a"},
 		},
 		{
 			name: "info_ignored",
-			results: []EvalStatus{evalResult("", "c", condOK(),
-				Condition{OK: true, Info: Info{Reason: "stale", Details: map[string]string{"role": "follower"}}},
-				condOK("k", "v"),
-			)},
-			initialized: true, ready: true, healthy: true,
-			keys: []string{"/c"},
+			results: []EvalStatus{{
+				Component:   "c",
+				Initialized: condOK(),
+				Ready:       Condition{OK: true, Info: Info{Reason: "stale", Details: map[string]string{"role": "follower"}}},
+				Healthy:     condOK("k", "v"),
+			}},
+			initialized: true,
+			ready:       true,
+			healthy:     true,
 		},
 	} {
 		snap := Snapshot{Results: tc.results}
-		assert.Equal(t, tc.initialized, snap.Initialized(), "initialized")
-		assert.Equal(t, tc.ready, snap.Ready(), "ready")
-		assert.Equal(t, tc.healthy, snap.Healthy(), "healthy")
-		assert.Equal(t, tc.keys, snap.Keys(), "keys")
+		assert.Equal(t, tc.initialized, snap.Initialized(), "%s: initialized", tc.name)
+		assert.Equal(t, tc.ready, snap.Ready(), "%s: ready", tc.name)
+		assert.Equal(t, tc.healthy, snap.Healthy(), "%s: healthy", tc.name)
 	}
+}
+
+func TestSnapshotKeys(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, Snapshot{}.Keys())
+	assert.Equal(t, []string{"Authorize/b", "Proxy/a"}, Snapshot{Results: []EvalStatus{
+		running(ServiceProxy, "a"),
+		running(ServiceAuthorize, "b"),
+	}}.Keys())
 }
 
 func TestCheckerStatusState(t *testing.T) {
@@ -91,35 +127,39 @@ func TestCheckerStatusState(t *testing.T) {
 		},
 		{
 			name:   "starting",
-			status: uninitialized(running("", "c"), "loading"),
+			status: starting("", "c"),
 			state:  StateStarting,
 		},
 		{
 			name:   "not_ready",
-			status: evalResult("", "c", condOK(), condFail("syncing"), condOK()),
+			status: notReady("", "c"),
 			state:  StateNotReady,
 		},
 		{
 			name:   "unhealthy",
-			status: evalResult("", "c", condOK(), condOK(), condFail("unhealthy")),
+			status: unhealthy("", "c"),
 			state:  StateUnhealthy,
 		},
 		{
-			name:   "starting_over_unhealthy",
-			status: uninitialized(evalResult("", "c", condOK(), condOK(), condFail("unhealthy")), "loading"),
-			state:  StateStarting,
+			name: "starting > unhealthy",
+			status: EvalStatus{
+				Component:   "c",
+				Initialized: condFail("loading"),
+				Ready:       condFail("loading"),
+				Healthy:     condFail("unhealthy"),
+			},
+			state: StateStarting,
 		},
 		{
-			name:   "starting_over_ready",
-			status: evalResult("", "c", condFail("loading"), condOK(), condOK()),
-			state:  StateStarting,
-		},
-		{
-			name:   "unhealthy_over_not_ready",
-			status: evalResult("", "c", condOK(), condFail("syncing"), condFail("unhealthy")),
-			state:  StateUnhealthy,
+			status: EvalStatus{
+				Component:   "c",
+				Initialized: condOK(),
+				Ready:       condFail("syncing"),
+				Healthy:     condFail("unhealthy"),
+			},
+			state: StateUnhealthy,
 		},
 	} {
-		assert.Equal(t, tc.state, tc.status.State())
+		assert.Equal(t, tc.state, tc.status.State(), tc.name)
 	}
 }
