@@ -34,7 +34,7 @@ func TestDeleteDataBrokerRecord(t *testing.T) {
 	require.NoError(t, err)
 	s1 = res.Records[0]
 
-	querierWithLocalCache := storage.NewCachingQuerier(storage.NewQuerier(client), storage.NewGlobalCache(time.Hour))
+	querierWithLocalCache := storage.NewCachingQuerier(storage.NewQuerier(cc), storage.NewGlobalCache(time.Hour))
 	querierWithLocalAndGlobalCache := storage.NewCachingQuerier(querierWithLocalCache, storage.GlobalCache)
 
 	// get the record and fill the caches

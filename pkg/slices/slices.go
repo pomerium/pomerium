@@ -140,3 +140,17 @@ func LastIndex[S ~[]E, E comparable](s S, v E) int {
 	}
 	return -1
 }
+
+// Any is an alias for slices.ContainsFunc
+func Any[T any](s []T, predicate func(T) bool) bool {
+	return slices.ContainsFunc(s, predicate)
+}
+
+func All[T any](s []T, predicate func(T) bool) bool {
+	for _, item := range s {
+		if !predicate(item) {
+			return false
+		}
+	}
+	return true
+}

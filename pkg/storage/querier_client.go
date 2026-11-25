@@ -8,15 +8,20 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 type clientQuerier struct {
 	client databroker.DataBrokerServiceClient
+	healthv2.Evaluator
 }
 
 // NewQuerier creates a new Querier that implements the Querier interface by making calls to the databroker over gRPC.
-func NewQuerier(client databroker.DataBrokerServiceClient) Querier {
-	return &clientQuerier{client: client}
+func NewQuerier(cc grpc.ClientConnInterface) Querier {
+	return &clientQuerier{
+		client:    databroker.NewDataBrokerServiceClient(cc),
+		Evaluator: healthv2.NewGrpcCCEvaluator(cc),
+	}
 }
 
 func (q *clientQuerier) InvalidateCache(_ context.Context, _ *databroker.QueryRequest) {}

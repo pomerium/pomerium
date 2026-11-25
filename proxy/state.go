@@ -28,6 +28,7 @@ type proxyState struct {
 
 	sharedKey                           []byte
 	sessionStore                        *config.SessionStore
+	dataBrokerClientConnection          *googlegrpc.ClientConn
 	dataBrokerClient                    databroker.DataBrokerServiceClient
 	programmaticRedirectDomainWhitelist []string
 	authenticateFlow                    authenticateFlow
@@ -73,6 +74,7 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 	if err != nil {
 		return nil, err
 	}
+	state.dataBrokerClientConnection = dataBrokerConn
 	state.dataBrokerClient = databroker.NewDataBrokerServiceClient(dataBrokerConn)
 
 	state.programmaticRedirectDomainWhitelist = cfg.Options.ProgrammaticRedirectDomainWhitelist
