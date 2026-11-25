@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/internal/signal"
-	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
@@ -317,11 +316,7 @@ func (mgr *Manager) DeltaAggregatedResources(
 	})
 	err := eg.Wait()
 
-	// TODO : I think this can be safelly remove alongside the interceptor
-	// to just invert the condition after the OnShutdownHook
-	if !errors.Is(context.Cause(stream.Context()), contextutil.ErrShutdown) {
-		mgr.updateSync(func() { streamSync.endLocked(err) })
-	}
+	mgr.updateSync(func() { streamSync.endLocked(err) })
 	return err
 }
 

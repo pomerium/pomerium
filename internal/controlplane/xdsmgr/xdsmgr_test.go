@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"maps"
-	"net"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,16 +18,13 @@ import (
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/credentials/insecure"
 	grpcstatus "google.golang.org/grpc/status"
-	"google.golang.org/grpc/test/bufconn"
 	"hegel.dev/go/hegel"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
 	"github.com/pomerium/pomerium/internal/testutil"
-	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/protoutil"
@@ -36,12 +32,18 @@ import (
 
 // testStream drives a manager over a gRPC stream as envoy would.
 type testStream struct {
-	t      testing.TB
-	ctx    context.Context
-	mgr    *Manager
-	client envoy_service_discovery_v3.AggregatedDiscoveryServiceClient
-	stream envoy_service_discovery_v3.AggregatedDiscoveryService_DeltaAggregatedResourcesClient
-	queued chan int
+	t        testing.TB
+	ctx      context.Context
+	mgr      *Manager
+	client   envoy_service_discovery_v3.AggregatedDiscoveryServiceClient
+	stream   envoy_service_discovery_v3.AggregatedDiscoveryService_DeltaAggregatedResourcesClient
+	queued   chan int
+	received chan received
+}
+
+type received struct {
+	res *envoy_service_discovery_v3.DeltaDiscoveryResponse
+	err error
 }
 
 // newTestStream serves the manager and opens a stream to it, with a deadline.
@@ -73,7 +75,35 @@ func openTestStream(
 	mgr.onResponsesQueued = func(n int) { queued <- n }
 	stream, err := client.DeltaAggregatedResources(ctx)
 	require.NoError(t, err)
-	return &testStream{t: t, ctx: ctx, mgr: mgr, client: client, stream: stream, queued: queued}
+	s := &testStream{t: t, ctx: ctx, mgr: mgr, client: client, stream: stream, queued: queued, received: make(chan received, 16)}
+	go s.receive()
+	return s
+}
+
+// receive reads the stream continuously so that the manager is never blocked
+// on flow control while the test waits for onResponsesQueued.
+func (s *testStream) receive() {
+	for {
+		res, err := s.stream.Recv()
+		select {
+		case <-s.ctx.Done():
+			return
+		case s.received <- received{res: res, err: err}:
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *testStream) recv() (*envoy_service_discovery_v3.DeltaDiscoveryResponse, error) {
+	s.t.Helper()
+	select {
+	case <-s.ctx.Done():
+		return nil, context.Cause(s.ctx)
+	case r := <-s.received:
+		return r.res, r.err
+	}
 }
 
 // settle returns the responses the manager queued in reaction to the last
@@ -88,7 +118,7 @@ func (s *testStream) settle() []*envoy_service_discovery_v3.DeltaDiscoveryRespon
 	}
 	responses := make([]*envoy_service_discovery_v3.DeltaDiscoveryResponse, 0, n)
 	for range n {
-		res, err := s.stream.Recv()
+		res, err := s.recv()
 		require.NoError(s.t, err)
 		responses = append(responses, res)
 	}
@@ -130,14 +160,6 @@ func resourceRefs(responses ...*envoy_service_discovery_v3.DeltaDiscoveryRespons
 		}
 	}
 	return refs
-}
-
-func runHealthManager(t *testing.T, mgr *Manager, opts *config.Options) *healthv2.Manager {
-	t.Helper()
-	hm := healthv2.NewManager(healthv2.Options{PollInterval: 10 * time.Millisecond, CheckTimeout: time.Second})
-	hm.RegisterHealthChecker(mgr)
-	go hm.Run(t.Context())
-	return hm
 }
 
 func TestManager(t *testing.T) {
@@ -529,52 +551,39 @@ func TestXDSHealthChecks(t *testing.T) {
 		s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
 
 		require.NoError(t, s.stream.CloseSend())
-		_, err := s.stream.Recv()
+		_, err := s.recv()
 		require.Error(t, err)
 
-		assert.EventuallyWithT(t, func(c *assert.CollectT) {
-			healthy, info := mgr.Healthy(t.Context())
-			assert.False(c, healthy)
-			assert.Contains(c, info.Reason, "stream ended")
-		}, 2*time.Second, 10*time.Millisecond)
+		healthy, info := mgr.Healthy(t.Context())
+		assert.False(t, healthy)
+		assert.Contains(t, info.Reason, "stream ended")
 	})
 
 	t.Run("shutdown", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resources)
-		shutdownCtx, shutdown := context.WithCancelCause(t.Context())
-		li := bufconn.Listen(1024 * 1024)
-		srv := grpc.NewServer(grpc.StreamInterceptor(contextutil.ShutdownCauseStreamInterceptor(shutdownCtx)))
-		envoy_service_discovery_v3.RegisterAggregatedDiscoveryServiceServer(srv, mgr)
-		go srv.Serve(li)
-		t.Cleanup(srv.Stop)
-		cc, err := grpc.NewClient("passthrough://bufnet",
-			grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return li.Dial() }),
-			grpc.WithTransportCredentials(insecure.NewCredentials()),
-		)
-		require.NoError(t, err)
-		t.Cleanup(func() { cc.Close() })
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		t.Cleanup(cancel)
-		s := openTestStream(ctx, t, mgr, envoy_service_discovery_v3.NewAggregatedDiscoveryServiceClient(cc))
+		s := newTestStream(t, mgr)
 		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
 		require.Len(t, responses, 1)
 		s.ack(listenerTypeURL, responses[0].GetNonce())
 		readyBefore, readyInfoBefore := mgr.Ready(t.Context())
-		healthyBefore, healthyInfoBefore := mgr.Healthy(t.Context())
+		healthy, _ := mgr.Healthy(t.Context())
+		require.True(t, healthy)
 
-		shutdown(fmt.Errorf("test: %w", contextutil.ErrShutdown))
+		mgr.OnShutdown(t.Context(), nil)
+		healthy, _ = mgr.Healthy(t.Context())
+		assert.False(t, healthy, "an open stream should be unhealthy after shutdown")
+
 		require.NoError(t, s.stream.CloseSend())
-		_, err = s.stream.Recv()
+		_, err := s.recv()
 		require.Error(t, err)
 
-		require.True(t, healthyBefore)
-		assert.Never(t, func() bool {
-			ready, readyInfo := mgr.Ready(t.Context())
-			healthy, healthyInfo := mgr.Healthy(t.Context())
-			return ready != readyBefore || !assert.ObjectsAreEqual(readyInfoBefore, readyInfo) ||
-				healthy != healthyBefore || !assert.ObjectsAreEqual(healthyInfoBefore, healthyInfo)
-		}, 200*time.Millisecond, 10*time.Millisecond, "shutdown should not change readiness or health")
+		healthy, info := mgr.Healthy(t.Context())
+		assert.True(t, healthy, "a closed stream should be healthy after shutdown")
+		assert.Equal(t, "stream ended: EOF", info.Reason)
+		ready, readyInfo := mgr.Ready(t.Context())
+		assert.Equal(t, readyBefore, ready, "shutdown should not change readiness")
+		assert.Equal(t, readyInfoBefore, readyInfo, "shutdown should not change readiness")
 	})
 
 	t.Run("reconnect", func(t *testing.T) {
@@ -585,7 +594,7 @@ func TestXDSHealthChecks(t *testing.T) {
 		require.Len(t, responses, 1)
 		s.ack(listenerTypeURL, responses[0].GetNonce())
 		require.NoError(t, s.stream.CloseSend())
-		_, err := s.stream.Recv()
+		_, err := s.recv()
 		require.Error(t, err)
 
 		s = openTestStream(s.ctx, t, mgr, s.client)
@@ -653,51 +662,46 @@ func TestXDSHealthChecksDefaults(t *testing.T) {
 		{TypeUrl: listenerTypeURL},
 		{TypeUrl: routeConfigurationTypeURL, ResourceNamesSubscribe: routeConfigurationNames},
 	}
-	syncAll := func(t *testing.T, s *testStream, hm *healthv2.Manager) {
+	syncAll := func(t *testing.T, s *testStream) {
 		t.Helper()
 		for _, req := range subscribe {
 			responses := s.send(req)
 			require.Len(t, responses, 1)
 			s.ack(req.GetTypeUrl(), responses[0].GetNonce())
 		}
-		require.EventuallyWithT(t, func(c *assert.CollectT) {
-			snap := hm.Snapshot()
-			assert.True(c, snap.Ready(), "%+v", snap.Checkers)
-		}, 2*time.Second, 10*time.Millisecond)
+		ready, info := s.mgr.Ready(t.Context())
+		require.True(t, ready, info.Reason)
 	}
 
 	t.Run("ready", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resourcesByConfig[withPolicies])
-		hm := runHealthManager(t, mgr, withPolicies.Options)
-		syncAll(t, newTestStream(t, mgr), hm)
+		syncAll(t, newTestStream(t, mgr))
 	})
 
 	t.Run("update", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resourcesByConfig[defaults])
-		hm := runHealthManager(t, mgr, defaults.Options)
 		s := newTestStream(t, mgr)
-		syncAll(t, s, hm)
+		syncAll(t, s)
 
 		responses := s.update(resourcesByConfig[withPolicies])
 		require.NotEmpty(t, responses)
-		assert.Never(t, func() bool { return !hm.Snapshot().Ready() }, 200*time.Millisecond, 10*time.Millisecond,
-			"an unacknowledged config change should not affect readiness")
+		ready, _ := mgr.Ready(t.Context())
+		assert.True(t, ready, "an unacknowledged config change should not affect readiness")
 
 		for _, res := range responses {
 			s.ack(res.GetTypeUrl(), res.GetNonce())
 		}
-		assert.Never(t, func() bool { return !hm.Snapshot().Ready() }, 200*time.Millisecond, 10*time.Millisecond,
-			"an acknowledged config change should not affect readiness")
+		ready, _ = mgr.Ready(t.Context())
+		assert.True(t, ready, "an acknowledged config change should not affect readiness")
 	})
 
 	t.Run("update_nack", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resourcesByConfig[defaults])
-		hm := runHealthManager(t, mgr, defaults.Options)
 		s := newTestStream(t, mgr)
-		syncAll(t, s, hm)
+		syncAll(t, s)
 
 		responses := s.update(resourcesByConfig[withPolicies])
 		require.NotEmpty(t, responses)
@@ -706,18 +710,15 @@ func TestXDSHealthChecksDefaults(t *testing.T) {
 		}
 
 		ready, info := mgr.Ready(t.Context())
-		assert.True(t, ready)
+		assert.True(t, ready, "a rejected config change should not affect readiness")
 		for _, res := range responses {
 			assert.Equal(t, "rejected", info.Details[typeName(res.GetTypeUrl())+".nack"], res.GetTypeUrl())
 		}
-		assert.Never(t, func() bool { return !hm.Snapshot().Ready() }, 200*time.Millisecond, 10*time.Millisecond,
-			"a rejected config change should not affect readiness")
 	})
 
 	t.Run("earlier_ack", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resourcesByConfig[withPolicies])
-		hm := runHealthManager(t, mgr, withPolicies.Options)
 		s := newTestStream(t, mgr)
 		var initial []*envoy_service_discovery_v3.DeltaDiscoveryResponse
 		for _, req := range subscribe {
@@ -731,24 +732,19 @@ func TestXDSHealthChecksDefaults(t *testing.T) {
 		for _, res := range initial {
 			s.ack(res.GetTypeUrl(), res.GetNonce())
 		}
-		assert.EventuallyWithT(t, func(c *assert.CollectT) {
-			snap := hm.Snapshot()
-			assert.False(c, snap.Ready(), "superseded resources should not be ready: %+v", snap.Checkers)
-		}, 2*time.Second, 10*time.Millisecond)
+		ready, _ := mgr.Ready(t.Context())
+		assert.False(t, ready, "superseded resources should not be ready")
 
 		for _, res := range latest {
 			s.ack(res.GetTypeUrl(), res.GetNonce())
 		}
-		assert.EventuallyWithT(t, func(c *assert.CollectT) {
-			snap := hm.Snapshot()
-			assert.True(c, snap.Ready(), "%+v", snap.Checkers)
-		}, 2*time.Second, 10*time.Millisecond)
+		ready, info := mgr.Ready(t.Context())
+		assert.True(t, ready, info.Reason)
 	})
 
 	t.Run("nack", func(t *testing.T) {
 		t.Parallel()
 		mgr := NewManager(resourcesByConfig[withPolicies])
-		hm := runHealthManager(t, mgr, withPolicies.Options)
 		s := newTestStream(t, mgr)
 
 		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: clusterTypeURL})
@@ -758,13 +754,10 @@ func TestXDSHealthChecksDefaults(t *testing.T) {
 		require.Len(t, responses, 1)
 		s.nack(listenerTypeURL, responses[0].GetNonce(), "invalid listener")
 
-		assert.EventuallyWithT(t, func(c *assert.CollectT) {
-			snap := hm.Snapshot()
-			assert.False(c, snap.Ready(), "%+v", snap.Checkers)
-			assert.True(c, snap.Healthy(), "%+v", snap.Checkers)
-			if assert.Len(c, snap.Checkers, 1) {
-				assert.Contains(c, snap.Checkers[0].Ready.Info.Reason, "listener NACK: invalid listener")
-			}
-		}, 2*time.Second, 10*time.Millisecond)
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Contains(t, info.Reason, "listener NACK: invalid listener")
+		healthy, _ := mgr.Healthy(t.Context())
+		assert.True(t, healthy)
 	})
 }
