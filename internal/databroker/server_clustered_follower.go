@@ -27,6 +27,7 @@ import (
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/health"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 var (
@@ -77,7 +78,7 @@ func NewClusteredFollowerServer(tracerProvider oteltrace.TracerProvider, local S
 		leaderCC:         leaderCC,
 		leader:           NewForwardingServer(leaderCC),
 		local:            local,
-		done:             make(chan struct{}, 1),
+		done:             make(chan struct{}),
 		extraHealthAttrs: options.extraHealthAttrs,
 	}
 	srv.cancelCtx, srv.cancel = context.WithCancelCause(context.Background())
@@ -507,17 +508,11 @@ func (srv *clusteredFollowerServer) invokeReadWrite(ctx context.Context, fn func
 func (srv *clusteredFollowerServer) setReadyForTraffic() {
 	if !srv.initialSyncDone.Load() {
 		srv.initialSyncDone.Store(true)
-		health.ReportRunning(health.DatabrokerCluster, srv.healthAttrs()...)
 	}
 }
 
 func (srv *clusteredFollowerServer) run(ctx context.Context) {
-	defer func() {
-		select {
-		case srv.done <- struct{}{}:
-		default:
-		}
-	}()
+	defer close(srv.done)
 	b := backoff.NewExponentialBackOff(backoff.WithMaxElapsedTime(0))
 
 	for {
@@ -533,6 +528,8 @@ func (srv *clusteredFollowerServer) run(ctx context.Context) {
 		// if we need to reset, call sync latest and then sync again
 		// we dialed a server when our.server_version != theirs.server_version, or our server version is 0.
 		if errors.Is(err, errClusteredFollowerNeedsReset) {
+			srv.initialSyncDone.Store(false)
+			// clears and does a force-resync
 			err = srv.syncLatest(ctx, b)
 			if err == nil {
 				// now that we're reasonably caught up to the leader we can signal we are ready.
@@ -555,13 +552,9 @@ func (srv *clusteredFollowerServer) run(ctx context.Context) {
 	}
 }
 
-func (srv *clusteredFollowerServer) healthAttrs() []health.Attr {
-	attrs := make([]health.Attr, 0, len(srv.extraHealthAttrs)+1)
-	attrs = append(attrs, srv.extraHealthAttrs...)
-	return append(attrs, health.StrAttr("member", "follower"))
-}
-
 // sync syncs records from the leader and stores them in the local store.
+// the wait parameter is used to toggle whether or not sync requests need to sync up until EOF, or sync
+// and tail future updates
 func (srv *clusteredFollowerServer) sync(ctx context.Context, b backoff.BackOff, wait bool) error {
 	// run a 3 step conditional pipeline:
 	// - sync the latest records
@@ -882,4 +875,66 @@ type clusteredFollowerServerPutStepPayload struct {
 	checkpoint *databrokerpb.Checkpoint
 	records    []*databrokerpb.Record
 	options    *databrokerpb.TypedOptions
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) Service() healthv2.ServiceID {
+	return srv.local.Service()
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) Component() string {
+	return srv.local.Component()
+}
+
+// Implements healthv2.HealthChecker
+
+func (srv *clusteredFollowerServer) isRunning() bool {
+	select {
+	case <-srv.done:
+		return false
+	default:
+		return true
+	}
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) Initialized(ctx context.Context) (bool, healthv2.Info) {
+	initialized, info := healthv2.NewMultiEvaluator(srv.local, srv.leader).Initialized(ctx)
+	initialized, info = srv.check(initialized, info)
+	if initialized && !srv.initialSyncDone.Load() {
+		info.Reason = "initial sync from leader in progress"
+		return false, info
+	}
+	return initialized, info
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) Ready(ctx context.Context) (bool, healthv2.Info) {
+	ready, info := healthv2.NewMultiEvaluator(srv.local, srv.leader).Ready(ctx)
+	ready, info = srv.check(ready, info)
+	if ready && !srv.initialSyncDone.Load() {
+		info.Reason = "initial sync from leader in progress"
+		return false, info
+	}
+	return ready, info
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) Healthy(ctx context.Context) (bool, healthv2.Info) {
+	return srv.check(healthv2.NewMultiEvaluator(srv.local, srv.leader).Healthy(ctx))
+}
+
+// Implements healthv2.HealthChecker
+func (srv *clusteredFollowerServer) OnShutdown(context.Context, error) {
+	// TODO : health check v2
+}
+
+func (srv *clusteredFollowerServer) check(ok bool, info healthv2.Info) (bool, healthv2.Info) {
+	info = withMember(info, "follower")
+	if !srv.isRunning() {
+		info.Reason = "follower stopped"
+		return false, info
+	}
+	return ok, info
 }
