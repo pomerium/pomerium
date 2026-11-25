@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/automaxprocs/maxprocs"
 	"golang.org/x/sync/errgroup"
@@ -91,9 +92,7 @@ func WithControlPlaneServerOptions(opts ...controlplane.Option) Option {
 	}
 }
 
-// WithHealthManager sets the manager that Start registers its health checkers
-// and sinks on. Start runs the manager for the life of the process, so a
-// manager must not be passed to more than one Pomerium.
+// WithHealthManager specifies an override for the default health manager
 func WithHealthManager(mgr *healthv2.Manager) Option {
 	return func(o *Options) {
 		o.healthMgr = mgr
@@ -128,7 +127,7 @@ func New(opts ...Option) *Pomerium {
 	options := Options{}
 	options.apply(opts...)
 	if options.healthMgr == nil {
-		options.healthMgr = healthv2.NewManager(healthv2.Options{})
+		options.healthMgr, _ = healthv2.NewManager(30*time.Second, time.Minute)
 	}
 
 	return &Pomerium{
@@ -205,6 +204,16 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	healthCheckers := []healthv2.ServiceEvaluator{}
 	healthHTTP := sink.NewHTTP()
 	healthGRPC := newHealthGRPCSink(src)
+	healthMetrics, err := sink.NewMetrics(otel.Meter("health"), startTime)
+	if err != nil {
+		return fmt.Errorf("setting up health metrics: %w", err)
+	}
+	healthSinks := []healthv2.HealthSink{healthMetrics, healthHTTP, healthGRPC}
+	if sdNotify, ok := setupSdNotify(ctx, p.healthMgr, src.GetConfig()); ok {
+		healthSinks = append(healthSinks, sdNotify)
+	} else {
+		log.Ctx(ctx).Info().Msg("sd_notify notifications disabled, no socket available")
+	}
 	cpOpts := append([]controlplane.Option{controlplane.WithHealthSinks(healthHTTP, healthGRPC)}, p.controlPlaneServerOptions...)
 	controlPlane, err := controlplane.NewServer(
 		ctx,
@@ -288,14 +297,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		}
 	}
 
-	if err := p.runHealth(ctx, healthSetup{
-		src:       src,
-		startTime: startTime,
-		checkers:  healthCheckers,
-		sinks:     []healthv2.HealthSink{healthHTTP, healthGRPC},
-	}); err != nil {
-		return fmt.Errorf("setting up health checks: %w", err)
-	}
+	p.startHealthManager(ctx, healthCheckers, healthSinks)
 
 	// run everything
 	p.errGroup, ctx = errgroup.WithContext(ctx)

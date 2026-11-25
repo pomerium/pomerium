@@ -17,7 +17,6 @@ import (
 	"github.com/pomerium/pomerium/pkg/cmd/pomerium"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
-	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	healthcli "github.com/pomerium/pomerium/pkg/health/v2/cli"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 	_ "github.com/pomerium/pomerium/pkg/zero/bootstrapwriters/filesystem"
@@ -68,7 +67,7 @@ func run(ctx context.Context, configFile string) error {
 		return err
 	}
 
-	return pomerium.Run(ctx, src, pomerium.WithHealthManager(healthv2.NewManager(healthv2.Options{})))
+	return pomerium.Run(ctx, src)
 }
 
 // Converts the "-config" and "-version" single-dash style flags to the

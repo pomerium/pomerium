@@ -40,7 +40,6 @@ import (
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/internal/version"
-	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
 	pom_grpc "github.com/pomerium/pomerium/pkg/grpc"
@@ -219,7 +218,6 @@ func NewServer(
 			ui,
 		),
 		grpc.ChainStreamInterceptor(
-			contextutil.ShutdownCauseStreamInterceptor(ctx),
 			log.StreamServerInterceptor(log.Ctx(ctx)),
 			requestid.StreamServerInterceptor(),
 			si,
@@ -234,7 +232,7 @@ func NewServer(
 
 	grpc_health_v1.RegisterHealthServer(srv.GRPCServer, pom_grpc.NewHealthCheckServer())
 	if options.healthGRPC != nil {
-		healthpb.RegisterHealthNotifierServer(srv.GRPCServer, options.healthGRPC)
+		healthpb.RegisterHealthNotifierV2Server(srv.GRPCServer, options.healthGRPC)
 	}
 
 	// MCP activation is per-route (see config/envoyconfig/routes.go) and
