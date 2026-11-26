@@ -65,7 +65,9 @@ func NewManager(
 	return m, nil
 }
 
-// RegisterEvaluator must be called before Run.
+// RegisterEvaluator registers the set of evaluators the Manager polls and aggregates the status from.
+//
+// !! MUST be called before Run.
 func (m *Manager) RegisterEvaluator(evaluators ...ServiceEvaluator) {
 	if len(evaluators) == 0 {
 		panic("bug: incorrect usage of register health checker")
@@ -82,10 +84,10 @@ func (m *Manager) RegisterEvaluator(evaluators ...ServiceEvaluator) {
 	}
 }
 
-// RegisterSink registers an integration like HTTP probes, systemd, metrics, etc
-// as detinations of the health checkers registered by this manager.
+// RegisterSink registers an integration like HTTP probes, systemd, metrics, etc.
+// as destinations of the health evaluators registered by this manager.
 //
-//	!! Must be called before Run.
+// !! MUST be called before Run.
 func (m *Manager) RegisterSink(s HealthSink) {
 	m.sinks = append(m.sinks, s)
 }
