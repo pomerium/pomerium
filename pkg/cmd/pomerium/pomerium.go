@@ -201,7 +201,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	analyticsReporter.UpdateConfig(cfg)
 
 	// setup the control plane
-	healthCheckers := []healthv2.ServiceEvaluator{}
+	healthEvaluators := []healthv2.ServiceEvaluator{}
 	healthHTTP := sink.NewHTTP()
 	healthGRPC := newHealthGRPCSink(src)
 	healthMetrics, err := sink.NewMetrics(otel.Meter("health"), startTime)
@@ -226,7 +226,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	if err != nil {
 		return fmt.Errorf("error creating control plane: %w", err)
 	}
-	healthCheckers = append(healthCheckers, controlPlane.HealthCheckers()...)
+	healthEvaluators = append(healthEvaluators, controlPlane.HealthEvaluators()...)
 
 	src.OnConfigChange(ctx,
 		func(ctx context.Context, cfg *config.Config) {
@@ -254,7 +254,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	if err != nil {
 		return fmt.Errorf("error creating envoy server: %w", err)
 	}
-	healthCheckers = append(healthCheckers, p.envoyServer.HealthCheckers()...)
+	healthEvaluators = append(healthEvaluators, p.envoyServer.HealthEvaluators()...)
 	context.AfterFunc(ctx, func() {
 		p.envoyServer.Close()
 	})
@@ -273,7 +273,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return err
 		}
-		healthCheckers = append(healthCheckers, authorizeServer.HealthCheckers()...)
+		healthEvaluators = append(healthEvaluators, authorizeServer.HealthEvaluators()...)
 	}
 	var dataBrokerServer *databroker_service.DataBroker
 	if config.IsDataBroker(src.GetConfig().Options.Services) {
@@ -281,7 +281,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return fmt.Errorf("setting up databroker: %w", err)
 		}
-		healthCheckers = append(healthCheckers, dataBrokerServer.HealthCheckers()...)
+		healthEvaluators = append(healthEvaluators, dataBrokerServer.HealthEvaluators()...)
 	}
 
 	if err = setupRegistryReporter(ctx, tracerProvider, src); err != nil {
@@ -295,9 +295,10 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return fmt.Errorf("error setting up proxy: %w", err)
 		}
+		healthEvaluators = append(healthEvaluators, proxyServer)
 	}
 
-	p.startHealthManager(ctx, healthCheckers, healthSinks)
+	p.startHealthManager(ctx, healthEvaluators, healthSinks)
 
 	// run everything
 	p.errGroup, ctx = errgroup.WithContext(ctx)

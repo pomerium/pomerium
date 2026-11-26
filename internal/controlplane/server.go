@@ -489,6 +489,6 @@ func (srv *Server) updateRouter(ctx context.Context, cfg *config.Config) error {
 	return nil
 }
 
-func (srv *Server) HealthCheckers() []healthv2.ServiceEvaluator {
+func (srv *Server) HealthEvaluators() []healthv2.ServiceEvaluator {
 	return []healthv2.ServiceEvaluator{srv.xdsmgr}
 }

@@ -180,7 +180,7 @@ func (d *DataBroker) RegisterConnectServices(mux *http.ServeMux) {
 		connect.WithInterceptors(interceptors...)))
 }
 
-func (d *DataBroker) HealthCheckers() []healthv2.ServiceEvaluator {
+func (d *DataBroker) HealthEvaluators() []healthv2.ServiceEvaluator {
 	return []healthv2.ServiceEvaluator{d.srv, d.identityMgr}
 }
 

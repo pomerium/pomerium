@@ -30,7 +30,7 @@ func (p *envoyProcess) running() error {
 	}
 }
 
-func (srv *Server) HealthCheckers() []healthv2.ServiceEvaluator {
+func (srv *Server) HealthEvaluators() []healthv2.ServiceEvaluator {
 	return []healthv2.ServiceEvaluator{srv, recordingHealthChecker{srv: srv}}
 }
 
