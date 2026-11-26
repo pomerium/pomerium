@@ -15,6 +15,7 @@ import (
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -123,4 +124,30 @@ func (a *Authenticate) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	} else {
 		a.state.Store(state)
 	}
+}
+
+var _ healthv2.ServiceEvaluator = (*Authenticate)(nil)
+
+func (a *Authenticate) Service() healthv2.ServiceID {
+	return healthv2.ServiceAuthenticate
+}
+
+func (a *Authenticate) Component() string {
+	return "server"
+}
+
+func (a *Authenticate) Initialized(context.Context) (bool, healthv2.Info) {
+	panic("implement me")
+}
+
+func (a *Authenticate) Ready(context.Context) (bool, healthv2.Info) {
+	panic("implement me")
+}
+
+func (a *Authenticate) Healthy(context.Context) (bool, healthv2.Info) {
+	panic("implement me")
+}
+
+func (a *Authenticate) OnShutdown(context.Context, error) {
+	panic("implement me")
 }
