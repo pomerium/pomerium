@@ -263,9 +263,11 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	controlPlaneChecks := []health.Check{}
 	if config.IsAuthenticate(src.GetConfig().Options.Services) {
 		controlPlaneChecks = append(controlPlaneChecks, health.AuthenticateService)
-		if err := setupAuthenticate(ctx, src, controlPlane, p.authenticateServiceOptions...); err != nil {
+		authenticateSvc, err := setupAuthenticate(ctx, src, controlPlane, p.authenticateServiceOptions...)
+		if err != nil {
 			return err
 		}
+		healthEvaluators = append(healthEvaluators, authenticateSvc)
 	}
 	var authorizeServer *authorize.Authorize
 	if config.IsAuthorize(src.GetConfig().Options.Services) {
@@ -371,21 +373,21 @@ func (p *Pomerium) Wait() error {
 	return errors.Join(errW, errS)
 }
 
-func setupAuthenticate(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authenticate.Option) error {
+func setupAuthenticate(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authenticate.Option) (*authenticate.Authenticate, error) {
 	svc, err := authenticate.New(ctx, src.GetConfig(), opts...)
 	if err != nil {
-		return fmt.Errorf("error creating authenticate service: %w", err)
+		return nil, fmt.Errorf("error creating authenticate service: %w", err)
 	}
 	err = controlPlane.EnableAuthenticate(ctx, svc)
 	if err != nil {
-		return fmt.Errorf("error adding authenticate service to control plane: %w", err)
+		return nil, fmt.Errorf("error adding authenticate service to control plane: %w", err)
 	}
 
 	src.OnConfigChange(ctx, svc.OnConfigChange)
 	svc.OnConfigChange(ctx, src.GetConfig())
 	log.Ctx(ctx).Info().Msg("enabled authenticate service")
 
-	return nil
+	return svc, nil
 }
 
 func setupAuthorize(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authorize.Option) (*authorize.Authorize, error) {
