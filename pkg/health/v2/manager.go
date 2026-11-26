@@ -23,7 +23,7 @@ type checkerKey struct {
 	name    string
 }
 
-type checkerState struct {
+type evalState struct {
 	ServiceEvaluator
 	pending     chan EvalStatus
 	initialized Condition
@@ -33,7 +33,7 @@ type Manager struct {
 	pollInterval time.Duration
 	evalTimeout  time.Duration
 
-	checkers map[checkerKey]*checkerState
+	evaluators map[checkerKey]*evalState
 
 	sinks []HealthSink
 
@@ -58,8 +58,8 @@ func NewManager(
 		pollInterval: pollInterval,
 		evalTimeout:  evalTimeout,
 
-		checkers: map[checkerKey]*checkerState{},
-		done:     make(chan struct{}),
+		evaluators: map[checkerKey]*evalState{},
+		done:       make(chan struct{}),
 	}
 	m.snapshot.Store(&Snapshot{})
 	return m, nil
@@ -80,7 +80,7 @@ func (m *Manager) RegisterEvaluator(evaluators ...ServiceEvaluator) {
 			panic(fmt.Sprintf("bug: incorrect usage, duplicate evaluator : %s", uniq))
 		}
 		uniq[k] = struct{}{}
-		m.checkers[checkerKey{e.Service(), e.Component()}] = &checkerState{ServiceEvaluator: e}
+		m.evaluators[checkerKey{e.Service(), e.Component()}] = &evalState{ServiceEvaluator: e}
 	}
 }
 
@@ -116,7 +116,7 @@ func (m *Manager) Run(ctx context.Context) {
 }
 
 func (m *Manager) poll(ctx context.Context) {
-	states := slices.Collect(maps.Values(m.checkers))
+	states := slices.Collect(maps.Values(m.evaluators))
 	statuses := make([]EvalStatus, len(states))
 	var wg sync.WaitGroup
 	for i, st := range states {
@@ -136,7 +136,7 @@ func (m *Manager) Stop() {
 
 // checkWithTimeout reports a check as failed if it exceeds evalTimeout or is
 // still running from a previous poll. A running check is not started again.
-func (m *Manager) checkWithTimeout(ctx context.Context, st *checkerState) EvalStatus {
+func (m *Manager) checkWithTimeout(ctx context.Context, st *evalState) EvalStatus {
 	// FIXME: bad use of channel semantics here.
 	if st.pending != nil {
 		select {
@@ -165,7 +165,7 @@ func (m *Manager) checkWithTimeout(ctx context.Context, st *checkerState) EvalSt
 	}
 }
 
-func (st *checkerState) check(ctx context.Context) EvalStatus {
+func (st *evalState) check(ctx context.Context) EvalStatus {
 	if !st.initialized.OK {
 		st.initialized = toCond(st.Initialized(ctx))
 	}
@@ -188,7 +188,7 @@ func toCond(ok bool, info Info) Condition {
 	return Condition{OK: ok, Info: info}
 }
 
-func (st *checkerState) timedOut() EvalStatus {
+func (st *evalState) timedOut() EvalStatus {
 	failed := Condition{Info: Info{
 		Reason: fmt.Sprintf("health check %s/%s timed out", st.Service(), st.Component()),
 	}}

@@ -74,7 +74,7 @@ func (c EvalStatus) Equal(other EvalStatus) bool {
 		c.Healthy.Equal(other.Healthy)
 }
 
-// A Snapshot must not be modified. A Snapshot without checkers is the state
+// A Snapshot must not be modified. A Snapshot without evaluators is the state
 // before the first poll and is not initialized, ready or healthy.
 type Snapshot struct {
 	Results []EvalStatus
