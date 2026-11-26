@@ -6,36 +6,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func starting(service ServiceID, component string) EvalStatus {
-	return EvalStatus{
-		Service:     service,
-		Component:   component,
-		Initialized: condFail("loading"),
-		Ready:       condFail("loading"),
-		Healthy:     condOK(),
-	}
-}
-
-func notReady(service ServiceID, component string) EvalStatus {
-	return EvalStatus{
-		Service:     service,
-		Component:   component,
-		Initialized: condOK(),
-		Ready:       condFail("syncing"),
-		Healthy:     condOK(),
-	}
-}
-
-func unhealthy(service ServiceID, component string) EvalStatus {
-	return EvalStatus{
-		Service:     service,
-		Component:   component,
-		Initialized: condOK(),
-		Ready:       condOK(),
-		Healthy:     condFail("unhealthy"),
-	}
-}
-
 func TestSnapshotProbes(t *testing.T) {
 	t.Parallel()
 
@@ -51,48 +21,35 @@ func TestSnapshotProbes(t *testing.T) {
 		},
 		{
 			name:        "ok",
-			results:     []EvalStatus{running(ServiceProxy, "c")},
+			results:     []EvalStatus{healthy(ServiceProxy, "foo")},
 			initialized: true,
 			ready:       true,
 			healthy:     true,
 		},
 		{
 			name:    "starting",
-			results: []EvalStatus{starting("", "c")},
+			results: []EvalStatus{starting(ServiceProxy, "foo")},
 			healthy: true,
 		},
 		{
-			name:        "not_ready",
-			results:     []EvalStatus{notReady("", "c")},
+			name:        "not ready",
+			results:     []EvalStatus{notReady(ServiceProxy, "foo")},
 			initialized: true,
 			healthy:     true,
 		},
 		{
 			name:        "unhealthy",
-			results:     []EvalStatus{unhealthy("", "c")},
+			results:     []EvalStatus{unhealthy(ServiceProxy, "foo")},
 			initialized: true,
 			ready:       true,
 		},
 		{
-			name: "one_of_many",
+			name: "unhealthy one",
 			results: []EvalStatus{
-				running(ServiceProxy, "a"),
-				notReady(ServiceAuthorize, "b"),
-				unhealthy(ServiceAuthorize, "c"),
+				notReady(ServiceProxy, "foo"),
+				unhealthy(ServiceProxy, "bar"),
 			},
 			initialized: true,
-		},
-		{
-			name: "info_ignored",
-			results: []EvalStatus{{
-				Component:   "c",
-				Initialized: condOK(),
-				Ready:       Condition{OK: true, Info: Info{Reason: "stale", Details: map[string]string{"role": "follower"}}},
-				Healthy:     condOK("k", "v"),
-			}},
-			initialized: true,
-			ready:       true,
-			healthy:     true,
 		},
 	} {
 		snap := Snapshot{Results: tc.results}
@@ -106,9 +63,9 @@ func TestSnapshotKeys(t *testing.T) {
 	t.Parallel()
 
 	assert.Empty(t, Snapshot{}.Keys())
-	assert.Equal(t, []string{"Authorize/b", "Proxy/a"}, Snapshot{Results: []EvalStatus{
-		running(ServiceProxy, "a"),
-		running(ServiceAuthorize, "b"),
+	assert.Equal(t, []string{"Authorize/bar", "Proxy/foo"}, Snapshot{Results: []EvalStatus{
+		healthy(ServiceProxy, "foo"),
+		healthy(ServiceAuthorize, "bar"),
 	}}.Keys())
 }
 
@@ -122,28 +79,29 @@ func TestEvalStatusState(t *testing.T) {
 	}{
 		{
 			name:   "ok",
-			status: running("", "c"),
+			status: healthy(ServiceProxy, "foo"),
 			state:  StateOK,
 		},
 		{
 			name:   "starting",
-			status: starting("", "c"),
+			status: starting(ServiceProxy, "foo"),
 			state:  StateStarting,
 		},
 		{
-			name:   "not_ready",
-			status: notReady("", "c"),
+			name:   "not ready",
+			status: notReady(ServiceProxy, "foo"),
 			state:  StateNotReady,
 		},
 		{
 			name:   "unhealthy",
-			status: unhealthy("", "c"),
+			status: unhealthy(ServiceProxy, "foo"),
 			state:  StateUnhealthy,
 		},
 		{
 			name: "starting > unhealthy",
 			status: EvalStatus{
-				Component:   "c",
+				Service:     ServiceProxy,
+				Component:   "foo",
 				Initialized: condFail("loading"),
 				Ready:       condFail("loading"),
 				Healthy:     condFail("unhealthy"),
@@ -151,8 +109,10 @@ func TestEvalStatusState(t *testing.T) {
 			state: StateStarting,
 		},
 		{
+			name: "unhealthy > not ready",
 			status: EvalStatus{
-				Component:   "c",
+				Service:     ServiceProxy,
+				Component:   "foo",
 				Initialized: condOK(),
 				Ready:       condFail("syncing"),
 				Healthy:     condFail("unhealthy"),

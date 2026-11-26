@@ -24,13 +24,43 @@ func condFail(reason string) Condition {
 	return Condition{Info: Info{Reason: reason}}
 }
 
-func running(service ServiceID, component string) EvalStatus {
+func healthy(service ServiceID, component string) EvalStatus {
 	return EvalStatus{
 		Service:     service,
 		Component:   component,
 		Initialized: condOK(),
 		Ready:       condOK(),
 		Healthy:     condOK(),
+	}
+}
+
+func starting(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condFail("loading"),
+		Ready:       condFail("loading"),
+		Healthy:     condOK(),
+	}
+}
+
+func notReady(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condFail("syncing"),
+		Healthy:     condOK(),
+	}
+}
+
+func unhealthy(service ServiceID, component string) EvalStatus {
+	return EvalStatus{
+		Service:     service,
+		Component:   component,
+		Initialized: condOK(),
+		Ready:       condOK(),
+		Healthy:     condFail("unhealthy"),
 	}
 }
 

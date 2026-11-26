@@ -40,8 +40,8 @@ func TestManager(t *testing.T) {
 		})
 		m.poll(t.Context())
 		assert.Equal(t, Snapshot{Results: []EvalStatus{
-			running(ServiceControlPlane, "bar"),
-			running(ServiceProxy, "foo"),
+			healthy(ServiceControlPlane, "bar"),
+			healthy(ServiceProxy, "foo"),
 		}}, m.Snapshot())
 	})
 
@@ -81,12 +81,12 @@ func TestManager(t *testing.T) {
 
 		initialized.Store(new(condOK()))
 		m.poll(t.Context())
-		assert.Equal(t, []EvalStatus{running(ServiceProxy, "foo")}, m.Snapshot().Results)
+		assert.Equal(t, []EvalStatus{healthy(ServiceProxy, "foo")}, m.Snapshot().Results)
 		assert.Equal(t, int32(1), readyCalls.Load())
 
 		initialized.Store(&loading)
 		m.poll(t.Context())
-		assert.Equal(t, []EvalStatus{running(ServiceProxy, "foo")}, m.Snapshot().Results)
+		assert.Equal(t, []EvalStatus{healthy(ServiceProxy, "foo")}, m.Snapshot().Results)
 		assert.Equal(t, int32(2), readyCalls.Load())
 	})
 
@@ -186,7 +186,7 @@ func TestManagerCheckTimeout(t *testing.T) {
 					Ready:       timedOut,
 					Healthy:     timedOut,
 				},
-				running(ServiceProxy, "fast"),
+				healthy(ServiceProxy, "fast"),
 			}, snap.Results)
 			assert.False(t, snap.Ready())
 			assert.False(t, snap.Healthy())
