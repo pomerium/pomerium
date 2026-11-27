@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 
+	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -23,36 +24,34 @@ func (mgr *Manager) Initialized(context.Context) (bool, healthv2.Info) {
 
 func (mgr *Manager) Ready(context.Context) (bool, healthv2.Info) {
 	if mgr.shutdownRequested.Load() {
-		return false, healthv2.Info{}
+		return false, healthv2.Info{Reason: "shutdown requested"}
 	}
-	return mgr.healthCheck()
+	if !mgr.running.Load() {
+		return false, healthv2.Info{Reason: "identity manager not running"}
+	}
+	switch mgr.leaser.Load().State() {
+	case databrokerutil.LeaseAcquiring:
+		return false, healthv2.Info{Reason: "acquiring identity manager lease..."}
+	case databrokerutil.LeaseHeld:
+		return true, healthv2.Info{Details: map[string]string{"lease": "held"}}
+	case databrokerutil.LeaseHeldElsewhere:
+		return true, healthv2.Info{Details: map[string]string{"lease": "standby"}}
+	default:
+		return true, healthv2.Info{}
+	}
 }
 
 func (mgr *Manager) Healthy(context.Context) (bool, healthv2.Info) {
+	running := mgr.running.Load()
 	if mgr.shutdownRequested.Load() {
-		running, info := mgr.healthCheck()
-		return !running, info
-
+		return !running, healthv2.Info{}
 	}
-	return mgr.healthCheck()
+	if !running {
+		return false, healthv2.Info{Reason: "identity manager not running"}
+	}
+	return true, healthv2.Info{}
 }
 
 func (mgr *Manager) OnShutdown(context.Context, error) {
 	mgr.shutdownRequested.Store(true)
-}
-
-func (mgr *Manager) healthCheck() (bool, healthv2.Info) {
-	info := healthv2.Info{Details: map[string]string{"lease": mgr.leaseState()}}
-	if !mgr.running.Load() {
-		info.Reason = "identity manager not running"
-		return false, info
-	}
-	return true, info
-}
-
-func (mgr *Manager) leaseState() string {
-	if mgr.leased.Load() {
-		return "held"
-	}
-	return "standby"
 }
