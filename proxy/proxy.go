@@ -66,6 +66,8 @@ type Proxy struct {
 	mcp              atomic.Pointer[mcp.Handler]
 	outboundGrpcConn *grpc.CachedOutboundGRPClientConn
 	tsrouter         tsrouter.TSRouter
+
+	shutdownRequested atomic.Bool
 }
 
 // New takes a Proxy service from options and a validation function.
@@ -217,9 +219,13 @@ func (p *Proxy) Ready(ctx context.Context) (bool, healthv2.Info) {
 }
 
 func (p *Proxy) Healthy(ctx context.Context) (bool, healthv2.Info) {
-	return p.state.Load().evaluator.Healthy(ctx)
+	healthy, info := p.state.Load().evaluator.Healthy(ctx)
+	if p.shutdownRequested.Load() {
+		return !healthy, info
+	}
+	return healthy, info
 }
 
-func (p *Proxy) OnShutdown(ctx context.Context, shutdownErr error) {
-	p.state.Load().evaluator.OnShutdown(ctx, shutdownErr)
+func (p *Proxy) OnShutdown(context.Context, error) {
+	p.shutdownRequested.Store(true)
 }

@@ -47,7 +47,7 @@ type tsListener struct {
 	leaser          atomic.Pointer[databrokerutil.Leaser]
 	holdsLease      atomic.Bool
 	running         atomic.Bool
-	shutdownRequest atomic.Bool
+	shutdownRequest *atomic.Bool
 	accepting       atomic.Int32
 }
 
@@ -58,6 +58,7 @@ func newTSListener(
 	tsRouterConfig *tsRouterConfig,
 	cc *grpc.ClientConn,
 	certificates []tls.Certificate,
+	shutdownRequest *atomic.Bool,
 ) *tsListener {
 	l := &tsListener{
 		ServerAddr:       cfg.Options.Addr,
@@ -66,8 +67,9 @@ func newTSListener(
 		Settings:         settings,
 		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "tslistener",
 			attribute.String("hostname", settings.Hostname.Value)),
-		tsRouterConfig: tsRouterConfig,
-		cc:             cc,
+		tsRouterConfig:  tsRouterConfig,
+		cc:              cc,
+		shutdownRequest: shutdownRequest,
 	}
 	l.certificates.Store(&certificates)
 	return l

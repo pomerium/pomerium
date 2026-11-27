@@ -36,6 +36,7 @@ type tsRouter struct {
 
 	listenersEnabled atomic.Bool
 	listenerSnapshot atomic.Pointer[[]healthv2.Evaluator]
+	shutdownRequest  atomic.Bool
 }
 
 // New creates a new TSRouter.
@@ -114,7 +115,7 @@ func (r *tsRouter) updateLocked() {
 
 	newListeners := map[string]*tsListener{}
 	for _, s := range r.cfg.Options.TailscaleListeners.Value {
-		newListeners[s.Hostname.Value] = newTSListener(r.telemetry.GetTracerProvider(), r.cfg, s, r.tsRouterConfig, cc, certificates)
+		newListeners[s.Hostname.Value] = newTSListener(r.telemetry.GetTracerProvider(), r.cfg, s, r.tsRouterConfig, cc, certificates, &r.shutdownRequest)
 	}
 
 	var wg sync.WaitGroup
@@ -204,14 +205,8 @@ func (r *tsRouter) Healthy(ctx context.Context) (bool, healthv2.Info) {
 	return true, healthv2.Info{}
 }
 
-func (r *tsRouter) OnShutdown(ctx context.Context, shutdownError error) {
-	snaps := r.listenerSnapshot.Load()
-	if snaps == nil {
-		return
-	}
-	for _, snap := range *snaps {
-		snap.OnShutdown(ctx, shutdownError)
-	}
+func (r *tsRouter) OnShutdown(context.Context, error) {
+	r.shutdownRequest.Store(true)
 }
 
 func getCertificates(cfg *config.Config) ([]tls.Certificate, error) {
