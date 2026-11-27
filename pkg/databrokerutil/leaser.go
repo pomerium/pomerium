@@ -30,7 +30,6 @@ func (err retryableError) Is(target error) bool {
 
 var errLeaseLost = errors.New("lease lost")
 
-// TODO : add LeaseState tests
 type LeaseState int32
 
 const (
