@@ -59,6 +59,8 @@ type Authenticate struct {
 	tracer         oteltrace.Tracer
 
 	outboundGrpcConn grpc.CachedOutboundGRPClientConn
+
+	shutdownRequested atomic.Bool
 }
 
 // New validates and creates a new authenticate service from a set of Options.
@@ -136,18 +138,22 @@ func (a *Authenticate) Component() string {
 	return "server"
 }
 
-func (a *Authenticate) Initialized(context.Context) (bool, healthv2.Info) {
-	panic("implement me")
+func (a *Authenticate) Initialized(ctx context.Context) (bool, healthv2.Info) {
+	return a.state.Load().evaluator.Initialized(ctx)
 }
 
-func (a *Authenticate) Ready(context.Context) (bool, healthv2.Info) {
-	panic("implement me")
+func (a *Authenticate) Ready(ctx context.Context) (bool, healthv2.Info) {
+	return a.state.Load().evaluator.Ready(ctx)
 }
 
-func (a *Authenticate) Healthy(context.Context) (bool, healthv2.Info) {
-	panic("implement me")
+func (a *Authenticate) Healthy(ctx context.Context) (bool, healthv2.Info) {
+	healthy, info := a.state.Load().evaluator.Healthy(ctx)
+	if a.shutdownRequested.Load() {
+		return !healthy, info
+	}
+	return healthy, info
 }
 
 func (a *Authenticate) OnShutdown(context.Context, error) {
-	panic("implement me")
+	a.shutdownRequested.Store(true)
 }
