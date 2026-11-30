@@ -1,31 +1,13 @@
-package health
+package zerohealth
 
 import (
 	"errors"
-
-	"go.opentelemetry.io/otel/attribute"
 )
-
-// Tracker tracks all health records ingested by health check reporter
-type Tracker interface {
-	HasStarted(Check) bool
-	GetRecords() map[Check]*Record
-}
-
-// Provider is the interface that must be implemented by a health check reporter
-type Provider interface {
-	ReportStatus(check Check, status Status, attributes ...Attr)
-	ReportError(check Check, err error, attributes ...Attr)
-}
 
 // Attr is a key-value pair that can be attached to a health check
 type Attr struct {
 	Key   string
 	Value string
-}
-
-func (a Attr) AsOtelAttribute() attribute.KeyValue {
-	return attribute.String(a.Key, a.Value)
 }
 
 // StrAttr creates a new string attribute
@@ -41,16 +23,9 @@ func ErrorAttr(err error) Attr {
 	return Attr{Key: InternalErrorKey, Value: err.Error()}
 }
 
-func ReportRunning(check Check, attributes ...Attr) {
-	provider.ReportStatus(check, StatusRunning, attributes...)
-}
-
-func ReportTerminating(check Check, attributes ...Attr) {
-	provider.ReportStatus(check, StatusTerminating, attributes...)
-}
-
-func ReportStatus(check Check, status Status, attributes ...Attr) {
-	provider.ReportStatus(check, status, attributes...)
+// ReportOK reports that a check was successful
+func ReportOK(check Check, attributes ...Attr) {
+	provider.ReportOK(check, attributes...)
 }
 
 var ErrInternalError = errors.New("internal error")
@@ -65,4 +40,15 @@ func ReportError(check Check, err error, attributes ...Attr) {
 	provider.ReportError(check, err, attributes...)
 }
 
-var provider Provider = defaultProviderManager
+// Provider is the interface that must be implemented by a health check reporter
+type Provider interface {
+	ReportOK(check Check, attributes ...Attr)
+	ReportError(check Check, err error, attributes ...Attr)
+}
+
+// SetProvider sets the health check provider
+func SetProvider(p Provider) {
+	provider.SetProvider(p)
+}
+
+var provider = NewDeduplicator()

@@ -19,7 +19,7 @@ import (
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	clusterping "github.com/pomerium/pomerium/pkg/zero/ping"
 )
 
@@ -30,15 +30,15 @@ import (
 func (c *Checker) CheckRoutes(ctx context.Context) error {
 	key, err := getClusterPublicKey(c.bootstrap.GetConfig())
 	if err != nil {
-		health.ReportInternalError(health.ZeroRoutesReachable, err)
+		zerohealth.ReportInternalError(zerohealth.ZeroRoutesReachable, err)
 		return err
 	}
 
 	err = checkRoutesReachable(ctx, key, c.GetConfigs())
 	if err == nil {
-		health.ReportRunning(health.ZeroRoutesReachable)
+		zerohealth.ReportOK(zerohealth.ZeroRoutesReachable)
 	} else if ctx.Err() == nil {
-		health.ReportError(health.ZeroRoutesReachable, err)
+		zerohealth.ReportError(zerohealth.ZeroRoutesReachable, err)
 	}
 	return err
 }

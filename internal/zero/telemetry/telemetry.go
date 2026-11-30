@@ -17,7 +17,7 @@ import (
 	"github.com/pomerium/pomerium/internal/zero/telemetry/reporter"
 	"github.com/pomerium/pomerium/internal/zero/telemetry/sessions"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/zero/connect"
 )
 
@@ -76,10 +76,9 @@ func (srv *Telemetry) Run(ctx context.Context) error {
 	eg.Go(func() error { return srv.reporter.Run(ctx) })
 	eg.Go(func() error { return srv.handleRequests(ctx) })
 	eg.Go(func() error {
-		mgr := health.GetProviderManager()
-		mgr.Register(health.ProviderZero, srv.reporter)
+		zerohealth.SetProvider(srv.reporter)
 		<-ctx.Done()
-		mgr.Deregister(health.ProviderZero)
+		zerohealth.SetProvider(nil)
 		return nil
 	})
 	return eg.Wait()
@@ -120,9 +119,9 @@ func (srv *Telemetry) handleRequest(ctx context.Context, req *connect.TelemetryR
 
 	err := srv.reporter.CollectAndExportMetrics(ctx)
 	if err != nil {
-		health.ReportError(health.ZeroCollectAndSendTelemetry, err)
+		zerohealth.ReportError(zerohealth.ZeroCollectAndSendTelemetry, err)
 	} else {
-		health.ReportRunning(health.ZeroCollectAndSendTelemetry)
+		zerohealth.ReportOK(zerohealth.ZeroCollectAndSendTelemetry)
 	}
 }
 

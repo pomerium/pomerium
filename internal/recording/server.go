@@ -13,7 +13,6 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/version"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/ipc"
 	"github.com/pomerium/pomerium/pkg/storage/blob"
@@ -106,10 +105,6 @@ func (r *recordingServer) healthCheck() (bool, healthv2.Info) {
 func (r *recordingServer) Serve(ctx context.Context) error {
 	r.serving.Store(true)
 	defer r.serving.Store(false)
-	health.ReportRunning(health.RecordingHandler, health.StrAttr("transport", "pipe"))
-	defer func() {
-		health.ReportTerminating(health.RecordingHandler, health.StrAttr("transport", "pipe"))
-	}()
 
 	for {
 		errC := make(chan error, 1)
@@ -222,20 +217,17 @@ func (r *recordingServer) handleBlobChange(ctx context.Context, cfg *blob.Storag
 		// Open the new bucket.
 		bucket, err := openAndValidateBucket(ctx, newBucketURI)
 		if err != nil {
-			health.ReportError(health.BlobStorage, err)
 			r.bucketErr = err
 			r.bucket.Store(nil)
 		} else {
 			r.bucket.Store(bucket)
 			r.bucketErr = nil
-			health.ReportRunning(health.BlobStorage)
 		}
 	} else {
 		// No new bucket.
 		log.Ctx(ctx).Debug().Msg("setting empty bucket")
 		r.bucket.Store(nil)
 		r.bucketErr = fmt.Errorf("blob storage configuration is not set")
-		health.ReportError(health.BlobStorage, r.bucketErr)
 	}
 }
 

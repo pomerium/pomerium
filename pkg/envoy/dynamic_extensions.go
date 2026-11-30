@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"time"
 
 	xds_type_v3 "github.com/cncf/xds/go/xds/type/v3"
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -24,7 +23,6 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/log"
-	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/ipc"
 	"github.com/pomerium/pomerium/pkg/netutil"
 	"github.com/pomerium/pomerium/pkg/protoutil"
@@ -111,15 +109,6 @@ func (srv *Server) configureDynamicExtensions(ctx context.Context, cfg *config.C
 	return out, nil
 }
 
-func (srv *Server) startDynExtHealthProbeLocked(ctx context.Context, dynCfg *DynamicExtensionsConfig) {
-	if srv.dynamicExtensionHealthProbeCancel != nil {
-		srv.dynamicExtensionHealthProbeCancel()
-	}
-	ctxca, ca := context.WithCancel(ctx)
-	srv.dynamicExtensionHealthProbeCancel = ca
-	go srv.probeExtensionHealth(ctxca, dynCfg.extensions)
-}
-
 // mutates the extension loader in place
 func (srv *Server) configureSessionRecordingExtension(
 	_ context.Context,
@@ -164,42 +153,6 @@ func (srv *Server) configureSessionRecordingExtension(
 	return workers, nil
 }
 
-func (srv *Server) probeExtensionHealth(ctx context.Context, configuredExtensions []dynamicExtension) {
-	log.Ctx(ctx).Debug().Msg("starting envoy dynamic extension health probe")
-	defer func() {
-		log.Ctx(ctx).Debug().Msg("envoy dynamic extension health probe done")
-	}()
-	if len(configuredExtensions) == 0 {
-		health.ReportRunning(health.EnvoyDynamicExtensions)
-		return
-	}
-	health.ReportError(health.EnvoyDynamicExtensions, fmt.Errorf("waiting for status to be reported"))
-	t := time.NewTicker(5 * time.Second)
-	defer t.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			info, err := envoyDynamicExtStatus(ctx, srv.process.Load().adminAddress)
-			if err != nil {
-				health.ReportError(health.EnvoyDynamicExtensions, fmt.Errorf("failed to check extension status : %w", err))
-			} else {
-				remaining, md, err := srv.compareExtensions(configuredExtensions, info)
-				if err != nil {
-					health.ReportError(health.EnvoyDynamicExtensions, err, md...)
-				} else {
-					health.ReportRunning(health.EnvoyDynamicExtensions, md...)
-				}
-				if len(remaining) == 0 {
-					return
-				}
-			}
-		}
-	}
-}
-
 func envoyDynamicExtStatus(ctx context.Context, adminAddress netutil.InternalAddress) (*extensionStatusInfo, error) {
 	u := &url.URL{
 		Scheme: "http",
@@ -229,9 +182,10 @@ func envoyDynamicExtStatus(ctx context.Context, adminAddress netutil.InternalAdd
 	return info, nil
 }
 
-func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, info *extensionStatusInfo) (notReported []string, metadata []health.Attr, err error) {
+func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, info *extensionStatusInfo) (map[string]string, error) {
+	details := make(map[string]string, len(configuredExtensions))
 	if len(configuredExtensions) == 0 {
-		return []string{}, []health.Attr{}, nil
+		return details, nil
 	}
 
 	extIDsToCheck := set.New[string](len(configuredExtensions))
@@ -246,11 +200,11 @@ func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, in
 	}
 
 	if extIDsToCheck.Size() == 0 {
-		return []string{}, slicesutil.Map(configuredExtensions, func(ext dynamicExtension) health.Attr {
-			return health.StrAttr(ext.id, "loaded")
-		}), nil
+		for _, ext := range configuredExtensions {
+			details[ext.id] = "loaded"
+		}
+		return details, nil
 	}
-	retAttrs := []health.Attr{}
 	for _, failedExt := range info.Failed {
 		id, ok := filePathsToID[failedExt.Info.Path]
 		if !ok {
@@ -258,13 +212,13 @@ func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, in
 		}
 		_ = extIDsToCheck.Remove(id)
 		if failedExt.Err != "" {
-			retAttrs = append(retAttrs, health.StrAttr(id, fmt.Sprintf("extension failed to load : %s", failedExt.Err)))
+			details[id] = fmt.Sprintf("extension failed to load : %s", failedExt.Err)
 		} else {
-			retAttrs = append(retAttrs, health.StrAttr(id, "extension failed to load"))
+			details[id] = "extension failed to load"
 		}
 	}
 	for _, remainingID := range extIDsToCheck.Slice() {
-		retAttrs = append(retAttrs, health.StrAttr(remainingID, "health not reported"))
+		details[remainingID] = "health not reported"
 	}
-	return extIDsToCheck.Slice(), retAttrs, fmt.Errorf("not all configured extensions loaded")
+	return details, fmt.Errorf("not all configured extensions loaded")
 }

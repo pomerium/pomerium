@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/netutil"
 )
@@ -81,19 +80,11 @@ func (srv *Server) extensionsLoaded(ctx context.Context, p *envoyProcess) (bool,
 	if err != nil {
 		return false, healthv2.Info{Reason: fmt.Sprintf("failed to check extension status: %s", err)}
 	}
-	_, attrs, err := srv.compareExtensions(p.extensions, status)
-	info := healthv2.Info{Details: attrsToDetails(attrs)}
+	details, err := srv.compareExtensions(p.extensions, status)
+	info := healthv2.Info{Details: details}
 	if err != nil {
 		info.Reason = err.Error()
 		return false, info
 	}
 	return true, info
-}
-
-func attrsToDetails(attrs []health.Attr) map[string]string {
-	details := make(map[string]string, len(attrs))
-	for _, attr := range attrs {
-		details[attr.Key] = attr.Value
-	}
-	return details
 }

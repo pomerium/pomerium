@@ -31,7 +31,6 @@ import (
 	"github.com/pomerium/pomerium/pkg/enterprise"
 	"github.com/pomerium/pomerium/pkg/envoy"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/health/v2/sink"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
@@ -260,9 +259,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	})
 
 	// add services
-	controlPlaneChecks := []health.Check{}
 	if config.IsAuthenticate(src.GetConfig().Options.Services) {
-		controlPlaneChecks = append(controlPlaneChecks, health.AuthenticateService)
 		authenticateSvc, err := setupAuthenticate(ctx, src, controlPlane, p.authenticateServiceOptions...)
 		if err != nil {
 			return err
@@ -292,7 +289,6 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 
 	var proxyServer *proxy.Proxy
 	if config.IsProxy(src.GetConfig().Options.Services) {
-		controlPlaneChecks = append(controlPlaneChecks, health.ProxyService)
 		proxyServer, err = setupProxy(ctx, src, controlPlane)
 		if err != nil {
 			return fmt.Errorf("error setting up proxy: %w", err)
@@ -310,35 +306,14 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	})
 	if authorizeServer != nil {
 		p.errGroup.Go(func() error {
-			health.ReportRunning(health.AuthorizationService)
-			defer health.ReportTerminating(health.AuthorizationService)
 			return authorizeServer.Run(ctx)
 		})
 	}
 	p.errGroup.Go(func() error {
-		for _, check := range controlPlaneChecks {
-			health.ReportRunning(check)
-		}
-		defer func() {
-			for _, check := range controlPlaneChecks {
-				health.ReportTerminating(check)
-			}
-		}()
 		return controlPlane.Run(ctx)
 	})
 	if dataBrokerServer != nil {
 		p.errGroup.Go(func() error {
-			defer func() {
-				checks := []health.Check{
-					health.StorageBackend,
-					health.DatabrokerInitialSync,
-					health.DatabrokerBuildConfig,
-				}
-
-				for _, check := range checks {
-					health.ReportTerminating(check)
-				}
-			}()
 			return dataBrokerServer.Run(ctx)
 		})
 	}

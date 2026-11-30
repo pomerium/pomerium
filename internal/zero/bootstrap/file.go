@@ -17,7 +17,7 @@ import (
 
 	"github.com/pomerium/pomerium/internal/zero/bootstrap/writers"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	cluster_api "github.com/pomerium/pomerium/pkg/zero/cluster"
 )
 
@@ -45,9 +45,9 @@ func LoadBootstrapConfigFromFile(fp string, cipher cipher.AEAD) (*cluster_api.Bo
 func SaveBootstrapConfig(ctx context.Context, writer writers.ConfigWriter, src *cluster_api.BootstrapConfig) error {
 	err := writer.WriteConfig(ctx, src)
 	if err != nil {
-		health.ReportError(health.ZeroBootstrapConfigSave, err)
+		zerohealth.ReportError(zerohealth.ZeroBootstrapConfigSave, err)
 	} else {
-		health.ReportRunning(health.ZeroBootstrapConfigSave)
+		zerohealth.ReportOK(zerohealth.ZeroBootstrapConfigSave)
 	}
 	return err
 }

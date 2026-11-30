@@ -11,7 +11,6 @@ import (
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -21,7 +20,6 @@ type erroringServer struct {
 
 // NewErroringServer creates a new Server that returns an error for all databroker and registry methods.
 func NewErroringServer(err error) Server {
-	health.ReportError(health.DatabrokerCluster, err, health.StrAttr("member", "unknown"))
 	return &erroringServer{err: err}
 }
 

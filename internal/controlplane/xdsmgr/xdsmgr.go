@@ -17,8 +17,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/internal/signal"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 )
 
 // streamState is what one stream has sent to envoy for one resource type.
@@ -44,7 +44,6 @@ func (s *streamState) recordSent(res *envoy_service_discovery_v3.DeltaDiscoveryR
 // A Manager manages xDS resources.
 type Manager struct {
 	signal *signal.Signal
-	health health.Provider
 
 	mu        sync.Mutex
 	resources map[string][]*envoy_service_discovery_v3.Resource
@@ -67,7 +66,6 @@ var _ healthv2.ServiceEvaluator = (*Manager)(nil)
 func NewManager(resources map[string][]*envoy_service_discovery_v3.Resource) *Manager {
 	return &Manager{
 		signal:    signal.New(),
-		health:    health.GetProviderManager(),
 		resources: resources,
 
 		streamSync: newSyncState(),
@@ -203,12 +201,12 @@ func (mgr *Manager) DeltaAggregatedResources(
 		case req.GetErrorDetail() != nil:
 			// a NACK
 			logNACK(ctx, req)
-			mgr.health.ReportError(check, errors.New(req.GetErrorDetail().GetMessage()))
+			zerohealth.ReportError(check, errors.New(req.GetErrorDetail().GetMessage()))
 			mgr.updateSync(func() { streamSync.nackLocked(req.GetTypeUrl(), req.GetErrorDetail().GetMessage()) })
 		case req.GetResponseNonce() == state.lastNonce:
 			// an ACK for the last response
 			logACK(ctx, req)
-			mgr.health.ReportStatus(check, health.StatusRunning)
+			zerohealth.ReportOK(check)
 
 			mgr.updateSync(func() { streamSync.ackLocked(req.GetTypeUrl()) })
 		default:

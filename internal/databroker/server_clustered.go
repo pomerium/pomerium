@@ -25,7 +25,6 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -585,7 +584,6 @@ func (srv *clusteredServer) updateServerLocked() {
 
 	// if no cluster settings are being used, just use local
 	if !srv.currentOptions.ClusterNodeID.IsValid() || len(srv.currentOptions.ClusterNodes) == 0 {
-		health.ReportRunning(health.DatabrokerCluster, health.StrAttr("member", "leader"))
 		log.Ctx(ctx).Info().Msg("node is not part of a cluster")
 		srv.currentServer = withoutStop(srv.local)
 		return

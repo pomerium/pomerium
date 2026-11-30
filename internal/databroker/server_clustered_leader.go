@@ -17,7 +17,6 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -34,7 +33,6 @@ type clusteredLeaderServer struct {
 // A clustered leader server implements the server interface via a local
 // backend server.
 func NewClusteredLeaderServer(local Server) Server {
-	health.ReportRunning(health.DatabrokerCluster, health.StrAttr("member", "leader"))
 	srv := &clusteredLeaderServer{
 		local: local,
 		onChange: signal.New(

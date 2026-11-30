@@ -35,7 +35,6 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/recording"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
-	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/ipc"
 	"github.com/pomerium/pomerium/pkg/logutil"
 	"github.com/pomerium/pomerium/pkg/netutil"
@@ -60,9 +59,8 @@ type Server struct {
 
 	monitorProcessCancel context.CancelFunc
 
-	mu                                sync.Mutex
-	shutdownC                         chan error
-	dynamicExtensionHealthProbeCancel context.CancelFunc
+	mu        sync.Mutex
+	shutdownC chan error
 
 	process stdatomic.Pointer[envoyProcess]
 
@@ -217,16 +215,11 @@ func (srv *Server) Close() error {
 	if !srv.closing.CompareAndSwap(false, true) {
 		return nil
 	}
-	health.ReportTerminating(health.EnvoyServer)
 	defer close(srv.shutdownC)
 	srv.monitorProcessCancel()
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
-	if srv.dynamicExtensionHealthProbeCancel != nil {
-		srv.dynamicExtensionHealthProbeCancel()
-	}
-
 	var err error
 	if srv.cmd != nil && srv.cmd.Process != nil {
 		if err := Drain(srv.adminAddress); err != nil {
@@ -251,9 +244,7 @@ func (srv *Server) Close() error {
 		srv.cmd = nil
 	}
 	// envoy cmd was either already not running or had to be killed after the grace period
-	termErr := errors.Join(fmt.Errorf("envoy forcefully terminated"), err)
-	health.ReportError(health.EnvoyServer, termErr)
-	srv.shutdownC <- termErr
+	srv.shutdownC <- errors.Join(fmt.Errorf("envoy forcefully terminated"), err)
 	return err
 }
 
@@ -296,7 +287,6 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return fmt.Errorf("envoy: failed to configure dynamic extensions: %w", err)
 	}
-	srv.startDynExtHealthProbeLocked(ctx, dynCfg)
 
 	if dynCfg.isSessionRecordingEnabled() {
 		srv.enableOrUpdateSessionRecording(ctx, cfg, dynCfg.RecordingPipes)
@@ -356,7 +346,6 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 
 	err = cmd.Start()
 	if err != nil {
-		health.ReportError(health.EnvoyServer, fmt.Errorf("error starting envoy : %w", err))
 		return fmt.Errorf("error starting envoy: %w", err)
 	}
 	// call Wait to avoid zombie processes
@@ -370,10 +359,6 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 		exited:       exited,
 		extensions:   dynCfg.extensions,
 	})
-	go func() {
-		srv.readiness(ctx, exited)
-		log.Ctx(ctx).Debug().Msg("readiness check stopped")
-	}()
 
 	// monitor the process so we exit if it prematurely exits
 	var monitorProcessCtx context.Context
@@ -526,36 +511,6 @@ func envoyReadyStatus(ctx context.Context, adminAddress netutil.InternalAddress)
 	return resp.StatusCode, nil
 }
 
-func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
-	log.Ctx(ctx).Debug().Msg("envoy: starting readiness check")
-	ticker := time.NewTicker(time.Second * 30)
-	defer ticker.Stop()
-
-	firstC := time.After(time.Second)
-
-	for {
-		select {
-		case <-exited:
-			return
-		case <-ctx.Done():
-			// small optimization to bring up envoy as ready
-			return
-		case <-firstC:
-			if err := envoyReady(ctx, srv.process.Load().adminAddress); err != nil {
-				health.ReportError(health.EnvoyServer, err)
-			} else {
-				health.ReportRunning(health.EnvoyServer)
-			}
-		case <-ticker.C:
-			if err := envoyReady(ctx, srv.process.Load().adminAddress); err != nil {
-				health.ReportError(health.EnvoyServer, err)
-			} else {
-				health.ReportRunning(health.EnvoyServer)
-			}
-		}
-	}
-}
-
 func (srv *Server) monitorProcess(ctx context.Context, pid int32) error {
 	log.Ctx(ctx).Debug().
 		Int32("pid", pid).
@@ -593,16 +548,4 @@ func preserveRlimitNofile() error {
 		return err
 	}
 	return syscall.Setrlimit(syscall.RLIMIT_NOFILE, &lim)
-}
-
-// GetExpectedHealthChecks implements the health.Check interface.
-// It must be safe for concurrent use
-func (srv *Server) GetExpectedHealthChecks() []health.Check {
-	if srv.recordingServer.Load() != nil {
-		return []health.Check{
-			health.BlobStorage,
-			health.RecordingHandler,
-		}
-	}
-	return []health.Check{}
 }

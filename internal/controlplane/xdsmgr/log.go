@@ -11,7 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/pomerium/pomerium/internal/log"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
@@ -87,15 +87,15 @@ func loggedNames[T any](items []T, name func(T) string) []string {
 	return names
 }
 
-func getHealthCheck(typeURL string) health.Check {
+func getHealthCheck(typeURL string) zerohealth.Check {
 	switch typeURL {
 	case clusterTypeURL:
-		return health.XDSCluster
+		return zerohealth.XDSCluster
 	case listenerTypeURL:
-		return health.XDSListener
+		return zerohealth.XDSListener
 	case routeConfigurationTypeURL:
-		return health.XDSRouteConfiguration
+		return zerohealth.XDSRouteConfiguration
 	default:
-		return health.XDSOther
+		return zerohealth.XDSOther
 	}
 }

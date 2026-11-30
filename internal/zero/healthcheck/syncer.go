@@ -6,7 +6,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
@@ -37,7 +37,7 @@ func (c *Checker) UpdateRecords(_ context.Context, _ uint64, records []*databrok
 
 	cfgs, err := getConfig(records)
 	if err != nil {
-		health.ReportInternalError(health.ZeroRoutesReachable, err)
+		zerohealth.ReportInternalError(zerohealth.ZeroRoutesReachable, err)
 		return
 	}
 	c.configs.Store(cfgs)

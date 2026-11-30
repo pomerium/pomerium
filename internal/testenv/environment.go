@@ -55,7 +55,6 @@ import (
 	"github.com/pomerium/pomerium/pkg/envoy"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/identity/manager"
 	"github.com/pomerium/pomerium/pkg/logfields"
 	"github.com/pomerium/pomerium/pkg/netutil"
@@ -278,7 +277,6 @@ type environment struct {
 
 	src *configSource
 
-	provider  *health.ChannelProvider
 	extraOpts []pomerium.Option
 }
 
@@ -368,7 +366,6 @@ var (
 )
 
 func New(t testing.TB, opts ...EnvironmentOption) Environment {
-	mgr := health.GetProviderManager()
 	addTraceDebugFlags := strings.HasPrefix(*flagTraceDebugFlags, "+")
 	defaultTraceDebugFlags, err := strconv.Atoi(strings.TrimPrefix(*flagTraceDebugFlags, "+"))
 	if err != nil {
@@ -445,20 +442,6 @@ func New(t testing.TB, opts ...EnvironmentOption) Environment {
 	ctx, cancel := context.WithCancelCause(ctx)
 	taskErrGroup, ctx := errgroup.WithContext(ctx)
 
-	// TODO : add correct checks when they're implemented
-	chP := health.NewChannelProvider(
-		mgr,
-		health.WithExpectedChecks(
-		// health.BuildDatabrokerConfig,
-		// health.StorageBackend,
-		// health.XDSCluster,
-		// health.XDSListener,
-		// health.XDSRouteConfiguration,
-		),
-	)
-
-	mgr.Register(health.ProviderID("testenv-reporter"), chP)
-
 	e := &environment{
 		EnvironmentOptions: options,
 		t:                  t,
@@ -490,10 +473,7 @@ func New(t testing.TB, opts ...EnvironmentOption) Environment {
 		taskErrGroup:         taskErrGroup,
 		stateChangeListeners: make(map[EnvironmentState][]stateChangeListenerCallback),
 		rootSpan:             span,
-		provider:             chP,
 	}
-
-	mgr.Register(health.ProviderID("testenv"), e)
 
 	_, err = rand.Read(e.sharedSecret[:])
 	require.NoError(t, err)
@@ -1069,16 +1049,6 @@ func (e *environment) AddUpstream(up Upstream) {
 	e.Add(up)
 	e.AddTask(up)
 }
-
-// ReportError implements health.Provider.
-func (e *environment) ReportError(_ health.Check, _ error, _ ...health.Attr) {
-	// note: don't use e.t.Fatal here, it will deadlock
-	// TODO : re-enable when health checks can be split across test envs
-	// panic(fmt.Sprintf("%s: %v %v", check, err, attributes))
-}
-
-// ReportStatus implements health.Provider.
-func (e *environment) ReportStatus(_ health.Check, _ health.Status, _ ...health.Attr) {}
 
 func (e *environment) advanceState(newState EnvironmentState) {
 	e.stateMu.Lock()

@@ -33,7 +33,6 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/identity/manager"
@@ -194,7 +193,6 @@ func (d *DataBroker) RegisterGRPCServices(grpcServer *grpc.Server) {
 // Run runs the databroker components.
 func (d *DataBroker) Run(ctx context.Context) error {
 	defer func() {
-		health.ReportTerminating(health.DatabrokerCluster)
 		d.srv.Stop()
 	}()
 	eg, ctx := errgroup.WithContext(ctx)

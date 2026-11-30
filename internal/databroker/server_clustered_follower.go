@@ -26,7 +26,6 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
@@ -41,45 +40,23 @@ type clusteredFollowerServer struct {
 	leader    Server
 	local     Server
 
-	cancelCtx        context.Context
-	cancel           context.CancelCauseFunc
-	done             chan struct{}
-	extraHealthAttrs []health.Attr
+	cancelCtx context.Context
+	cancel    context.CancelCauseFunc
+	done      chan struct{}
 
 	initialSyncDone atomic.Bool
-}
-
-type FollowerOptions struct {
-	extraHealthAttrs []health.Attr
-}
-
-func (o *FollowerOptions) Apply(opts ...FollowerOption) {
-	for _, opt := range opts {
-		opt(o)
-	}
-}
-
-type FollowerOption func(o *FollowerOptions)
-
-func WithFollowerHealthAttrs(attrs ...health.Attr) FollowerOption {
-	return func(o *FollowerOptions) {
-		o.extraHealthAttrs = attrs
-	}
 }
 
 // NewClusteredFollowerServer creates a new clustered follower databroker
 // server. A clustered follower server forwards all requests to a leader
 // databroker via the passed client connection.
-func NewClusteredFollowerServer(tracerProvider oteltrace.TracerProvider, local Server, leaderCC grpc.ClientConnInterface, opts ...FollowerOption) Server {
-	options := &FollowerOptions{}
-	options.Apply(opts...)
+func NewClusteredFollowerServer(tracerProvider oteltrace.TracerProvider, local Server, leaderCC grpc.ClientConnInterface) Server {
 	srv := &clusteredFollowerServer{
-		telemetry:        *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "databroker-clustered-follower-server"),
-		leaderCC:         leaderCC,
-		leader:           NewForwardingServer(leaderCC),
-		local:            local,
-		done:             make(chan struct{}),
-		extraHealthAttrs: options.extraHealthAttrs,
+		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "databroker-clustered-follower-server"),
+		leaderCC:  leaderCC,
+		leader:    NewForwardingServer(leaderCC),
+		local:     local,
+		done:      make(chan struct{}),
 	}
 	srv.cancelCtx, srv.cancel = context.WithCancelCause(context.Background())
 	go srv.run(srv.cancelCtx)

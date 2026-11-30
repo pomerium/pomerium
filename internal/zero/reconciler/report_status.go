@@ -1,23 +1,23 @@
 package reconciler
 
 import (
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 )
 
 func (c *service) ReportBundleAppliedSuccess(
 	bundleID string,
 	metadata map[string]string,
 ) {
-	var attr []health.Attr
+	var attr []zerohealth.Attr
 	for k, v := range metadata {
-		attr = append(attr, health.StrAttr(k, v))
+		attr = append(attr, zerohealth.StrAttr(k, v))
 	}
-	health.ReportRunning(health.ZeroResourceBundle(bundleID), attr...)
+	zerohealth.ReportOK(zerohealth.ZeroResourceBundle(bundleID), attr...)
 }
 
 func (c *service) ReportBundleAppliedFailure(
 	bundleID string,
 	err error,
 ) {
-	health.ReportError(health.ZeroResourceBundle(bundleID), err)
+	zerohealth.ReportError(zerohealth.ZeroResourceBundle(bundleID), err)
 }

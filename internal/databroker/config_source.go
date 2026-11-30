@@ -27,7 +27,7 @@ import (
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -122,11 +122,11 @@ func (src *ConfigSource) rebuild(ctx context.Context) {
 	now = time.Now()
 	err := src.buildNewConfigLocked(ctx, cfg)
 	if err != nil {
-		health.ReportError(health.DatabrokerBuildConfig, err)
+		zerohealth.ReportError(zerohealth.DatabrokerBuildConfig, err)
 		log.Ctx(ctx).Error().Err(err).Msg("databroker: failed to build new config")
 		return
 	}
-	health.ReportRunning(health.DatabrokerBuildConfig)
+	zerohealth.ReportOK(zerohealth.DatabrokerBuildConfig)
 	log.Ctx(ctx).Debug().Str("elapsed", time.Since(now).String()).Msg("databroker: built new config")
 
 	src.computedConfig = cfg

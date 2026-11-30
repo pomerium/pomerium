@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/internal/log"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 )
 
 type healthCheckReporter struct {
@@ -65,23 +65,18 @@ func (r *healthCheckReporter) Shutdown(ctx context.Context) error {
 	)
 }
 
-// ReportStatus implements health.Provider interface
-func (r *healthCheckReporter) ReportStatus(check health.Check, status health.Status, attr ...health.Attr) {
+// ReportOK implements zerohealth.Provider interface
+func (r *healthCheckReporter) ReportOK(check zerohealth.Check, attr ...zerohealth.Attr) {
 	ctx := context.Background()
-	log.Ctx(ctx).Debug().Str("check", string(check)).
-		Str("status", status.String()).Msg("health check ok")
-
-	// Starting & Terminating statuses are left as no-op for now, for backwards compatibility
-	if status == health.StatusRunning {
-		_, span := r.tracer.Start(ctx, string(check))
-		span.SetStatus(codes.Ok, "")
-		setAttributes(span, attr...)
-		span.End()
-	}
+	log.Ctx(ctx).Debug().Str("check", string(check)).Msg("health check ok")
+	_, span := r.tracer.Start(ctx, string(check))
+	span.SetStatus(codes.Ok, "")
+	setAttributes(span, attr...)
+	span.End()
 }
 
-// ReportError implements health.Provider interface
-func (r *healthCheckReporter) ReportError(check health.Check, err error, attr ...health.Attr) {
+// ReportError implements zerohealth.Provider interface
+func (r *healthCheckReporter) ReportError(check zerohealth.Check, err error, attr ...zerohealth.Attr) {
 	ctx := context.Background()
 	log.Ctx(ctx).Error().Str("check", string(check)).Err(err).Msg("health check error")
 	_, span := r.tracer.Start(ctx, string(check))
@@ -90,7 +85,7 @@ func (r *healthCheckReporter) ReportError(check health.Check, err error, attr ..
 	span.End()
 }
 
-func setAttributes(span trace.Span, attr ...health.Attr) {
+func setAttributes(span trace.Span, attr ...zerohealth.Attr) {
 	for _, a := range attr {
 		span.SetAttributes(attribute.String(a.Key, a.Value))
 	}

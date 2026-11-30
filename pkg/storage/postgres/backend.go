@@ -22,8 +22,8 @@ import (
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/health"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
@@ -76,12 +76,7 @@ func New(ctx context.Context, dsn string, options ...Option) *Backend {
 				return err
 			}
 		}
-		if err != nil {
-			health.ReportError(health.StorageBackendCleanup, err, backend.healthAttrs()...)
-		} else {
-			health.ReportRunning(health.StorageBackendCleanup, backend.healthAttrs()...)
-		}
-		return err
+		return nil
 	}, backend.cfg.registryTTL/2)
 
 	go backend.doOnceAndPeriodically(func(ctx context.Context) error {
@@ -100,9 +95,9 @@ func New(ctx context.Context, dsn string, options ...Option) *Backend {
 		}
 
 		if err != nil {
-			health.ReportError(health.StorageBackend, err, backend.healthAttrs()...)
+			zerohealth.ReportError(zerohealth.StorageBackend, err, backend.healthAttrs()...)
 		} else {
-			health.ReportRunning(health.StorageBackend, backend.healthAttrs()...)
+			zerohealth.ReportOK(zerohealth.StorageBackend, backend.healthAttrs()...)
 		}
 		return nil
 	}, time.Minute)
@@ -585,8 +580,8 @@ func (backend *Backend) ping(ctx context.Context) error {
 	return pool.Ping(ctx)
 }
 
-func (backend *Backend) healthAttrs() []health.Attr {
-	return []health.Attr{{Key: "backend", Value: "postgres"}}
+func (backend *Backend) healthAttrs() []zerohealth.Attr {
+	return []zerohealth.Attr{{Key: "backend", Value: "postgres"}}
 }
 
 func (backend *Backend) healthAttrsv2() map[string]string {

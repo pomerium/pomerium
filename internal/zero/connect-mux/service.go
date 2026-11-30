@@ -14,7 +14,7 @@ import (
 	"github.com/pomerium/pomerium/internal/version"
 	"github.com/pomerium/pomerium/internal/zero/apierror"
 	"github.com/pomerium/pomerium/pkg/fanout"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/health/zerohealth"
 	"github.com/pomerium/pomerium/pkg/zero/connect"
 )
 
@@ -59,7 +59,7 @@ func (svc *Mux) run(ctx context.Context) error {
 
 	return backoff.Retry(func() error {
 		err := svc.subscribeAndDispatch(ctx, b.Reset)
-		health.ReportError(health.ZeroConnect, err)
+		zerohealth.ReportError(zerohealth.ZeroConnect, err)
 		if apierror.IsTerminalError(err) {
 			return backoff.Permanent(err)
 		}
@@ -82,7 +82,7 @@ func (svc *Mux) subscribeAndDispatch(ctx context.Context, onConnected func()) (e
 	if err != nil {
 		return fmt.Errorf("subscribe: %w", err)
 	}
-	health.ReportRunning(health.ZeroConnect)
+	zerohealth.ReportOK(zerohealth.ZeroConnect)
 	onConnected()
 
 	if err = svc.onConnected(ctx); err != nil {
