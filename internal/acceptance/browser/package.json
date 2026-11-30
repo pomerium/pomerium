@@ -11,6 +11,8 @@
     "test:authn": "playwright test tests/authn/",
     "test:authz": "playwright test tests/authz/",
     "test:headers": "playwright test tests/headers/",
+    "test:routing": "playwright test tests/routing/",
+    "test:http3": "playwright test --project=http3",
     "report": "playwright show-report ../artifacts/playwright/report",
     "install:browsers": "playwright install chromium",
     "typecheck": "tsc --noEmit"

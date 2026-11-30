@@ -5,6 +5,7 @@ This harness runs real Keycloak + Playwright against Pomerium to validate the cr
 ## Source of truth
 
 - `internal/acceptance/docker-compose.yml`: service topology and health checks.
+- `internal/acceptance/docker-compose.multi.yml`: override for the split-service deployment (see [Stack variants](#stack-variants)).
 - `internal/acceptance/pomerium/config.yaml`: routes, policies, headers, and mTLS config.
 - `internal/acceptance/keycloak/realm.json`: IdP realm, clients, mappers, and token lifetimes.
 - `internal/acceptance/fixtures/users.json`: test users (used by tests and `seed-keycloak.sh`).
@@ -67,6 +68,8 @@ make test-mode-debug
 make test-suite-authn
 make test-suite-authz
 make test-suite-headers
+make test-suite-routing
+make test-suite-http3
 # Legacy aliases still work: `make test-headed`, `make test-debug`, `make test-authn`, `make test-authz`, `make test-headers`.
 
 # Reports and artifacts
@@ -78,6 +81,38 @@ make logs
 make status
 ```
 
+## Stack variants
+
+The stack runs in four variants, picked with two variables that every target
+accepts (CI runs all four):
+
+| Variable | Values | Default |
+|---|---|---|
+| `DEPLOYMENT` | `single`: all Pomerium services in one container. `multi`: proxy, authenticate, authorize and databroker in separate containers, talking over TLS gRPC, with Postgres storage. | `single` |
+| `AUTHENTICATE_FLOW` | `stateful` or `stateless` (passed to Pomerium as `DEBUG_FORCE_AUTHENTICATE_FLOW`) | `stateful` |
+
+```bash
+make test DEPLOYMENT=multi AUTHENTICATE_FLOW=stateless
+make down   # removes the containers of either deployment
+```
+
+`AUTHENTICATE_FLOW` is also read by the tests whose expectations differ
+between flows (`tests/authn/route-sessions.spec.ts`).
+
+## HTTP/3
+
+Pomerium serves HTTP/3 (QUIC on UDP 8443) next to HTTP/1.1 and HTTP/2. The
+Playwright `chromium` project disables QUIC so that every other test runs over
+TCP. The `http3` project runs `tests/http3/` with Chromium forced onto QUIC for
+the Pomerium origins, and those tests assert that each response came over
+`h3`.
+
+## Benchmarks
+
+`make bench` runs Go benchmarks (`benchmark_test.go`) against the stack:
+request latency for a signed-in user and for a signed-out user (who gets a
+sign-in redirect).
+
 ## Configuration and fixtures
 
 - Edit user data in `internal/acceptance/fixtures/users.json`.
@@ -87,7 +122,7 @@ make status
 
 ## CI
 
-Workflow lives in `.github/workflows/acceptance.yaml` and installs Node, Go, and Playwright dependencies. Artifacts are collected under `internal/acceptance/artifacts/`.
+Workflow lives in `.github/workflows/acceptance.yaml` and installs Node, Go, and Playwright dependencies. The browser harness runs once per [stack variant](#stack-variants). Artifacts are collected under `internal/acceptance/artifacts/`.
 
 ## Troubleshooting
 

@@ -514,7 +514,7 @@ func New(t testing.TB, opts ...EnvironmentOption) Environment {
 		"ca-key.pem",
 	}
 	for _, crt := range certsToCopy {
-		copyFile(filepath.Join(workspaceFolder, "integration/tpl/files", crt), filepath.Join("certs/", filepath.Base(crt)))
+		copyFile(filepath.Join(workspaceFolder, "internal/testenv/testdata/certs", crt), filepath.Join("certs/", filepath.Base(crt)))
 	}
 	e.domain = wildcardDomain(e.ServerCert().Leaf.DNSNames)
 

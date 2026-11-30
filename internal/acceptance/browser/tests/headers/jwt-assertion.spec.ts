@@ -12,6 +12,14 @@ import { test, expect } from "@playwright/test";
 import { login, clearAuthState } from "../../helpers/authn-flow.js";
 import { testUsers } from "../../fixtures/users.js";
 import { urls, testRoutes } from "../../fixtures/test-data.js";
+import { expectHttpDetails } from "../../helpers/httpdetails.js";
+
+/** The raw JSON text of a JWT's payload, without parsing it. */
+function rawJWTPayload(jwt: string): string {
+  const parts = jwt.split(".");
+  expect(parts, "unexpected JWT format").toHaveLength(3);
+  return Buffer.from(parts[1], "base64url").toString("utf-8");
+}
 
 test.describe("JWT Assertion Header", () => {
   test.beforeEach(async ({ page }) => {
@@ -116,5 +124,41 @@ test.describe("JWT Assertion Header", () => {
     if (emailHeader && userData.email) {
       expect(userData.email, "User email should match claim header").toBe(emailHeader);
     }
+  });
+
+  test("assertion JWT should have integer timestamps and match /.pomerium/jwt", async ({
+    page,
+  }) => {
+    // https://github.com/pomerium/pomerium/issues/4149 and #4210
+    const routeUrl = `${urls.restrictedHttpdetails}/`;
+    const routeHost = new URL(routeUrl).hostname;
+    await login(page, { user: testUsers.alice, targetUrl: routeUrl });
+
+    const details = await expectHttpDetails(await page.request.get(routeUrl));
+    const headerJWT = details.headers["x-pomerium-jwt-assertion"];
+    expect(headerJWT, "upstream should receive the JWT assertion header").toBeTruthy();
+
+    // Check the raw JSON: a float or exponent (1.7e+09) would parse to the
+    // same number, so the JSON text itself must be digits only.
+    const rawPayload = rawJWTPayload(headerJWT);
+    expect(rawPayload).toMatch(/"iat":\d+[,}]/);
+    expect(rawPayload).toMatch(/"exp":\d+[,}]/);
+
+    const fromHeader = JSON.parse(rawPayload);
+    expect(fromHeader.iss).toBe(routeHost);
+    expect(fromHeader.aud).toBe(routeHost);
+
+    // The same JWT, apart from the per-issue claims, is available to
+    // single-page apps from /.pomerium/jwt.
+    const jwtResponse = await page.request.get(`${urls.restrictedHttpdetails}/.pomerium/jwt`);
+    expect(jwtResponse.status()).toBe(200);
+    const fromEndpoint = JSON.parse(rawJWTPayload((await jwtResponse.text()).trim()));
+
+    for (const claims of [fromHeader, fromEndpoint]) {
+      delete claims.iat;
+      delete claims.exp;
+      delete claims.jti;
+    }
+    expect(fromEndpoint).toEqual(fromHeader);
   });
 });

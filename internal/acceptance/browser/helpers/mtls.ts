@@ -14,7 +14,8 @@ import * as path from "path";
 export type ClientCertType =
   | "valid" // Valid cert signed by trusted CA
   | "chain" // Valid cert signed by intermediate CA
-  | "wrong-ca"; // Cert signed by untrusted CA
+  | "wrong-ca" // Cert signed by untrusted CA
+  | "ca2"; // Cert signed by the second CA, trusted only by mtls-overlap /ca2
 
 /**
  * mTLS certificate paths.
@@ -61,6 +62,10 @@ export function getCertPaths(certType: ClientCertType): CertPaths {
     "wrong-ca": {
       cert: path.join(MTLS_CERTS_BASE, "client-wrong-ca.crt"),
       key: path.join(MTLS_CERTS_BASE, "client-wrong-ca.key"),
+    },
+    ca2: {
+      cert: path.join(MTLS_CERTS_BASE, "client-ca2.crt"),
+      key: path.join(MTLS_CERTS_BASE, "client-ca2.key"),
     },
   };
 

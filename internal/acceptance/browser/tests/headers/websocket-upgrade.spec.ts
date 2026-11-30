@@ -13,6 +13,7 @@
  * | WebSocket | WS upgrade succeeds | allow_websockets: true | 101 Upgrade |
  * | WebSocket | WS with preserve_host | preserve_host_header: true | Host header preserved |
  * | WebSocket | WS echo message | - | Message echoed back |
+ * | WebSocket | WS without option | no allow_websockets | Upgrade refused |
  */
 
 import { test, expect } from "@playwright/test";
@@ -74,6 +75,20 @@ test.describe("WebSocket Upgrade", () => {
     expect(result.response).toBeDefined();
     expect(result.response?.type).toBe("echo");
     expect(result.response?.data).toMatchObject(testMessage);
+  });
+
+  test("should refuse the upgrade on a route without allow_websockets", async ({ page }) => {
+    // Public route to the same WebSocket server, minus allow_websockets.
+    const path = "/no-websockets";
+
+    // Plain HTTP reaches the upstream: it answers unknown paths with an
+    // empty 404 (Pomerium's own 404 is an HTML page).
+    const http = await page.request.get(`${urls.app}${path}`);
+    expect(http.status()).toBe(404);
+    expect(await http.text()).toBe("");
+
+    const result = await connectWebSocket(page, toWebSocketUrl(urls.app, path), timeouts.short);
+    expect(result.success, "upgrade should be refused without allow_websockets").toBe(false);
   });
 
   test("should reject WebSocket connection for unauthenticated user", async ({ page }) => {

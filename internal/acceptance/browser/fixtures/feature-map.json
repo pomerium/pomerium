@@ -14,21 +14,42 @@
           "HMAC-Signed URLs",
           "Session Termination"
         ],
-        "authn/csrf-protection.spec.ts": ["State Validation", "CSRF Cookie"],
-        "authn/pkce.spec.ts": ["PKCE"],
-        "authn/token-refresh.spec.ts": ["Token Refresh", "Offline Access"]
+        "authn/csrf-protection.spec.ts": [
+          "State Validation",
+          "CSRF Cookie"
+        ],
+        "authn/pkce.spec.ts": [
+          "PKCE"
+        ],
+        "authn/token-refresh.spec.ts": [
+          "Token Refresh",
+          "Offline Access"
+        ],
+        "authn/route-sessions.spec.ts": [
+          "Cross-Route SSO",
+          "Stateful/Stateless Sessions"
+        ],
+        "authn/programmatic-login.spec.ts": [
+          "Programmatic Login",
+          "Bearer JWT"
+        ]
       }
     },
     "Authorization": {
       "description": "Policy evaluation and access control",
       "files": {
-        "authz/domain-policy.spec.ts": ["Email Domain Policy"],
+        "authz/domain-policy.spec.ts": [
+          "Email Domain Policy"
+        ],
         "authz/group-policy.spec.ts": [
           "Group Claims",
           "AND/OR Logic",
           "Claim Matching"
         ],
-        "authz/explicit-deny.spec.ts": ["Deny Rules", "Policy Precedence"],
+        "authz/explicit-deny.spec.ts": [
+          "Deny Rules",
+          "Policy Precedence"
+        ],
         "authz/mtls-client-cert.spec.ts": [
           "mTLS Client Certs",
           "CA Chain Validation"
@@ -36,7 +57,11 @@
         "authz/pomerium-endpoints.spec.ts": [
           "Internal Endpoints",
           "Path Traversal Safety",
-          "Public Endpoints"
+          "Public Endpoints",
+          "Authenticate Dashboard"
+        ],
+        "authz/mtls-per-route-ca.spec.ts": [
+          "Per-Route Client CAs"
         ]
       }
     },
@@ -60,13 +85,39 @@
         "headers/jwt-assertion.spec.ts": [
           "JWT Claims",
           "Header Passing",
-          "User Endpoint"
+          "User Endpoint",
+          "JWT Format"
         ],
-        "headers/path-normalization.spec.ts": ["Path and Header Normalization"],
+        "headers/path-normalization.spec.ts": [
+          "Path and Header Normalization"
+        ],
         "headers/websocket-upgrade.spec.ts": [
           "WebSocket Upgrade",
           "Binary Messages",
-          "Preserve Host"
+          "Preserve Host",
+          "WebSockets Disabled"
+        ]
+      }
+    },
+    "Routing": {
+      "description": "Upstream selection and what reaches the upstream",
+      "files": {
+        "routing/upstream-requests.spec.ts": [
+          "Query String Passthrough",
+          "Upstream by IP"
+        ],
+        "routing/load-balancing.spec.ts": [
+          "Round Robin",
+          "Ring Hash",
+          "Maglev"
+        ]
+      }
+    },
+    "Protocols": {
+      "description": "Client protocols Pomerium serves",
+      "files": {
+        "http3/http3.spec.ts": [
+          "HTTP/3"
         ]
       }
     }

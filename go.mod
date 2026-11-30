@@ -54,7 +54,6 @@ require (
 	github.com/go-viper/mapstructure/v2 v2.5.0
 	github.com/google/btree v1.1.3
 	github.com/google/go-cmp v0.7.0
-	github.com/google/go-jsonnet v0.22.0
 	github.com/google/uuid v1.6.0
 	github.com/googleapis/gax-go/v2 v2.27.0
 	github.com/gorilla/mux v1.8.1
@@ -77,14 +76,12 @@ require (
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mitchellh/hashstructure/v2 v2.0.2
 	github.com/moby/moby/api v1.56.1
-	github.com/moby/moby/client v0.6.2
 	github.com/modelcontextprotocol/go-sdk v1.8.0
 	github.com/muesli/termenv v0.16.0
 	github.com/natefinch/atomic v1.0.1
 	github.com/oapi-codegen/runtime v1.8.0
 	github.com/open-policy-agent/opa v1.20.2
 	github.com/opencontainers/image-spec v1.1.1
-	github.com/peterbourgon/ff/v3 v3.4.0
 	github.com/pires/go-proxyproto v0.16.0
 	github.com/pomerium/datasource v0.18.2-0.20261109195214-85402353f8e7
 	github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261124055857-14d41a163c18
@@ -150,7 +147,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	hegel.dev/go/hegel v0.9.28
 	oras.land/oras-go/v2 v2.7.0
-	sigs.k8s.io/yaml v1.6.0
 	tailscale.com v1.104.7
 )
 
@@ -368,6 +364,7 @@ require (
 	github.com/mitchellh/go-ps v1.0.0 // indirect
 	github.com/moby/docker-image-spec v1.3.1 // indirect
 	github.com/moby/go-archive v0.3.3 // indirect
+	github.com/moby/moby/client v0.6.2 // indirect
 	github.com/moby/patternmatcher v0.6.1 // indirect
 	github.com/moby/sys/sequential v0.7.0 // indirect
 	github.com/moby/sys/user v0.4.1 // indirect
@@ -492,6 +489,7 @@ require (
 	honnef.co/go/tools v0.8.2 // indirect
 	mvdan.cc/xurls/v2 v2.6.0 // indirect
 	pluginrpc.com/pluginrpc v0.5.0 // indirect
+	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
 replace (
@@ -515,7 +513,6 @@ tool (
 ignore (
 	./bin
 	./examples
-	./integration/clusters
 	./internal/acceptance/browser
 	./k8s
 	./ospkg

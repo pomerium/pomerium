@@ -20,6 +20,13 @@ idp_scopes:
 # TLS Configuration
 certificate_file: /certs/pomerium.crt
 certificate_key_file: /certs/pomerium.key
+# Trust the test CA for Pomerium's own outbound TLS: the stateless flow fetches
+# the HPKE key from the authenticate URL, and split services call each other.
+certificate_authority_file: /certs/ca.crt
+
+# Serve HTTP/3 (QUIC, UDP 8443) next to HTTP/1.1 and HTTP/2 (TCP 8443). The
+# default Playwright project disables QUIC; the http3 project forces it.
+codec_type: http3
 
 # Secrets (generated at runtime in production, static for reproducible tests)
 # These are test-only values - NEVER use in production
@@ -28,6 +35,10 @@ shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
 
 # Logging
 log_level: debug
+
+runtime_flags:
+  # Serve the JWT assertion at /.pomerium/jwt (off by default).
+  pomerium_jwt_endpoint: true
 
 # Pass claims as HTTP headers to upstream
 # Format: HeaderName: claim_name
@@ -44,6 +55,9 @@ cookie_same_site: lax
 # Session settings for testing
 # Allow directory endpoints
 programmatic_redirect_domain_whitelist:
+  # Entries must equal the redirect URI's hostname. "localhost" (the default)
+  # also allows any loopback address, which is what CLI clients use.
+  - localhost
   - localhost.pomerium.io
 
 # Routes with policies for E2E acceptance tests
@@ -64,6 +78,13 @@ routes:
       - allow:
           or:
             - authenticated_user: true
+
+  # Same upstream, but without allow_websockets: the upgrade must be refused.
+  # Public so that the only reason to refuse is the missing option.
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /no-websockets
+    allow_public_unauthenticated_access: true
 
   # WebSocket with preserve_host_header
   - from: https://app.localhost.pomerium.io:8443
@@ -132,6 +153,82 @@ routes:
     to: http://upstream:8000
     tls_downstream_client_ca_file: /certs/mtls/ca-chain.crt
     pass_identity_headers: true
+    allow_public_unauthenticated_access: true
+
+  # Per-route client CAs on one host: /ca1 trusts the root CA, /ca2 trusts a
+  # second CA. A certificate valid for one path must be refused on the other.
+  - from: https://mtls-overlap.localhost.pomerium.io:8443
+    to: http://httpdetails:8080
+    prefix: /ca1
+    tls_downstream_client_ca_file: /certs/mtls/root-ca.crt
+    policy:
+      - allow:
+          or:
+            - authenticated_user: true
+
+  - from: https://mtls-overlap.localhost.pomerium.io:8443
+    to: http://httpdetails:8080
+    prefix: /ca2
+    tls_downstream_client_ca_file: /certs/mtls/ca2.crt
+    policy:
+      - allow:
+          or:
+            - authenticated_user: true
+
+  # ===========================================================================
+  # httpdetails routes - the upstream echoes back path, query, headers,
+  # protocol and its own hostname as JSON
+  # ===========================================================================
+
+  # Authenticated host that passes identity headers (JWT assertion). A host of
+  # its own so that /.pomerium/jwt also matches an authenticated route.
+  - from: https://restricted-httpdetails.localhost.pomerium.io:8443
+    to: http://httpdetails:8080
+    pass_identity_headers: true
+    policy:
+      - allow:
+          or:
+            - authenticated_user: true
+
+  # Load balancing across three backends
+  - from: https://httpdetails.localhost.pomerium.io:8443
+    to: &httpdetails-backends
+      - http://httpdetails-1:8080
+      - http://httpdetails-2:8080
+      - http://httpdetails-3:8080
+    prefix: /round-robin
+    load_balancing_policy: ROUND_ROBIN
+    policy: &authenticated-user
+      - allow:
+          or:
+            - authenticated_user: true
+
+  - from: https://httpdetails.localhost.pomerium.io:8443
+    to: *httpdetails-backends
+    prefix: /ring-hash
+    load_balancing_policy: RING_HASH
+    policy: *authenticated-user
+
+  - from: https://httpdetails.localhost.pomerium.io:8443
+    to: *httpdetails-backends
+    prefix: /maglev
+    load_balancing_policy: MAGLEV
+    policy: *authenticated-user
+
+  # Public catch-all for the httpdetails host
+  - from: https://httpdetails.localhost.pomerium.io:8443
+    to: http://httpdetails:8080
+    allow_public_unauthenticated_access: true
+    set_request_headers:
+      X-Custom-Request-Header: custom-request-header-value
+    remove_request_headers:
+      - X-Custom-Request-Header-To-Remove
+
+  # Upstream addressed by IP over https. The upstream certificate has the IP
+  # in its SAN list and is signed by the test CA.
+  - from: https://httpdetails-ip.localhost.pomerium.io:8443
+    to: https://10.213.0.50:8443
+    tls_custom_ca_file: /certs/ca.crt
     allow_public_unauthenticated_access: true
 
   # ===========================================================================

@@ -37,7 +37,8 @@ services:
       retries: 30
       start_period: 30s
 
-  # Pomerium proxy (built from source)
+  # Pomerium (built from source). All services in one container by default;
+  # docker-compose.multi.yml turns this into the proxy of a split deployment.
   pomerium:
     build:
       context: ../..
@@ -48,6 +49,8 @@ services:
       - ./pomerium/config.yaml:/pomerium/config.yaml:ro
     ports:
       - "8443:8443"
+      # HTTP/3 (QUIC). config.yaml sets codec_type: http3.
+      - "8443:8443/udp"
     networks:
       default:
         aliases:
@@ -58,10 +61,20 @@ services:
     environment:
       CERTIFICATE_FILE: /certs/pomerium.crt
       CERTIFICATE_KEY_FILE: /certs/pomerium.key
+      # "stateful" or "stateless"; empty lets Pomerium pick (stateful here).
+      DEBUG_FORCE_AUTHENTICATE_FLOW: ${AUTHENTICATE_FLOW:-}
     depends_on:
       certs-init:
         condition: service_completed_successfully
       keycloak:
+        condition: service_healthy
+      httpdetails:
+        condition: service_healthy
+      httpdetails-1:
+        condition: service_healthy
+      httpdetails-2:
+        condition: service_healthy
+      httpdetails-3:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://localhost:8443/healthz"]
@@ -98,6 +111,54 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+
+  # Echo upstream that reports what it received (path, query, headers,
+  # protocol, os.hostname) as JSON. Serves http on 8080 and https on 8443.
+  # Has a fixed IP so a route can address it by IP (see gen-certs.sh).
+  httpdetails:
+    image: &httpdetails-image mendhak/http-https-echo:19@sha256:6e0644f3703cf945274d5ddb660a3d21ed32036a9a5cce5c0e8043dd89a736ed
+    volumes: &httpdetails-volumes
+      - ./certs/httpdetails.crt:/app/fullchain.pem:ro
+      - ./certs/httpdetails.key:/app/privkey.pem:ro
+    networks:
+      default:
+        ipv4_address: 10.213.0.50
+    depends_on: &httpdetails-depends-on
+      certs-init:
+        condition: service_completed_successfully
+    healthcheck: &httpdetails-healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  # Three identical backends for the load balancing tests, told apart by
+  # os.hostname in the response.
+  httpdetails-1:
+    image: *httpdetails-image
+    hostname: httpdetails-1
+    volumes: *httpdetails-volumes
+    depends_on: *httpdetails-depends-on
+    healthcheck: *httpdetails-healthcheck
+  httpdetails-2:
+    image: *httpdetails-image
+    hostname: httpdetails-2
+    volumes: *httpdetails-volumes
+    depends_on: *httpdetails-depends-on
+    healthcheck: *httpdetails-healthcheck
+  httpdetails-3:
+    image: *httpdetails-image
+    hostname: httpdetails-3
+    volumes: *httpdetails-volumes
+    depends_on: *httpdetails-depends-on
+    healthcheck: *httpdetails-healthcheck
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 10.213.0.0/24
 
 volumes:
   ws-node-modules:

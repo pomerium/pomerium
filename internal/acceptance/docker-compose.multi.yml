@@ -1,0 +1,103 @@
+# Split-service ("multi") deployment. Layered on top of docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.multi.yml up
+#
+# (`make up DEPLOYMENT=multi` does this.) The `pomerium` service becomes the
+# proxy, and authenticate, authorize and databroker each run in their own
+# container, talking over TLS gRPC. The databroker stores data in Postgres.
+# All of them read the same config.yaml.
+
+x-pomerium-multi-env: &multi-env
+  CERTIFICATE_FILE: /certs/pomerium.crt
+  CERTIFICATE_KEY_FILE: /certs/pomerium.key
+  DEBUG_FORCE_AUTHENTICATE_FLOW: ${AUTHENTICATE_FLOW:-}
+  AUTHENTICATE_INTERNAL_SERVICE_URL: https://pomerium-authenticate:8443
+  AUTHORIZE_SERVICE_URL: https://pomerium-authorize:5443
+  DATABROKER_SERVICE_URL: https://pomerium-databroker:5443
+  DATABROKER_STORAGE_TYPE: postgres
+  DATABROKER_STORAGE_CONNECTION_STRING: postgres://pomerium:pomerium@postgres:5432/pomerium?sslmode=disable
+  GRPC_ADDRESS: ":5443"
+  GRPC_INSECURE: "false"
+  # The proxy has to forward the authenticate host to the authenticate
+  # service. This adds one route to the ones in config.yaml. Every service
+  # needs it (authorize must know the route too). Base64 of:
+  #   [{"from":"https://authenticate.localhost.pomerium.io:8443",
+  #     "to":"https://pomerium-authenticate:8443",
+  #     "allow_public_unauthenticated_access":true,
+  #     "preserve_host_header":true,
+  #     "tls_custom_ca_file":"/certs/ca.crt"}]
+  POLICY: W3siZnJvbSI6Imh0dHBzOi8vYXV0aGVudGljYXRlLmxvY2FsaG9zdC5wb21lcml1bS5pbzo4NDQzIiwidG8iOiJodHRwczovL3BvbWVyaXVtLWF1dGhlbnRpY2F0ZTo4NDQzIiwiYWxsb3dfcHVibGljX3VuYXV0aGVudGljYXRlZF9hY2Nlc3MiOnRydWUsInByZXNlcnZlX2hvc3RfaGVhZGVyIjp0cnVlLCJ0bHNfY3VzdG9tX2NhX2ZpbGUiOiIvY2VydHMvY2EuY3J0In1d
+
+x-pomerium-service: &pomerium-service
+  image: pomerium-acceptance:local
+  # Built by the `pomerium` service; never pull it.
+  pull_policy: never
+  volumes:
+    - ./certs:/certs:ro
+    - ./pomerium/config.yaml:/pomerium/config.yaml:ro
+  healthcheck:
+    test: ["CMD", "pomerium", "health"]
+    interval: 2s
+    timeout: 2s
+    retries: 30
+    start_period: 5s
+
+services:
+  pomerium:
+    environment:
+      <<: *multi-env
+      SERVICES: proxy
+    depends_on:
+      pomerium-authenticate:
+        condition: service_healthy
+      pomerium-authorize:
+        condition: service_healthy
+      pomerium-databroker:
+        condition: service_healthy
+
+  pomerium-authenticate:
+    <<: *pomerium-service
+    environment:
+      <<: *multi-env
+      SERVICES: authenticate
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+      pomerium-databroker:
+        condition: service_healthy
+
+  pomerium-authorize:
+    <<: *pomerium-service
+    environment:
+      <<: *multi-env
+      SERVICES: authorize
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      pomerium-databroker:
+        condition: service_healthy
+
+  pomerium-databroker:
+    <<: *pomerium-service
+    environment:
+      <<: *multi-env
+      SERVICES: databroker
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    environment:
+      POSTGRES_USER: pomerium
+      POSTGRES_PASSWORD: pomerium
+      POSTGRES_DB: pomerium
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pomerium", "-d", "pomerium"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

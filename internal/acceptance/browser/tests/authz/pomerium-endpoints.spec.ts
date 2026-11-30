@@ -195,16 +195,26 @@ test.describe("Pomerium internal endpoints", () => {
     }
   });
 
-  test("JWT endpoint should not bypass authentication when disabled", async ({ page }) => {
+  test("JWT endpoint should require authentication", async ({ page }) => {
+    // Enabled by the pomerium_jwt_endpoint runtime flag in config.yaml.
     const unauth = await requestPath(page, paths.jwt);
     expect(unauth.status(), "Unauthenticated JWT endpoint should not return 200").not.toBe(200);
 
     await login(page, { user: testUsers.alice });
     const auth = await requestPath(page, paths.jwt);
-    if (auth.status() === 404) {
-      expect(auth.status(), "JWT endpoint should be disabled by default").toBe(404);
-    } else {
-      expect(auth.status(), "JWT endpoint should require authentication").toBe(200);
+    expect(auth.status(), "JWT endpoint should serve the JWT after sign-in").toBe(200);
+  });
+
+  test("authenticate host dashboard should redirect unauthenticated users", async ({ page }) => {
+    for (const path of ["/.pomerium/", "/.pomerium"]) {
+      const response = await page.request.get(`${urls.authenticate}${path}`, {
+        maxRedirects: 0,
+      });
+      const status = response.status();
+      expect(
+        status >= 300 && status < 400,
+        `${path} on the authenticate host should redirect (got ${status})`
+      ).toBe(true);
     }
   });
 
