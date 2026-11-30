@@ -125,11 +125,7 @@ func checkMCPHeadersWithoutRequest(headers map[string]string) error {
 	return nil
 }
 
-// decodeMCPHeaderValue returns the value an Mcp-Name header carries. A value
-// that cannot be sent as a plain header value is sent as "=?base64?" +
-// base64(value) + "?=". Only the canonical padded standard base64 encoding is
-// accepted, so that no encoded form decodes differently for authorization
-// than for a stricter decoder.
+// decodeMCPHeaderValue returns the value an Mcp-Name header carries.
 // see https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http#value-encoding
 func decodeMCPHeaderValue(header string) (string, error) {
 	encoded, ok := strings.CutPrefix(header, "=?base64?")
