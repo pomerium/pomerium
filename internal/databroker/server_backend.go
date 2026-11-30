@@ -912,6 +912,7 @@ func (srv *backendServer) Component() string {
 // Implements healthv2.HealthChecker
 
 // FIXME: maybe better way to refactor this.
+// TODO : this is blocking which violates the healthv2.Evaluator interface contract.
 func (srv *backendServer) healthBackend(ctx context.Context) (storage.Backend, error) {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -954,5 +955,5 @@ func (srv *backendServer) Healthy(ctx context.Context) (bool, healthv2.Info) {
 }
 
 // Implements healthv2.HealthChecker
-func (srv *backendServer) OnShutdown(ctx context.Context, shutdownErr error) {
+func (srv *backendServer) OnShutdown(context.Context, error) {
 }
