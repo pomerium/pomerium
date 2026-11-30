@@ -10,14 +10,12 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/rs/cors"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/identity"
-	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
 const (
@@ -45,7 +43,6 @@ type AuthenticatorGetter func(ctx context.Context, idpID string) (identity.Authe
 
 type Handler struct {
 	prefix  string
-	trace   oteltrace.TracerProvider
 	storage HandlerStorage
 	cipher  cipher.AEAD
 	hosts   *HostInfo
@@ -55,9 +52,7 @@ type Handler struct {
 	clientMetadataFetcher *ClientMetadataFetcher
 	getAuthenticator      AuthenticatorGetter
 	sessionExpiry         time.Duration
-	// httpClient is used for upstream discovery fetches and for the portal-triggered
-	// upstream token refresh. It trusts the CAs configured in the options, the same
-	// way UpstreamAuthHandler's client does.
+	// httpClient is used for upstream discovery, client registration and token requests.
 	httpClient              *http.Client
 	asMetadataDomainMatcher *DomainMatcher
 	dcrEnabled              bool
@@ -90,28 +85,22 @@ func WithSessionExpiry(d time.Duration) HandlerOption {
 	}
 }
 
-// WithHTTPClient sets the HTTP client used for upstream discovery fetches.
-func WithHTTPClient(client *http.Client) HandlerOption {
-	return func(h *Handler) {
-		h.httpClient = client
-	}
-}
-
 // SetClientMetadataFetcher replaces the client metadata fetcher.
 // This is exposed for testing purposes only.
 func (h *Handler) SetClientMetadataFetcher(fetcher *ClientMetadataFetcher) {
 	h.clientMetadataFetcher = fetcher
 }
 
+// New creates a Handler. httpClient is used for requests to upstream servers,
+// and for client metadata fetches when InsecureSkipMCPMetadataSSRFCheck is set.
 func New(
-	ctx context.Context,
+	_ context.Context,
 	prefix string,
 	cfg *config.Config,
 	client databroker.ClientGetter,
+	httpClient *http.Client,
 	opts ...HandlerOption,
 ) (*Handler, error) {
-	tracerProvider := trace.NewTracerProvider(ctx, "MCP")
-
 	cipher, err := getCipher(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("get cipher: %w", err)
@@ -124,24 +113,21 @@ func New(
 	// where test servers run on localhost.
 	var cimdHTTPClient *http.Client
 	if cfg.Options.InsecureSkipMCPMetadataSSRFCheck {
-		cimdHTTPClient = http.DefaultClient
+		cimdHTTPClient = httpClient
 	} else {
-		cimdHTTPClient = NewSSRFSafeClient()
+		cimdHTTPClient = ssrfSafeClient()
 	}
 
 	asDomainMatcher := NewDomainMatcher(cfg.Options.GetMCPAllowedAsMetadataDomains())
 
-	upstreamHTTPClient := newUpstreamHTTPClient(ctx, cfg)
-
 	h := &Handler{
 		prefix:                  prefix,
-		trace:                   tracerProvider,
 		storage:                 NewStorage(client),
 		cipher:                  cipher,
-		hosts:                   NewHostInfo(cfg, upstreamHTTPClient),
+		hosts:                   NewHostInfo(cfg),
 		clientMetadataFetcher:   NewClientMetadataFetcher(cimdHTTPClient, domainMatcher),
 		sessionExpiry:           cfg.Options.CookieExpire,
-		httpClient:              upstreamHTTPClient,
+		httpClient:              httpClient,
 		asMetadataDomainMatcher: asDomainMatcher,
 		dcrEnabled: cfg.Options.IsRuntimeFlagSet(
 			config.RuntimeFlagMCPDynamicClientRegistration,
