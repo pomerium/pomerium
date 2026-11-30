@@ -39,6 +39,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/nullable"
+	"github.com/pomerium/pomerium/pkg/policy"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/ssh/ratelimit"
 )
@@ -73,7 +74,7 @@ type IdpUserOptions struct {
 }
 
 const (
-	idpUserMaxRoutes = 100
+	idpUserMaxRoutes = 150
 	idpUserMaxUsers  = 7
 )
 
@@ -304,7 +305,11 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 	_, _, line, _ := runtime.Caller(1)
 	tcNamePrefix := fmt.Sprintf("route-test-%d", line)
 
-	for _, inverse := range []bool{false, true} {
+	inverseCases := []bool{false, true}
+	if pplTemplate == "" { // sub-policies only
+		inverseCases = []bool{false}
+	}
+	for _, inverse := range inverseCases {
 		pplTemplate := pplTemplate
 		if inverse {
 			tcNamePrefix += "-inverse"
@@ -361,12 +366,35 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 			rt.s.Require().NoError(err, "invalid template input")
 			err = tmpl.Execute(&out, rt.s.getTemplateContext())
 			rt.s.Require().NoError(err, "failed to execute template")
+			editPolicyFunc := options.editPolicyFunc
+			if editPolicyFunc != nil {
+				editPolicyFunc = func(p *config.Policy) {
+					options.editPolicyFunc(p)
+					for i, subPolicy := range p.SubPolicies {
+						if subPolicy.SourcePPL != "" {
+							tmpl, err := template.Parse(subPolicy.SourcePPL)
+							if !rt.s.NoError(err, "invalid template input") {
+								continue
+							}
+							var out bytes.Buffer
+							err = tmpl.Execute(&out, rt.s.getTemplateContext())
+							if rt.s.NoError(err, "failed to execute template") {
+								r, err := policy.GenerateRegoFromReader(&out)
+								if !rt.s.NoError(err, "invalid ppl input") {
+									continue
+								}
+								p.SubPolicies[i].Rego = append(p.SubPolicies[i].Rego, r)
+							}
+						}
+					}
+				}
+			}
 			rt.testCases = append(rt.testCases, routeTestCase{
 				testName: tcNamePrefix + tcNameSuffix,
 				opts: RouteOptions{
 					Name:       routeName,
 					PPL:        out.String(),
-					EditPolicy: options.editPolicyFunc,
+					EditPolicy: editPolicyFunc,
 				},
 				testFunc: fn,
 				api: &routeTestAPI{
@@ -1571,6 +1599,76 @@ allow:
 		p.SessionRecording = nullable.From(config.SessionRecording{
 			Enabled: nullable.From(true),
 		})
+	}))
+
+	// enforced policies
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+		defer verify()
+		client, err := s.upstream.Dial(cc)
+		s.Require().NoError(err)
+		VerifyWorkingShell(s.T(), client)
+		client.Close()
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.ShowErrorDetails = true
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				ID:   "enforced-1-id",
+				Name: "enforced-1-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 1 }}"
+    - ssh_username_matches_email: {}
+`,
+			},
+		)
+	}))
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		s.Run("log in with username matching email", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("log in with other username", func() {
+			cc := s.newClientConfig("other-username", api.RouteName(), api.RouteUserEmail(2))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				ID:   "enforced-1-id",
+				Name: "enforced-1-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 1 }}"
+    - ssh_username_matches_email: {}
+`,
+			},
+			config.SubPolicy{
+				ID:   "enforced-2-id",
+				Name: "enforced-2-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 2 }}"
+    - ssh_username: other-username
+`,
+			},
+		)
 	}))
 
 	rt.Start()
