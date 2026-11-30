@@ -759,6 +759,9 @@ func getCookieHashPolicy(options *config.Options) *envoy_config_route_v3.RouteAc
 	c.Name = options.CookieName + "_affinity"
 	c.Path = "/"
 	c.Ttl = durationpb.New(365 * 24 * time.Hour)
+	c.Attributes = []*envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{{
+		Name: "Secure",
+	}}
 	if options.CookieSameSite != "" {
 		c.Attributes = append(c.Attributes, &envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{
 			Name:  "SameSite",

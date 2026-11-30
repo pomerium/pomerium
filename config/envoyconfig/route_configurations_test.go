@@ -93,7 +93,8 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 									"cookie": {
 										"name": "pomerium_affinity",
 										"path": "/",
-										"ttl":  "31536000s"
+										"ttl":  "31536000s",
+										"attributes": [{"name":"Secure"}]
 									},
 									"terminal": true
 								}
@@ -158,7 +159,8 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 									"cookie": {
 										"name": "pomerium_affinity",
 										"path": "/",
-										"ttl":  "31536000s"
+										"ttl":  "31536000s",
+										"attributes": [{"name":"Secure"}]
 									},
 									"terminal": true
 								}

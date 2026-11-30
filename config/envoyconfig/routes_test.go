@@ -314,7 +314,8 @@ func TestTimeouts(t *testing.T) {
 					"cookie": {
 						"name": "pomerium_affinity",
 						"path": "/",
-						"ttl":  "31536000s"
+						"ttl":  "31536000s",
+						"attributes": [{"name":"Secure"}]
 					},
 					"terminal": true
 				}
@@ -481,7 +482,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -557,7 +559,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -635,7 +638,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -714,7 +718,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -791,7 +796,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -868,7 +874,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -944,7 +951,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1021,7 +1029,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1119,7 +1128,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"cookie": {
 									"name": "pomerium_affinity",
 									"path": "/",
-									"ttl":  "31536000s"
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1217,7 +1227,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1296,7 +1307,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1396,7 +1408,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1500,7 +1513,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"cookie": {
 									"name": "pomerium_affinity",
 									"path": "/",
-									"ttl":  "31536000s"
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1602,7 +1616,8 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"cookie": {
 									"name": "pomerium_affinity",
 									"path": "/",
-									"ttl":  "31536000s"
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1758,7 +1773,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1836,7 +1852,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1919,7 +1936,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1997,7 +2015,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -2075,7 +2094,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -2158,7 +2178,8 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"cookie": {
 								"name": "pomerium_affinity",
 								"path": "/",
-								"ttl":  "31536000s"
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
