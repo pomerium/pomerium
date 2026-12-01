@@ -49,10 +49,7 @@ describe("groupIdpSess", () => {
     },
     {
       name: "no sid",
-      idpSessions: [
-        idpSess({ IDPSessionID: "a" }),
-        idpSess({ IDPSessionID: "b" }),
-      ],
+      idpSessions: [idpSess({ IDPSessionID: "a" }), idpSess({ IDPSessionID: "b" })],
       bindings: [
         binding({ IDPSessionID: "a", SessionBindingID: "x" }),
         binding({ IDPSessionID: "a", SessionBindingID: "y" }),
@@ -155,9 +152,7 @@ describe("sortIdpSessGroups", () => {
     },
     {
       name: "bindings newest",
-      idpSessions: [
-        idpSess({ IDPSessionID: "a", SID: "s1", InitiatedAt: "2026-01-01" }),
-      ],
+      idpSessions: [idpSess({ IDPSessionID: "a", SID: "s1", InitiatedAt: "2026-01-01" })],
       bindings: [
         binding({
           IDPSessionID: "a",
@@ -206,16 +201,12 @@ describe("sortIdpSessGroups", () => {
 
   for (const tc of testCases) {
     test(tc.name, () => {
-      const { groupsBySID } = groupIdpSess(
-        pageData(tc.idpSessions, tc.bindings),
-      );
-      const got = sortIdpSessGroups(groupsBySID, tc.currentIdpSessID).map(
-        (g) => ({
-          sid: g.sid,
-          idpSessions: g.idpSessions.map((s) => s.IDPSessionID),
-          bindings: g.bindings.map((b) => b.SessionBindingID),
-        }),
-      );
+      const { groupsBySID } = groupIdpSess(pageData(tc.idpSessions, tc.bindings));
+      const got = sortIdpSessGroups(groupsBySID, tc.currentIdpSessID).map((g) => ({
+        sid: g.sid,
+        idpSessions: g.idpSessions.map((s) => s.IDPSessionID),
+        bindings: g.bindings.map((b) => b.SessionBindingID),
+      }));
       assert.deepEqual(got, tc.want);
     });
   }
