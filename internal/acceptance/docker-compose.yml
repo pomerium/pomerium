@@ -42,6 +42,8 @@ services:
     build:
       context: ../..
       dockerfile: Dockerfile
+      args:
+        - POMERIUM_OFFICIAL_BUILD=1
     image: pomerium-acceptance:local
     volumes:
       - ./certs:/certs:ro
