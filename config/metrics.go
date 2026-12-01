@@ -14,6 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	pomeriumhttputil "github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/middleware"
 	"github.com/pomerium/pomerium/internal/telemetry"
@@ -29,15 +30,17 @@ const (
 
 // A MetricsManager manages metrics for a given configuration.
 type MetricsManager struct {
-	mu             sync.RWMutex
-	installationID string
-	serviceName    string
-	addr           string
-	basicAuth      string
-	envoyAddress   string
-	envoyTransport *http.Transport
-	handler        http.Handler
-	endpoints      []MetricsScrapeEndpoint
+	mu                    sync.RWMutex
+	installationID        string
+	serviceName           string
+	addr                  string
+	basicAuth             string
+	addExtraMetricsLabels bool
+	envoyAddress          string
+	envoyTransport        *http.Transport
+	defaultTransport      *http.Transport
+	handler               http.Handler
+	endpoints             []MetricsScrapeEndpoint
 }
 
 // NewMetricsManager creates a new MetricsManager.
@@ -96,10 +99,15 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	mgr.addr = cfg.Options.MetricsAddr
 	mgr.basicAuth = cfg.Options.MetricsBasicAuth
 	mgr.installationID = cfg.Options.InstallationID
+	mgr.addExtraMetricsLabels = cfg.Options.IsRuntimeFlagSet(RuntimeFlagAddExtraMetricsLabels)
 	mgr.handler = nil
 	if mgr.envoyTransport != nil {
 		mgr.envoyTransport.CloseIdleConnections()
 		mgr.envoyTransport = nil
+	}
+	if mgr.defaultTransport != nil {
+		mgr.defaultTransport.CloseIdleConnections()
+		mgr.defaultTransport = nil
 	}
 	mgr.envoyAddress = cfg.EnvoyAdminInternalAddress.String()
 	mgr.endpoints = slices.Clone(cfg.MetricsScrapeEndpoints)
@@ -109,7 +117,7 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	}
 
 	var labels map[string]string
-	if cfg.Options.IsRuntimeFlagSet(RuntimeFlagAddExtraMetricsLabels) {
+	if mgr.addExtraMetricsLabels {
 		labels = getCommonLabels(mgr.installationID)
 	}
 
@@ -117,12 +125,12 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	var envoyHandler http.Handler
 	if cfg.EnvoyAdminInternalAddress.URL.Scheme != "" {
 		address := cfg.EnvoyAdminInternalAddress
-		mgr.envoyTransport = &http.Transport{
-			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		mgr.envoyTransport = pomeriumhttputil.NewTransport(func(t *http.Transport) {
+			t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return address.Dial(ctx)
-			},
-			IdleConnTimeout: defaultMetricsTimeout,
-		}
+			}
+			t.IdleConnTimeout = defaultMetricsTimeout
+		})
 		target := url.URL{Scheme: "http", Host: "envoy-admin", Path: "/stats/prometheus"}
 		scrapeEndpoints = append(scrapeEndpoints, MetricsScrapeEndpoint{
 			Name: "envoy", URL: target, Client: &http.Client{Transport: mgr.envoyTransport},
@@ -142,7 +150,7 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 			proxy.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
-	handler, err := metrics.PrometheusHandler(toInternalEndpoints(scrapeEndpoints), defaultMetricsTimeout, labels)
+	handler, err := metrics.PrometheusHandler(mgr.toInternalEndpoints(scrapeEndpoints), defaultMetricsTimeout, labels)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("metrics: failed to create prometheus handler")
 		return
@@ -169,12 +177,23 @@ func (mgr *MetricsManager) configUnchanged(cfg *Config) bool {
 		cfg.EnvoyAdminInternalAddress.String() == mgr.envoyAddress &&
 		cfg.Options.MetricsBasicAuth == mgr.basicAuth &&
 		cfg.Options.InstallationID == mgr.installationID &&
+		cfg.Options.IsRuntimeFlagSet(RuntimeFlagAddExtraMetricsLabels) == mgr.addExtraMetricsLabels &&
 		reflect.DeepEqual(mgr.endpoints, cfg.MetricsScrapeEndpoints)
 }
 
-func toInternalEndpoints(src []MetricsScrapeEndpoint) []metrics.ScrapeEndpoint {
+func (mgr *MetricsManager) toInternalEndpoints(src []MetricsScrapeEndpoint) []metrics.ScrapeEndpoint {
 	dst := make([]metrics.ScrapeEndpoint, 0, len(src))
+	var defaultClient *http.Client
 	for _, e := range src {
+		if e.Client == nil {
+			if defaultClient == nil {
+				mgr.defaultTransport = pomeriumhttputil.NewTransport(func(t *http.Transport) {
+					t.IdleConnTimeout = defaultMetricsTimeout
+				})
+				defaultClient = &http.Client{Transport: mgr.defaultTransport}
+			}
+			e.Client = defaultClient
+		}
 		dst = append(dst, metrics.ScrapeEndpoint(e))
 	}
 	return dst

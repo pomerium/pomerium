@@ -212,16 +212,16 @@ func scrapeEndpoint(endpoint ScrapeEndpoint, extra map[string]string) promProduc
 			return promProducerResult{name: name, err: fmt.Errorf("make request: %w", err)}
 		}
 
-		client := endpoint.Client
-		if client == nil {
-			client = http.DefaultClient
+		if endpoint.Client == nil {
+			return promProducerResult{name: name, err: errors.New("http client is nil")}
 		}
-		resp, err := client.Do(req)
+		resp, err := endpoint.Client.Do(req) //nolint:bodyclose // closed by caller via promProducerResult.src
 		if err != nil {
 			return promProducerResult{name: name, err: fmt.Errorf("request: %w", err)}
 		}
 
 		if resp.StatusCode/100 != 2 {
+			_ = resp.Body.Close()
 			return promProducerResult{name: name, err: errors.New(resp.Status)}
 		}
 
