@@ -3,26 +3,34 @@ package idpsession
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	oauth21 "github.com/pomerium/pomerium/internal/oauth21/gen"
 	dtestutil "github.com/pomerium/pomerium/pkg/databrokerutil/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/grpc/databroker/mock_databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/idpsession"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/identity"
+	mock_identity "github.com/pomerium/pomerium/pkg/identity/mock_identity"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -361,4 +369,103 @@ func TestIdentityManagerRevokedCleanUp(t *testing.T) {
 				fmt.Sprintf("expected %s-%s to be deleted", rec.GetData().GetTypeUrl(), rec.GetId()))
 		}
 	}, 5*time.Second, 100*time.Millisecond)
+}
+
+func TestIdentityManagerLeaseCleanup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
+		authenticator := mock_identity.NewMockAuthenticator(ctrl)
+		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
+		syncLatest := mock_databroker.NewMockSyncLatestClient(ctrl)
+
+		leaseExpiresIn := 4 * time.Minute
+		tokenExpiresIn := 2 * time.Minute
+		refreshCfg := &RefreshConfig{
+			SessionRefreshGracePeriod: time.Minute,
+			UpdateUserInfoInterval:    10 * time.Minute,
+			Now:                       time.Now,
+		}
+
+		u := &user.User{Id: "u1"}
+		idpSess := &idpsession.IDPSession{
+			Id:     "idp1",
+			UserId: "u1",
+			OauthToken: &idpsession.OAuthToken{
+				AccessToken:  "original",
+				TokenType:    "Bearer",
+				RefreshToken: "original",
+				ExpiresAt:    timestamppb.New(time.Now().Add(tokenExpiresIn)),
+			},
+		}
+
+		gomock.InOrder(
+			client.EXPECT().SyncLatest(gomock.Any(), gomock.Any()).Return(syncLatest, nil),
+			syncLatest.EXPECT().Recv().Return(&databroker.SyncLatestResponse{
+				Response: &databroker.SyncLatestResponse_Versions{Versions: &databroker.Versions{ServerVersion: 1, LatestRecordVersion: 1}},
+			}, nil),
+			syncLatest.EXPECT().Recv().Return(&databroker.SyncLatestResponse{
+				Response: &databroker.SyncLatestResponse_Record{Record: databroker.NewRecord(u)},
+			}, nil),
+			syncLatest.EXPECT().Recv().Return(&databroker.SyncLatestResponse{
+				Response: &databroker.SyncLatestResponse_Record{Record: databroker.NewRecord(idpSess)},
+			}, nil),
+			syncLatest.EXPECT().Recv().Return(nil, io.EOF),
+			client.EXPECT().Sync(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, _ *databroker.SyncRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[databroker.SyncResponse], error) {
+					stream := mock_databroker.NewMockSyncClient(ctrl)
+					stream.EXPECT().Recv().DoAndReturn(func() (*databroker.SyncResponse, error) {
+						<-ctx.Done()
+						return nil, status.FromContextError(ctx.Err()).Err()
+					})
+					return stream, nil
+				}),
+		)
+
+		gomock.InOrder(
+			authenticator.EXPECT().Refresh(gomock.Any(), gomock.Any(), gomock.Any()).
+				Return(&oauth2.Token{
+					AccessToken:  "rotated",
+					TokenType:    "Bearer",
+					RefreshToken: "rotated",
+					Expiry:       time.Now().Add(time.Hour),
+				}, nil),
+			authenticator.EXPECT().UpdateUserInfo(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil),
+			client.EXPECT().Patch(gomock.Any(), gomock.Any()).Return(&databroker.PatchResponse{}, nil),
+			client.EXPECT().Patch(gomock.Any(), gomock.Any()).Return(&databroker.PatchResponse{}, nil),
+		)
+
+		gomock.InOrder(
+			client.EXPECT().AcquireLease(gomock.Any(), gomock.Any()).
+				Return(&databroker.AcquireLeaseResponse{Id: "lease1"}, nil),
+			client.EXPECT().RenewLease(gomock.Any(), gomock.Any()).
+				Return(nil, status.Error(codes.AlreadyExists, "lease no longer held")),
+			client.EXPECT().ReleaseLease(gomock.Any(), gomock.Any()).
+				Return(&emptypb.Empty{}, nil),
+			client.EXPECT().AcquireLease(gomock.Any(), gomock.Any()).
+				Return(nil, status.Error(codes.AlreadyExists, "lease is already taken")).
+				AnyTimes(),
+		)
+
+		mgr := NewIdentityManagerV2(
+			databroker.NewStaticClientGetter(client),
+			func(context.Context, string) (identity.Authenticator, error) { return authenticator, nil },
+			WithLeaseTTL(leaseExpiresIn),
+			WithRefreshConfig(refreshCfg),
+		)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- mgr.Run(ctx) }()
+
+		time.Sleep(leaseExpiresIn / 2)
+		synctest.Wait()
+		require.True(t, ctrl.Satisfied())
+
+		// lease has expired - check nothing else calls the upstream IdP
+
+		time.Sleep(refreshCfg.UpdateUserInfoInterval)
+		synctest.Wait()
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+	})
 }
