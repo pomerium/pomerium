@@ -5,7 +5,8 @@ services:
     volumes:
       - ./certs:/certs
       - ./scripts:/scripts:ro
-    command: ["/bin/sh", "-c", "/scripts/gen-certs.sh && /scripts/gen-mtls-certs.sh"]
+    command:
+      ["/bin/sh", "-c", "/scripts/gen-certs.sh && /scripts/gen-mtls-certs.sh"]
 
   # Keycloak IdP
   keycloak:
@@ -31,7 +32,11 @@ services:
         aliases:
           - keycloak.localhost.pomerium.io
     healthcheck:
-      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; cat <&3 | grep -q '\"status\": \"UP\"'"]
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; cat <&3 | grep -q '\"status\": \"UP\"'",
+        ]
       interval: 5s
       timeout: 5s
       retries: 30
@@ -77,11 +82,11 @@ services:
       httpdetails-3:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "--no-check-certificate", "https://localhost:8443/healthz"]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-      start_period: 10s
+      test: ["CMD", "pomerium", "health"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
 
   # Upstream verify service (echoes headers/claims)
   upstream:
