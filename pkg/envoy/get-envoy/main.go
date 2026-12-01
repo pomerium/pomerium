@@ -183,8 +183,8 @@ https://github.com/pomerium/envoy-custom under the Apache-2.0 license.
 
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		if os.Getenv("DOCKER_BUILD") == "1" {
-			fmt.Fprintln(os.Stderr,
-				"To download and use the official binaries, set --build-arg=POMERIUM_COMMUNITY_EDITION_LICENSE_ACCEPTED=1\n")
+			fmt.Fprintf(os.Stderr,
+				"To download and use the official binaries, set --build-arg=POMERIUM_COMMUNITY_EDITION_LICENSE_ACCEPTED=1\n\n")
 		} else {
 			fmt.Fprintln(os.Stderr,
 				"To download and use the official binaries, set the environment variable POMERIUM_COMMUNITY_EDITION_LICENSE_ACCEPTED=1")
@@ -209,6 +209,7 @@ https://github.com/pomerium/envoy-custom under the Apache-2.0 license.
 		}
 		break
 	}
+	_ = scan.Err()
 	if accepted {
 		err := os.WriteFile(licenseNoticeAcceptedFile, []byte{}, 0o600)
 		if err != nil {
