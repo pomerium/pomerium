@@ -146,7 +146,7 @@ func newRefreshSessionScheduler(
 	}
 	tm := now()
 	rss.lastRefresh.Store(&tm)
-	ctx, rss.cancel = context.WithCancel(context.WithoutCancel(rss.baseCtx))
+	ctx, rss.cancel = context.WithCancel(rss.baseCtx)
 	go rss.run(ctx)
 	return rss
 }

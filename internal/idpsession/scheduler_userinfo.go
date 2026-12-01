@@ -28,7 +28,7 @@ func newUpdateUserInfoScheduler(
 		userID:                 userID,
 		reset:                  make(chan struct{}, 1),
 	}
-	ctx, uuis.cancel = context.WithCancel(context.WithoutCancel(uuis.baseCtx))
+	ctx, uuis.cancel = context.WithCancel(uuis.baseCtx)
 	go uuis.run(ctx)
 	return uuis
 }
