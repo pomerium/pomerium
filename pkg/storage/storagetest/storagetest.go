@@ -270,13 +270,31 @@ func TestBackend(t *testing.T, backend storage.Backend) {
 	})
 
 	t.Run("lease", func(t *testing.T) {
-		acquired, err := backend.Lease(ctx, "lease-test", "client-1", time.Second)
+		metadata := &structpb.Struct{Fields: map[string]*structpb.Value{
+			"key": structpb.NewStringValue("value"),
+		}}
+
+		acquired, err := backend.Lease(ctx, "lease-test", "client-1", time.Hour, metadata)
 		assert.NoError(t, err)
 		assert.True(t, acquired)
 
-		acquired, err = backend.Lease(ctx, "lease-test", "client-2", time.Second)
+		acquired, err = backend.Lease(ctx, "lease-test", "client-2", time.Hour, metadata)
 		assert.NoError(t, err)
 		assert.False(t, acquired)
+
+		// renew, passing nil to make sure metadata is preserved
+		acquired, err = backend.Lease(ctx, "lease-test", "client-1", time.Hour, nil)
+		assert.NoError(t, err)
+		assert.True(t, acquired)
+
+		leases, err := backend.ListLeases(ctx)
+		assert.NoError(t, err)
+		if assert.Len(t, leases, 1) {
+			assert.NotNil(t, leases[0].ExpiresAt)
+			assert.NotEmpty(t, leases[0].Id)
+			assert.Empty(t, cmp.Diff(metadata, leases[0].Metadata, protocmp.Transform()))
+			assert.Equal(t, "lease-test", leases[0].Name)
+		}
 	})
 
 	t.Run("latest", func(t *testing.T) {
@@ -1399,7 +1417,9 @@ func TestRegistry(t *testing.T, backend registry.RegistryServer) {
 func TestClear(t *testing.T, backend storage.Backend) {
 	ctx := t.Context()
 
-	ok, err := backend.Lease(ctx, "example", "example-1", time.Minute)
+	ok, err := backend.Lease(ctx, "example", "example-1", time.Minute, &structpb.Struct{Fields: map[string]*structpb.Value{
+		"key": structpb.NewStringValue("value"),
+	}})
 	require.NoError(t, err)
 	assert.True(t, ok, "lease should be taken successfully")
 
@@ -1458,7 +1478,9 @@ func TestClear(t *testing.T, backend storage.Backend) {
 	assert.NoError(t, err)
 	assert.Empty(t, records)
 
-	ok, err = backend.Lease(ctx, "example", "example-2", time.Minute)
+	ok, err = backend.Lease(ctx, "example", "example-2", time.Minute, &structpb.Struct{Fields: map[string]*structpb.Value{
+		"key": structpb.NewStringValue("value"),
+	}})
 	require.NoError(t, err)
 	assert.False(t, ok, "lease should already be held")
 }

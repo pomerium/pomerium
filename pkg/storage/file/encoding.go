@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 )
 
 const keyDelimiter byte = 0x00
@@ -110,6 +112,7 @@ func encodeUint64(value uint64) []byte {
 type leaseValue struct {
 	id        string
 	expiresAt time.Time
+	metadata  *structpb.Struct
 }
 
 func decodeLeaseValue(data []byte) (leaseValue, error) {
@@ -124,12 +127,21 @@ func decodeLeaseValue(data []byte) (leaseValue, error) {
 	if err != nil {
 		return leaseValue{}, fmt.Errorf("invalid lease expires at: %w", err)
 	}
+
+	if len(segments[1]) > 8 {
+		value.metadata, err = decodeProto[structpb.Struct](segments[1][8:])
+		if err != nil {
+			return leaseValue{}, fmt.Errorf("invalid lease metadata: %w", err)
+		}
+	}
+
 	return value, nil
 }
 
 func encodeLeaseValue(value leaseValue) []byte {
-	return bytes.Join([][]byte{
-		[]byte(value.id),
+	return slices.Concat(
+		[]byte(value.id), []byte{keyDelimiter},
 		encodeTimestamp(value.expiresAt),
-	}, []byte{keyDelimiter})
+		encodeProto(value.metadata),
+	)
 }
