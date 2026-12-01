@@ -298,6 +298,7 @@ func NewServer(
 
 	// metrics
 	srv.MetricsRouter.Handle(endpoints.PathMetrics, srv.metricsMgr)
+	srv.MetricsRouter.Handle(endpoints.PathMetricsEnvoy, srv.metricsMgr)
 
 	// health
 	srv.HealthCheckRouter.Path(endpoints.PathStatus).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

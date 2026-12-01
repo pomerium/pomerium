@@ -2,10 +2,13 @@ package config
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,6 +34,8 @@ type MetricsManager struct {
 	serviceName    string
 	addr           string
 	basicAuth      string
+	envoyAddress   string
+	envoyTransport *http.Transport
 	handler        http.Handler
 	endpoints      []MetricsScrapeEndpoint
 }
@@ -92,6 +97,12 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	mgr.basicAuth = cfg.Options.MetricsBasicAuth
 	mgr.installationID = cfg.Options.InstallationID
 	mgr.handler = nil
+	if mgr.envoyTransport != nil {
+		mgr.envoyTransport.CloseIdleConnections()
+		mgr.envoyTransport = nil
+	}
+	mgr.envoyAddress = cfg.EnvoyAdminInternalAddress.String()
+	mgr.endpoints = slices.Clone(cfg.MetricsScrapeEndpoints)
 
 	if mgr.addr == "" {
 		return
@@ -102,19 +113,52 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 		labels = getCommonLabels(mgr.installationID)
 	}
 
-	mgr.endpoints = append(cfg.MetricsScrapeEndpoints,
-		MetricsScrapeEndpoint{
-			Name: "envoy",
-			URL:  url.URL{Scheme: "http", Host: cfg.Options.MetricsAddr, Path: endpoints.PathMetricsEnvoy},
+	scrapeEndpoints := slices.Clone(mgr.endpoints)
+	var envoyHandler http.Handler
+	if cfg.EnvoyAdminInternalAddress.URL.Scheme != "" {
+		address := cfg.EnvoyAdminInternalAddress
+		mgr.envoyTransport = &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return address.Dial(ctx)
+			},
+			IdleConnTimeout: defaultMetricsTimeout,
+		}
+		target := url.URL{Scheme: "http", Host: "envoy-admin", Path: "/stats/prometheus"}
+		scrapeEndpoints = append(scrapeEndpoints, MetricsScrapeEndpoint{
+			Name: "envoy", URL: target, Client: &http.Client{Transport: mgr.envoyTransport},
 		})
-	handler, err := metrics.PrometheusHandler(toInternalEndpoints(mgr.endpoints), defaultMetricsTimeout, labels)
+		proxy := &httputil.ReverseProxy{
+			Transport: mgr.envoyTransport,
+			Rewrite: func(r *httputil.ProxyRequest) {
+				r.Out.URL = new(target)
+				r.Out.URL.RawQuery = r.In.URL.RawQuery
+				r.Out.Host = target.Host
+				r.Out.Header.Del("Authorization")
+			},
+		}
+		envoyHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ctx, cancel := context.WithTimeout(r.Context(), defaultMetricsTimeout)
+			defer cancel()
+			proxy.ServeHTTP(w, r.WithContext(ctx))
+		})
+	}
+	handler, err := metrics.PrometheusHandler(toInternalEndpoints(scrapeEndpoints), defaultMetricsTimeout, labels)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("metrics: failed to create prometheus handler")
 		return
 	}
+	mux := http.NewServeMux()
+	mux.Handle(endpoints.PathMetrics, handler)
+	if envoyHandler != nil {
+		mux.Handle("GET "+endpoints.PathMetricsEnvoy, envoyHandler)
+	}
+	handler = mux
 
 	if username, password, ok := cfg.Options.GetMetricsBasicAuth(); ok {
 		handler = middleware.RequireBasicAuth(username, password)(handler)
+	} else if cfg.Options.MetricsBasicAuth != "" {
+		log.Ctx(ctx).Error().Msg("metrics: invalid metrics_basic_auth; refusing to serve metrics")
+		return
 	}
 
 	mgr.handler = handler
@@ -122,6 +166,7 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 
 func (mgr *MetricsManager) configUnchanged(cfg *Config) bool {
 	return cfg.Options.MetricsAddr == mgr.addr &&
+		cfg.EnvoyAdminInternalAddress.String() == mgr.envoyAddress &&
 		cfg.Options.MetricsBasicAuth == mgr.basicAuth &&
 		cfg.Options.InstallationID == mgr.installationID &&
 		reflect.DeepEqual(mgr.endpoints, cfg.MetricsScrapeEndpoints)

@@ -3,12 +3,18 @@ package config
 import (
 	"encoding/base64"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pomerium/pomerium/pkg/netutil"
 )
 
 func TestMetricsManager(t *testing.T) {
@@ -53,4 +59,71 @@ func TestMetricsManagerBasicAuth(t *testing.T) {
 	res, err = http.DefaultClient.Do(req)
 	assert.NoError(t, err)
 	assert.Equal(t, http.StatusOK, res.StatusCode)
+}
+
+func TestMetricsManagerInvalidBasicAuth(t *testing.T) {
+	for _, value := range []string{"not-base64!!", base64.StdEncoding.EncodeToString([]byte("no-colon"))} {
+		t.Run(value, func(t *testing.T) {
+			cfg := New(&Options{MetricsAddr: "ADDRESS", MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y"))})
+			mgr := NewMetricsManager(t.Context(), NewStaticSource(cfg))
+			cfg.Options.MetricsBasicAuth = value
+			mgr.OnConfigChange(t.Context(), cfg)
+			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+			req.SetBasicAuth("x", "y")
+			res := httptest.NewRecorder()
+			mgr.ServeHTTP(res, req)
+			assert.Equal(t, http.StatusNotFound, res.Code)
+			assert.NotContains(t, res.Body.String(), "pomerium_")
+		})
+	}
+}
+
+func TestMetricsManagerEnvoyBasicAuth(t *testing.T) {
+	var calls atomic.Int32
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		assert.Equal(t, "/stats/prometheus", r.URL.Path)
+		assert.Empty(t, r.Header.Get("Authorization"))
+		_, _ = io.WriteString(w, "# TYPE envoy_auth_test gauge\nenvoy_auth_test 42\n")
+	}))
+	defer admin.Close()
+	cfg := New(&Options{MetricsAddr: "ADDRESS", MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y"))})
+	cfg.EnvoyAdminInternalAddress = *netutil.NewInternalAddressForTCP(netip.MustParseAddrPort(strings.TrimPrefix(admin.URL, "http://")))
+	mgr := NewMetricsManager(t.Context(), NewStaticSource(cfg))
+	t.Cleanup(func() { mgr.envoyTransport.CloseIdleConnections() })
+	for _, path := range []string{"/metrics", "/metrics/envoy"} {
+		for _, auth := range []struct{ name, user, password string }{
+			{name: "missing"}, {name: "wrong", user: "x", password: "wrong"}, {name: "valid", user: "x", password: "y"},
+		} {
+			t.Run(path+"/"+auth.name, func(t *testing.T) {
+				before := calls.Load()
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				if auth.name != "missing" {
+					req.SetBasicAuth(auth.user, auth.password)
+				}
+				res := httptest.NewRecorder()
+				mgr.ServeHTTP(res, req)
+				if auth.name == "valid" {
+					assert.Equal(t, http.StatusOK, res.Code)
+					assert.Contains(t, res.Body.String(), "envoy_auth_test 42")
+					assert.Equal(t, before+1, calls.Load())
+				} else {
+					assert.Equal(t, http.StatusUnauthorized, res.Code)
+					assert.NotEmpty(t, res.Header().Get("WWW-Authenticate"))
+					assert.NotContains(t, res.Body.String(), "envoy_auth_test")
+					assert.Equal(t, before, calls.Load())
+				}
+			})
+		}
+	}
+	// An invalid dynamic update must close both paths, even after a valid one.
+	cfg.Options.MetricsBasicAuth = "not-base64!!"
+	mgr.OnConfigChange(t.Context(), cfg)
+	for _, path := range []string{"/metrics", "/metrics/envoy"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.SetBasicAuth("x", "y")
+		res := httptest.NewRecorder()
+		mgr.ServeHTTP(res, req)
+		assert.Equal(t, http.StatusNotFound, res.Code)
+	}
 }

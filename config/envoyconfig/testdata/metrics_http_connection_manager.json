@@ -33,16 +33,6 @@
                   "domains": ["*"],
                   "routes": [
                     {
-                      "name": "envoy-metrics",
-                      "match": {
-                        "prefix": "/metrics/envoy"
-                      },
-                      "route": {
-                        "cluster": "pomerium-envoy-admin",
-                        "prefixRewrite": "/stats/prometheus"
-                      }
-                    },
-                    {
                       "name": "metrics",
                       "match": {
                         "prefix": "/"

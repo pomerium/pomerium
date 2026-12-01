@@ -32,6 +32,8 @@ type ScrapeEndpoint struct {
 	URL url.URL
 	// Labels to append to each metric records
 	Labels map[string]string
+	// Client overrides the HTTP client for an internal endpoint.
+	Client *http.Client
 }
 
 func (e *ScrapeEndpoint) String() string {
@@ -210,7 +212,11 @@ func scrapeEndpoint(endpoint ScrapeEndpoint, extra map[string]string) promProduc
 			return promProducerResult{name: name, err: fmt.Errorf("make request: %w", err)}
 		}
 
-		resp, err := http.DefaultClient.Do(req) //nolint
+		client := endpoint.Client
+		if client == nil {
+			client = http.DefaultClient
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			return promProducerResult{name: name, err: fmt.Errorf("request: %w", err)}
 		}
