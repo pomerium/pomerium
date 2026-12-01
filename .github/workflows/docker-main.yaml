@@ -22,7 +22,7 @@ jobs:
           node-version-file: .tool-versions
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: .tool-versions
 
@@ -87,6 +87,8 @@ jobs:
             org.opencontainers.image.title=${{ steps.metadata.outputs.name }}
             org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0
             org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Main ARM64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -102,6 +104,8 @@ jobs:
             org.opencontainers.image.title=${{ steps.metadata.outputs.name }}
             org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0
             org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Main Manifest
         run: |
@@ -127,6 +131,8 @@ jobs:
             org.opencontainers.image.title=${{ steps.metadata.outputs.name }}
             org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0
             org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Debug Main ARM64
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
@@ -142,6 +148,8 @@ jobs:
             org.opencontainers.image.title=${{ steps.metadata.outputs.name }}
             org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0
             org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Debug Main Manifest
         run: |
@@ -156,7 +164,7 @@ jobs:
     steps:
       - name: Create CI token
         id: ci-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
           client-id: ${{ secrets.POMERIUM_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.POMERIUM_CI_APP_PRIVATE_KEY }}
@@ -171,7 +179,7 @@ jobs:
           token: ${{ steps.ci-token.outputs.token }}
 
       - name: Bump psql environment
-        uses: mikefarah/yq@504fc38780cc46be8444ea1b72fb55919fc0bfb0
+        uses: mikefarah/yq@f2944b823f84906a127dbd29e4c2a3e60c4e550e
         with:
           cmd:
             yq eval '.pomerium.image.tag = "${{ needs.publish.outputs.sha-tag }}"' -i

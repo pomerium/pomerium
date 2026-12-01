@@ -1009,7 +1009,7 @@ func (p *Policy) IsSSHUpstream() bool {
 }
 
 func (p *Policy) IsConsoleRoute(options *Options) bool {
-	if !options.ReadonlyConsoleAudiences.IsSet {
+	if options == nil || !options.ReadonlyConsoleAudiences.IsSet {
 		return false
 	}
 	for _, audience := range options.ReadonlyConsoleAudiences.Value {

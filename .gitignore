@@ -9,6 +9,7 @@
 pem
 env
 coverage.txt
+.coverdata
 gsuite.service.account.json
 *.pem
 # Compiled Object files, Static and Dynamic libs (Shared Objects)
@@ -94,6 +95,7 @@ pkg/envoy/files/envoy-*-?????
 pkg/envoy/files/envoy-*-?????.sha256
 pkg/envoy/files/envoy-*-?????.version
 pkg/envoy/files/envoy-*-?????.lock
+pkg/envoy/files/.license-notice-accepted
 
 gha-creds-*.json
 

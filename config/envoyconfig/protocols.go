@@ -168,6 +168,10 @@ func buildUpstreamALPN(upstreamProtocol upstreamProtocolConfig) []string {
 
 func getUpstreamProtocolForPolicy(_ context.Context, options *config.Options, policy *config.Policy) upstreamProtocolConfig {
 	upstreamProtocol := upstreamProtocolAuto
+	if policy.IsConsoleRoute(options) {
+		// The console should always use http2 for upstream connections
+		return upstreamProtocolHTTP2
+	}
 	if policy.GetAllowWebsockets(options) {
 		// #2388, force http/1 when using web sockets
 		log.WarnWebSocketHTTP1_1(GetClusterID(policy))
