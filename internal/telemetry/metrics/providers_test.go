@@ -85,4 +85,34 @@ func Test_PrometheusHandler(t *testing.T) {
 			t.Errorf("Metrics endpoint did not contain envoy metrics: %s", b)
 		}
 	})
+
+	t.Run("nil client rejected", func(t *testing.T) {
+		_, err := PrometheusHandler([]ScrapeEndpoint{{Name: "envoy", URL: url.URL{}}}, time.Second*20, nil)
+		if err == nil {
+			t.Fatal("expected error for scrape endpoint with nil http client")
+		}
+	})
+
+	t.Run("non-2xx scrape endpoint response", func(t *testing.T) {
+		failing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+		}))
+		defer failing.Close()
+		u, err := url.Parse(failing.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := PrometheusHandler([]ScrapeEndpoint{{Name: "failing", URL: *u, Client: failing.Client()}}, time.Second*20, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "http://test.local/metrics", nil)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		resp := rec.Result()
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 even when external scrape fails, got %d", resp.StatusCode)
+		}
+	})
 }

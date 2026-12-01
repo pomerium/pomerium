@@ -43,6 +43,12 @@ func (e *ScrapeEndpoint) String() string {
 // PrometheusHandler creates an exporter that exports stats to Prometheus
 // and returns a handler suitable for exporting metrics.
 func PrometheusHandler(scrapeEndpoints []ScrapeEndpoint, timeout time.Duration, labels map[string]string) (http.Handler, error) {
+	for _, endpoint := range scrapeEndpoints {
+		if endpoint.Client == nil {
+			return nil, fmt.Errorf("telemetry/metrics: scrape endpoint %q has nil http client", endpoint.Name)
+		}
+	}
+
 	exporter, err := getGlobalExporter()
 	if err != nil {
 		return nil, err

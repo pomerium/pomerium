@@ -62,12 +62,19 @@ func TestMetricsManagerBasicAuth(t *testing.T) {
 }
 
 func TestMetricsManagerInvalidBasicAuth(t *testing.T) {
-	for _, value := range []string{"not-base64!!", base64.StdEncoding.EncodeToString([]byte("no-colon"))} {
+	for _, value := range []string{
+		"not-base64!!",
+		base64.StdEncoding.EncodeToString([]byte("no-colon")),
+	} {
 		t.Run(value, func(t *testing.T) {
-			cfg := New(&Options{MetricsAddr: "ADDRESS", MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y"))})
+			cfg := New(&Options{
+				MetricsAddr:      "ADDRESS",
+				MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y")),
+			})
 			mgr := NewMetricsManager(t.Context(), NewStaticSource(cfg))
 			cfg.Options.MetricsBasicAuth = value
 			mgr.OnConfigChange(t.Context(), cfg)
+
 			req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 			req.SetBasicAuth("x", "y")
 			res := httptest.NewRecorder()
@@ -79,6 +86,9 @@ func TestMetricsManagerInvalidBasicAuth(t *testing.T) {
 }
 
 func TestMetricsManagerEnvoyBasicAuth(t *testing.T) {
+	// Ensure HTTP_PROXY does not intercept local Envoy admin traffic.
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+
 	var calls atomic.Int32
 	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -87,13 +97,28 @@ func TestMetricsManagerEnvoyBasicAuth(t *testing.T) {
 		_, _ = io.WriteString(w, "# TYPE envoy_auth_test gauge\nenvoy_auth_test 42\n")
 	}))
 	defer admin.Close()
-	cfg := New(&Options{MetricsAddr: "ADDRESS", MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y"))})
-	cfg.EnvoyAdminInternalAddress = *netutil.NewInternalAddressForTCP(netip.MustParseAddrPort(strings.TrimPrefix(admin.URL, "http://")))
+
+	cfg := New(&Options{
+		MetricsAddr:      "ADDRESS",
+		MetricsBasicAuth: base64.StdEncoding.EncodeToString([]byte("x:y")),
+	})
+	cfg.EnvoyAdminInternalAddress = *netutil.NewInternalAddressForTCP(
+		netip.MustParseAddrPort(strings.TrimPrefix(admin.URL, "http://")),
+	)
 	mgr := NewMetricsManager(t.Context(), NewStaticSource(cfg))
-	t.Cleanup(func() { mgr.envoyTransport.CloseIdleConnections() })
+	t.Cleanup(func() {
+		mgr.mu.RLock()
+		defer mgr.mu.RUnlock()
+		if mgr.envoyTransport != nil {
+			mgr.envoyTransport.CloseIdleConnections()
+		}
+	})
+
 	for _, path := range []string{"/metrics", "/metrics/envoy"} {
 		for _, auth := range []struct{ name, user, password string }{
-			{name: "missing"}, {name: "wrong", user: "x", password: "wrong"}, {name: "valid", user: "x", password: "y"},
+			{name: "missing"},
+			{name: "wrong", user: "x", password: "wrong"},
+			{name: "valid", user: "x", password: "y"},
 		} {
 			t.Run(path+"/"+auth.name, func(t *testing.T) {
 				before := calls.Load()
@@ -116,9 +141,14 @@ func TestMetricsManagerEnvoyBasicAuth(t *testing.T) {
 			})
 		}
 	}
-	// An invalid dynamic update must close both paths, even after a valid one.
+
+	// An invalid dynamic update must close both paths before allocating transports.
 	cfg.Options.MetricsBasicAuth = "not-base64!!"
 	mgr.OnConfigChange(t.Context(), cfg)
+	mgr.mu.RLock()
+	assert.Nil(t, mgr.envoyTransport)
+	assert.Nil(t, mgr.defaultTransport)
+	mgr.mu.RUnlock()
 	for _, path := range []string{"/metrics", "/metrics/envoy"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.SetBasicAuth("x", "y")
@@ -126,4 +156,33 @@ func TestMetricsManagerEnvoyBasicAuth(t *testing.T) {
 		mgr.ServeHTTP(res, req)
 		assert.Equal(t, http.StatusNotFound, res.Code)
 	}
+}
+
+func TestMetricsManagerExtraLabelsReload(t *testing.T) {
+	cfg := New(&Options{
+		MetricsAddr:    "ADDRESS",
+		InstallationID: "test-install-id",
+		RuntimeFlags:   RuntimeFlags{RuntimeFlagAddExtraMetricsLabels: false},
+	})
+	mgr := NewMetricsManager(t.Context(), NewStaticSource(cfg))
+
+	scrape := func() string {
+		req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+		res := httptest.NewRecorder()
+		mgr.ServeHTTP(res, req)
+		require.Equal(t, http.StatusOK, res.Code)
+		return res.Body.String()
+	}
+
+	assert.NotContains(t, scrape(), `installation_id="test-install-id"`)
+
+	cfg.Options.RuntimeFlags[RuntimeFlagAddExtraMetricsLabels] = true
+	mgr.OnConfigChange(t.Context(), cfg)
+	body := scrape()
+	assert.Contains(t, body, `installation_id="test-install-id"`)
+	assert.Contains(t, body, `hostname=`)
+
+	cfg.Options.RuntimeFlags[RuntimeFlagAddExtraMetricsLabels] = false
+	mgr.OnConfigChange(t.Context(), cfg)
+	assert.NotContains(t, scrape(), `installation_id="test-install-id"`)
 }

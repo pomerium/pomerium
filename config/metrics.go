@@ -4,7 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
-	"net/http/httputil"
+	stdhttputil "net/http/httputil"
 	"net/url"
 	"os"
 	"reflect"
@@ -14,7 +14,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	pomeriumhttputil "github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/middleware"
 	"github.com/pomerium/pomerium/internal/telemetry"
@@ -116,6 +116,14 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 		return
 	}
 
+	var authMiddleware func(http.Handler) http.Handler
+	if username, password, ok := cfg.Options.GetMetricsBasicAuth(); ok {
+		authMiddleware = middleware.RequireBasicAuth(username, password)
+	} else if cfg.Options.MetricsBasicAuth != "" {
+		log.Ctx(ctx).Error().Msg("metrics: invalid metrics_basic_auth; refusing to serve metrics")
+		return
+	}
+
 	var labels map[string]string
 	if mgr.addExtraMetricsLabels {
 		labels = getCommonLabels(mgr.installationID)
@@ -125,7 +133,9 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	var envoyHandler http.Handler
 	if cfg.EnvoyAdminInternalAddress.URL.Scheme != "" {
 		address := cfg.EnvoyAdminInternalAddress
-		mgr.envoyTransport = pomeriumhttputil.NewTransport(func(t *http.Transport) {
+		mgr.envoyTransport = httputil.NewTransport(func(t *http.Transport) {
+			// Local Envoy admin must not be routed through HTTP(S)_PROXY.
+			t.Proxy = nil
 			t.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 				return address.Dial(ctx)
 			}
@@ -135,9 +145,9 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 		scrapeEndpoints = append(scrapeEndpoints, MetricsScrapeEndpoint{
 			Name: "envoy", URL: target, Client: &http.Client{Transport: mgr.envoyTransport},
 		})
-		proxy := &httputil.ReverseProxy{
+		proxy := &stdhttputil.ReverseProxy{
 			Transport: mgr.envoyTransport,
-			Rewrite: func(r *httputil.ProxyRequest) {
+			Rewrite: func(r *stdhttputil.ProxyRequest) {
 				r.Out.URL = new(target)
 				r.Out.URL.RawQuery = r.In.URL.RawQuery
 				r.Out.Host = target.Host
@@ -162,11 +172,8 @@ func (mgr *MetricsManager) updateServer(ctx context.Context, cfg *Config) {
 	}
 	handler = mux
 
-	if username, password, ok := cfg.Options.GetMetricsBasicAuth(); ok {
-		handler = middleware.RequireBasicAuth(username, password)(handler)
-	} else if cfg.Options.MetricsBasicAuth != "" {
-		log.Ctx(ctx).Error().Msg("metrics: invalid metrics_basic_auth; refusing to serve metrics")
-		return
+	if authMiddleware != nil {
+		handler = authMiddleware(handler)
 	}
 
 	mgr.handler = handler
@@ -187,7 +194,7 @@ func (mgr *MetricsManager) toInternalEndpoints(src []MetricsScrapeEndpoint) []me
 	for _, e := range src {
 		if e.Client == nil {
 			if defaultClient == nil {
-				mgr.defaultTransport = pomeriumhttputil.NewTransport(func(t *http.Transport) {
+				mgr.defaultTransport = httputil.NewTransport(func(t *http.Transport) {
 					t.IdleConnTimeout = defaultMetricsTimeout
 				})
 				defaultClient = &http.Client{Transport: mgr.defaultTransport}
