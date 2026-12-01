@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -231,158 +232,157 @@ func TestSyncer(t *testing.T) {
 
 func TestSyncerOnTransientErrors(t *testing.T) {
 	t.Parallel()
-	ctrl := gomock.NewController(t)
+	synctest.Test(t, func(t *testing.T) {
+		ctrl := gomock.NewController(t)
 
-	mockClient := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-	mockSyncStream := mock_databroker.NewMockSyncClient(ctrl)
-	mockSyncLatestStream := mock_databroker.NewMockSyncLatestClient(ctrl)
+		mockClient := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
+		mockSyncStream := mock_databroker.NewMockSyncClient(ctrl)
+		mockSyncLatestStream := mock_databroker.NewMockSyncLatestClient(ctrl)
 
-	makeOneRecord := func(n int) *databroker.Record {
-		return &databrokerpb.Record{
-			Type:    "foo",
-			Id:      fmt.Sprintf("k%d", n),
-			Version: uint64(n),
-			Data:    protoutil.ToAny(fmt.Sprintf("v%d", n)),
-		}
-	}
-
-	makeRecordMap := func(n int) map[string]*databrokerpb.Record {
-		ret := make(map[string]*databrokerpb.Record)
-
-		for i := range n {
-			rec := makeOneRecord(i)
-			ret[rec.GetId()] = rec
-		}
-		return ret
-	}
-
-	sendSyncLatestStreamN := func(n int) {
-		for i := range n {
-			mockSyncLatestStream.EXPECT().Recv().Return(&databrokerpb.SyncLatestResponse{
-				Response: &databrokerpb.SyncLatestResponse_Record{Record: makeOneRecord(i)},
-			}, nil)
-		}
-
-		mockSyncLatestStream.EXPECT().Recv().Return(&databrokerpb.SyncLatestResponse{
-			Response: &databrokerpb.SyncLatestResponse_Versions{
-				Versions: &databrokerpb.Versions{
-					ServerVersion:       1,
-					LatestRecordVersion: uint64(n),
-				},
-			},
-		}, nil)
-		mockSyncLatestStream.EXPECT().Recv().Return(nil, io.EOF)
-	}
-
-	sendSyncStreamN := func(start, end int) {
-		for i := start; i < end; i++ {
-			mockSyncStream.EXPECT().Recv().Return(&databroker.SyncResponse{
-				Response: &databrokerpb.SyncResponse_Record{Record: makeOneRecord(i)},
-			}, nil)
-		}
-	}
-
-	setStreamErrResponse := func(err error) {
-		mockSyncStream.EXPECT().Recv().Return(nil, err)
-	}
-
-	setSyncLatestValid := func() {
-		mockClient.EXPECT().SyncLatest(gomock.Any(), gomock.Any()).Return(mockSyncLatestStream, nil)
-	}
-	setSyncValid := func() {
-		mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(mockSyncStream, nil)
-	}
-
-	setSyncLatestTransportError := func(err error) {
-		mockClient.EXPECT().SyncLatest(gomock.Any(), gomock.Any()).Return(nil, err)
-	}
-
-	setSyncTransportError := func(err error) {
-		mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(nil, err)
-	}
-
-	// The syncer flow:
-	// 1. serverVersion=0 -> calls SyncLatest (init)
-	// 2. serverVersion!=0 -> calls Sync
-	// 3. Only codes.Aborted resets serverVersion to 0, triggering re-init
-	// 4. Other errors (Canceled, transport errors) just retry the current operation
-
-	// Step 1: Initial SyncLatest returns records k0, k1
-	setSyncLatestValid()
-	sendSyncLatestStreamN(2)
-
-	// Step 2: Sync returns k2, then Canceled error
-	setSyncValid()
-	sendSyncStreamN(2, 3)
-	setStreamErrResponse(status.Error(codes.Canceled, "cancelled"))
-
-	// Step 3: Canceled doesn't reset serverVersion, so Sync is retried (not SyncLatest)
-	// Sync transport error
-	setSyncTransportError(io.EOF)
-
-	// Step 4: Retry Sync, returns k3, k4, k5, then Aborted error
-	setSyncValid()
-	sendSyncStreamN(3, 6)
-	setStreamErrResponse(status.Error(codes.Aborted, "aborted"))
-
-	// Step 5: Aborted resets serverVersion, so SyncLatest is called
-	// SyncLatest transport error
-	setSyncLatestTransportError(io.EOF)
-
-	// Step 6: Retry SyncLatest, returns all 6 records
-	setSyncLatestValid()
-	sendSyncLatestStreamN(6)
-
-	// Step 7: Sync is called. We need to handle retries to avoid gomock errors.
-	// Use AnyTimes() so the test can complete gracefully.
-	mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(mockSyncStream, nil).AnyTimes()
-	mockSyncStream.EXPECT().Recv().Return(nil, io.EOF).AnyTimes()
-
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mu := sync.Mutex{}
-
-	serverVersionT := uint64(0)
-	recordMap := map[string]*databrokerpb.Record{}
-	testHandler := testSyncerHandler{
-		getDataBrokerServiceClient: func() databrokerpb.DataBrokerServiceClient {
-			return mockClient
-		},
-		clearRecords: func(_ context.Context) {
-			mu.Lock()
-			defer mu.Unlock()
-			recordMap = map[string]*databrokerpb.Record{}
-		},
-		updateRecords: func(_ context.Context, serverVersion uint64, records []*databrokerpb.Record) {
-			mu.Lock()
-			defer mu.Unlock()
-			for _, rec := range records {
-				recordMap[rec.GetId()] = rec
+		makeOneRecord := func(n int) *databroker.Record {
+			return &databrokerpb.Record{
+				Type:    "foo",
+				Id:      fmt.Sprintf("k%d", n),
+				Version: uint64(n),
+				Data:    protoutil.ToAny(fmt.Sprintf("v%d", n)),
 			}
-			serverVersionT = serverVersion
-		},
-	}
+		}
 
-	bo := backoff.NewExponentialBackOff(
-		backoff.WithInitialInterval(10*time.Millisecond),
-		backoff.WithMultiplier(1.0),
-		backoff.WithMaxElapsedTime(100*time.Millisecond),
-	)
-	bo.MaxElapsedTime = 0
+		makeRecordMap := func(n int) map[string]*databrokerpb.Record {
+			ret := make(map[string]*databrokerpb.Record)
 
-	syncer := databrokerutil.NewSyncer(ctx, "foo-syncer", testHandler, databrokerutil.WithBackOff(bo))
-	go syncer.Run(ctx)
+			for i := range n {
+				rec := makeOneRecord(i)
+				ret[rec.GetId()] = rec
+			}
+			return ret
+		}
 
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(c, uint64(1), serverVersionT)
-	}, time.Second, time.Millisecond*50)
+		sendSyncLatestStreamN := func(n int) {
+			for i := range n {
+				mockSyncLatestStream.EXPECT().Recv().Return(&databrokerpb.SyncLatestResponse{
+					Response: &databrokerpb.SyncLatestResponse_Record{Record: makeOneRecord(i)},
+				}, nil)
+			}
 
-	assert.EventuallyWithT(t, func(c *assert.CollectT) {
-		mu.Lock()
-		defer mu.Unlock()
-		assert.Equal(c, makeRecordMap(6), recordMap)
-	}, time.Second*3, time.Millisecond*50)
+			mockSyncLatestStream.EXPECT().Recv().Return(&databrokerpb.SyncLatestResponse{
+				Response: &databrokerpb.SyncLatestResponse_Versions{
+					Versions: &databrokerpb.Versions{
+						ServerVersion:       1,
+						LatestRecordVersion: uint64(n),
+					},
+				},
+			}, nil)
+			mockSyncLatestStream.EXPECT().Recv().Return(nil, io.EOF)
+		}
+
+		sendSyncStreamN := func(start, end int) {
+			for i := start; i < end; i++ {
+				mockSyncStream.EXPECT().Recv().Return(&databroker.SyncResponse{
+					Response: &databrokerpb.SyncResponse_Record{Record: makeOneRecord(i)},
+				}, nil)
+			}
+		}
+
+		setStreamErrResponse := func(err error) {
+			mockSyncStream.EXPECT().Recv().Return(nil, err)
+		}
+
+		setSyncLatestValid := func() {
+			mockClient.EXPECT().SyncLatest(gomock.Any(), gomock.Any()).Return(mockSyncLatestStream, nil)
+		}
+		setSyncValid := func() {
+			mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(mockSyncStream, nil)
+		}
+
+		setSyncLatestTransportError := func(err error) {
+			mockClient.EXPECT().SyncLatest(gomock.Any(), gomock.Any()).Return(nil, err)
+		}
+
+		setSyncTransportError := func(err error) {
+			mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(nil, err)
+		}
+
+		// The syncer flow:
+		// 1. serverVersion=0 -> calls SyncLatest (init)
+		// 2. serverVersion!=0 -> calls Sync
+		// 3. Only codes.Aborted resets serverVersion to 0, triggering re-init
+		// 4. Other errors (Canceled, transport errors) just retry the current operation
+
+		// Step 1: Initial SyncLatest returns records k0, k1
+		setSyncLatestValid()
+		sendSyncLatestStreamN(2)
+
+		// Step 2: Sync returns k2, then Canceled error
+		setSyncValid()
+		sendSyncStreamN(2, 3)
+		setStreamErrResponse(status.Error(codes.Canceled, "cancelled"))
+
+		// Step 3: Canceled doesn't reset serverVersion, so Sync is retried (not SyncLatest)
+		// Sync transport error
+		setSyncTransportError(io.EOF)
+
+		// Step 4: Retry Sync, returns k3, k4, k5, then Aborted error
+		setSyncValid()
+		sendSyncStreamN(3, 6)
+		setStreamErrResponse(status.Error(codes.Aborted, "aborted"))
+
+		// Step 5: Aborted resets serverVersion, so SyncLatest is called
+		// SyncLatest transport error
+		setSyncLatestTransportError(io.EOF)
+
+		// Step 6: Retry SyncLatest, returns all 6 records
+		setSyncLatestValid()
+		sendSyncLatestStreamN(6)
+
+		// Step 7: Sync is called. We need to handle retries to avoid gomock errors.
+		// Use AnyTimes() so the test can complete gracefully.
+		mockClient.EXPECT().Sync(gomock.Any(), gomock.Any()).Return(mockSyncStream, nil).AnyTimes()
+		mockSyncStream.EXPECT().Recv().Return(nil, io.EOF).AnyTimes()
+
+		ctx, ca := context.WithCancel(t.Context())
+		defer ca()
+
+		mu := sync.Mutex{}
+
+		serverVersionT := uint64(0)
+		recordMap := map[string]*databrokerpb.Record{}
+		testHandler := testSyncerHandler{
+			getDataBrokerServiceClient: func() databrokerpb.DataBrokerServiceClient {
+				return mockClient
+			},
+			clearRecords: func(_ context.Context) {
+				mu.Lock()
+				defer mu.Unlock()
+				recordMap = map[string]*databrokerpb.Record{}
+			},
+			updateRecords: func(_ context.Context, serverVersion uint64, records []*databrokerpb.Record) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, rec := range records {
+					recordMap[rec.GetId()] = rec
+				}
+				serverVersionT = serverVersion
+			},
+		}
+
+		bo := backoff.NewExponentialBackOff(
+			backoff.WithInitialInterval(10*time.Millisecond),
+			backoff.WithMultiplier(1.0),
+			backoff.WithMaxElapsedTime(100*time.Millisecond),
+		)
+		bo.MaxElapsedTime = 0
+
+		syncer := databrokerutil.NewSyncer(ctx, "foo-syncer", testHandler, databrokerutil.WithBackOff(bo))
+		go syncer.Run(ctx)
+		t.Cleanup(func() {
+			_ = syncer.Close()
+		})
+
+		// wait a "ridiculous amount of time" for stuff to sync
+		time.Sleep(time.Second)
+		assert.True(t, ctrl.Satisfied())
+		assert.Equal(t, uint64(1), serverVersionT)
+		assert.Equal(t, makeRecordMap(6), recordMap)
+	})
 }
