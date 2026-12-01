@@ -61,12 +61,14 @@ func NewPipeEnv(t *testing.T, concurrency uint32) *testRecordingEnv {
 	server, err := NewRecordingServer(ctx, &config.Config{}, workers)
 	require.NoError(t, err)
 
+	serveCtx, cancelServe := context.WithCancel(context.WithoutCancel(ctx))
 	errC := make(chan error, 1)
 	go func() {
-		errC <- server.Serve(ctx)
+		errC <- server.Serve(serveCtx)
 	}()
 	t.Cleanup(func() {
-		_ = server.Shutdown(t.Context())
+		_ = server.Shutdown(serveCtx)
+		cancelServe()
 		serveErr := <-errC
 		assert.NoError(t, serveErr)
 	})
