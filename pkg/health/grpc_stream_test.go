@@ -3,6 +3,7 @@ package health
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -24,178 +25,180 @@ func ConnFromServer(t *testing.T, srv *GRPCStreamProvider, sharedKey []byte) *gr
 
 func TestGrpcStream(t *testing.T) {
 	t.Parallel()
-	h1, h2, h3 := Check("h1"), Check("h2"), Check("h3")
-	fmt.Println(h1, h2, h3)
-	sharedKey := []byte("key")
-	mgr := NewManager()
-	g := NewGRPCStreamProvider(t.Context(), mgr, time.Millisecond, sharedKey, WithExpectedChecks(
-		h1, h2, h3,
-	))
-	mgr.Register(ProviderGRPCStream, g)
-	cc := ConnFromServer(t, g, sharedKey)
+	synctest.Test(t, func(t *testing.T) {
+		h1, h2, h3 := Check("h1"), Check("h2"), Check("h3")
+		fmt.Println(h1, h2, h3)
+		sharedKey := []byte("key")
+		mgr := NewManager()
+		g := NewGRPCStreamProvider(t.Context(), mgr, time.Millisecond, sharedKey, WithExpectedChecks(
+			h1, h2, h3,
+		))
+		mgr.Register(ProviderGRPCStream, g)
+		cc := ConnFromServer(t, g, sharedKey)
 
-	client1 := healthpb.NewHealthNotifierClient(cc)
-	client2 := healthpb.NewHealthNotifierClient(cc)
+		client1 := healthpb.NewHealthNotifierClient(cc)
+		client2 := healthpb.NewHealthNotifierClient(cc)
 
-	sc1, err := client1.SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
-	require.NoError(t, err)
+		sc1, err := client1.SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
+		require.NoError(t, err)
 
-	sc2, err := client2.SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
-	require.NoError(t, err)
+		sc2, err := client2.SyncHealth(t.Context(), &healthpb.HealthStreamRequest{})
+		require.NoError(t, err)
 
-	firstMessage := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_STARTING,
-		OverallErr:    new("3 component(s) not started: h1,h2,h3"),
-		Required:      []string{"h1", "h2", "h3"},
-	}
+		firstMessage := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_STARTING,
+			OverallErr:    new("3 component(s) not started: h1,h2,h3"),
+			Required:      []string{"h1", "h2", "h3"},
+		}
 
-	msg1, err := sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, firstMessage, msg1)
-	msg2, err := sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, firstMessage, msg2)
+		msg1, err := sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, firstMessage, msg1)
+		msg2, err := sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, firstMessage, msg2)
 
-	mgr.ReportStatus(h1, StatusRunning)
-	mgr.ReportStatus(h2, StatusRunning, StrAttr("foo", "bar"))
-	secondMsg := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_STARTING,
-		OverallErr:    new("1 component(s) not started: h3"),
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"h1": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-			"h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-				Attributes: map[string]string{
-					"foo": "bar",
+		mgr.ReportStatus(h1, StatusRunning)
+		mgr.ReportStatus(h2, StatusRunning, StrAttr("foo", "bar"))
+		secondMsg := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_STARTING,
+			OverallErr:    new("1 component(s) not started: h3"),
+			Statuses: map[string]*healthpb.ComponentStatus{
+				"h1": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h2": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+					Attributes: map[string]string{
+						"foo": "bar",
+					},
 				},
 			},
-		},
-		Required: []string{"h1", "h2", "h3"},
-	}
-	msg1, err = sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, secondMsg, msg1)
-	msg2, err = sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, secondMsg, msg2)
+			Required: []string{"h1", "h2", "h3"},
+		}
+		msg1, err = sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, secondMsg, msg1)
+		msg2, err = sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, secondMsg, msg2)
 
-	mgr.ReportError(h2, fmt.Errorf("something went wrong"))
-	mgr.ReportStatus(h3, StatusRunning)
+		mgr.ReportError(h2, fmt.Errorf("something went wrong"))
+		mgr.ReportStatus(h3, StatusRunning)
 
-	thirdMsg := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
-		OverallErr:    new("1 component(s) not healthy: h2"),
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"h1": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+		thirdMsg := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
+			OverallErr:    new("1 component(s) not healthy: h2"),
+			Statuses: map[string]*healthpb.ComponentStatus{
+				"h1": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h2": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+					Err:    new("something went wrong"),
+				},
+				"h3": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
 			},
-			"h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-				Err:    new("something went wrong"),
-			},
-			"h3": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-		},
-		Required: []string{"h1", "h2", "h3"},
-	}
+			Required: []string{"h1", "h2", "h3"},
+		}
 
-	msg1, err = sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, thirdMsg, msg1)
-	msg2, err = sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, thirdMsg, msg2)
+		msg1, err = sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, thirdMsg, msg1)
+		msg2, err = sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, thirdMsg, msg2)
 
-	mgr.ReportStatus(h2, StatusRunning)
+		mgr.ReportStatus(h2, StatusRunning)
 
-	fourthMessage := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"h1": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+		fourthMessage := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_RUNNING,
+			Statuses: map[string]*healthpb.ComponentStatus{
+				"h1": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h2": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h3": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
 			},
-			"h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-			"h3": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-		},
-		Required: []string{"h1", "h2", "h3"},
-	}
+			Required: []string{"h1", "h2", "h3"},
+		}
 
-	msg1, err = sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, fourthMessage, msg1)
-	msg2, err = sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, fourthMessage, msg2)
+		msg1, err = sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, fourthMessage, msg1)
+		msg2, err = sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, fourthMessage, msg2)
 
-	mgr.ReportStatus(h1, StatusTerminating)
+		mgr.ReportStatus(h1, StatusTerminating)
 
-	fifthMessage := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_TERMINATING,
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"h1": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_TERMINATING,
+		fifthMessage := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_TERMINATING,
+			Statuses: map[string]*healthpb.ComponentStatus{
+				"h1": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_TERMINATING,
+				},
+				"h2": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h3": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
 			},
-			"h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-			"h3": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-		},
-		Required: []string{"h1", "h2", "h3"},
-	}
+			Required: []string{"h1", "h2", "h3"},
+		}
 
-	msg1, err = sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, fifthMessage, msg1)
-	msg2, err = sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, fifthMessage, msg2)
-	mgr.ReportError(h3, fmt.Errorf("not terminating"))
+		msg1, err = sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, fifthMessage, msg1)
+		msg2, err = sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, fifthMessage, msg2)
+		mgr.ReportError(h3, fmt.Errorf("not terminating"))
 
-	sixthMessage := &healthpb.HealthMessage{
-		OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_TERMINATING,
-		OverallErr:    new("1 component(s) not healthy: h3"),
-		Statuses: map[string]*healthpb.ComponentStatus{
-			"h1": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_TERMINATING,
+		sixthMessage := &healthpb.HealthMessage{
+			OverallStatus: healthpb.OverallStatus_OVERALL_STATUS_TERMINATING,
+			OverallErr:    new("1 component(s) not healthy: h3"),
+			Statuses: map[string]*healthpb.ComponentStatus{
+				"h1": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_TERMINATING,
+				},
+				"h2": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+				},
+				"h3": {
+					Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
+					Err:    new("not terminating"),
+				},
 			},
-			"h2": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-			},
-			"h3": {
-				Status: healthpb.HealthStatus_HEALTH_STATUS_RUNNING,
-				Err:    new("not terminating"),
-			},
-		},
-		Required: []string{"h1", "h2", "h3"},
-	}
+			Required: []string{"h1", "h2", "h3"},
+		}
 
-	msg1, err = sc1.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg1)
-	testutil.AssertProtoEqual(t, sixthMessage, msg1)
-	msg2, err = sc2.Recv()
-	assert.NoError(t, err)
-	assert.NotNil(t, msg2)
-	testutil.AssertProtoEqual(t, sixthMessage, msg2)
+		msg1, err = sc1.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg1)
+		testutil.AssertProtoEqual(t, sixthMessage, msg1)
+		msg2, err = sc2.Recv()
+		assert.NoError(t, err)
+		assert.NotNil(t, msg2)
+		testutil.AssertProtoEqual(t, sixthMessage, msg2)
+	})
 }
 
 func TestConvert(t *testing.T) {
