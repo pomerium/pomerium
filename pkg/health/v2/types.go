@@ -77,7 +77,7 @@ type Evaluator interface {
 
 // HealthSink receives status from the health Manager, and reports to specific Orchestrators.
 type HealthSink interface {
-	// TODO
+	// Run starts the health sink. It must be non-blocking.
 	Run()
 	// Notify must not block. It is called only when the snapshot differs from
 	// the previous one.

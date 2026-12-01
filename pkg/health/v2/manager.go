@@ -137,7 +137,6 @@ func (m *Manager) Stop() {
 // checkWithTimeout reports a check as failed if it exceeds evalTimeout or is
 // still running from a previous poll. A running check is not started again.
 func (m *Manager) checkWithTimeout(ctx context.Context, st *evalState) EvalStatus {
-	// FIXME: bad use of channel semantics here.
 	if st.pending != nil {
 		select {
 		case <-st.pending:
