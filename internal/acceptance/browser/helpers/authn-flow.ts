@@ -50,6 +50,7 @@ export async function login(page: Page, options: LoginOptions): Promise<void> {
   await submitLoginForm(page, user);
 
   if (waitForRedirect) {
+    const targetHostname = new URL(targetUrl).hostname;
     // Wait for redirect back to Pomerium
     await page.waitForURL(
       (url) => {
@@ -59,7 +60,8 @@ export async function login(page: Page, options: LoginOptions): Promise<void> {
         return (
           hostname !== "keycloak.localhost.pomerium.io" &&
           (hostname === "app.localhost.pomerium.io" ||
-            hostname === "authenticate.localhost.pomerium.io")
+            hostname === "authenticate.localhost.pomerium.io" ||
+            hostname === targetHostname)
         );
       },
       { timeout: timeouts.long }

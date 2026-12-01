@@ -20,6 +20,23 @@ export const urls = {
   /** Pomerium mTLS route URL (separate domain for mTLS testing) */
   mtls: process.env.MTLS_URL || "https://mtls.localhost.pomerium.io:8443",
 
+  /** Routes to the httpdetails echo upstream (see helpers/httpdetails.ts) */
+  httpdetails:
+    process.env.HTTPDETAILS_URL || "https://httpdetails.localhost.pomerium.io:8443",
+
+  /** httpdetails behind a host that requires sign-in and passes identity headers */
+  restrictedHttpdetails:
+    process.env.RESTRICTED_HTTPDETAILS_URL ||
+    "https://restricted-httpdetails.localhost.pomerium.io:8443",
+
+  /** Route whose upstream is addressed by IP over https */
+  httpdetailsIp:
+    process.env.HTTPDETAILS_IP_URL || "https://httpdetails-ip.localhost.pomerium.io:8443",
+
+  /** Host with per-route client CAs: /ca1 (root CA) and /ca2 (second CA) */
+  mtlsOverlap:
+    process.env.MTLS_OVERLAP_URL || "https://mtls-overlap.localhost.pomerium.io:8443",
+
   /** Keycloak IdP URL */
   keycloak: process.env.KEYCLOAK_URL || "http://keycloak.localhost.pomerium.io:8080",
 

@@ -1,16 +1,33 @@
 # E2E Acceptance Testing Makefile
 
-.PHONY: help deps up down test test-mode-headed test-mode-debug test-suite-authn test-suite-authz test-suite-headers test-headed test-debug test-authn test-authz test-headers test-go logs status report artifacts clean deps-mcp test-mcp test-mcp-headed deps-downstream-mtls test-downstream-mtls test-downstream-mtls-headed deps-upstream-tls test-upstream-tls test-upstream-tls-headed
+.PHONY: help deps up down bench test test-suite-routing test-suite-http3 test-mode-headed test-mode-debug test-suite-authn test-suite-authz test-suite-headers test-headed test-debug test-authn test-authz test-headers test-go logs status report artifacts clean deps-mcp test-mcp test-mcp-headed deps-downstream-mtls test-downstream-mtls test-downstream-mtls-headed deps-upstream-tls test-upstream-tls test-upstream-tls-headed
 
 COMPOSE_PROJECT ?= acceptance
-COMPOSE_FILE ?= docker-compose.yml
+# Deployment topology: "single" (all services in one container) or "multi"
+# (proxy, authenticate, authorize and databroker split, Postgres storage).
+DEPLOYMENT ?= single
+# Authenticate flow: "stateful" or "stateless". Exported so that both compose
+# (DEBUG_FORCE_AUTHENTICATE_FLOW) and the Playwright tests see it.
+AUTHENTICATE_FLOW ?= stateful
+export AUTHENTICATE_FLOW
+export DEPLOYMENT
+ifeq ($(DEPLOYMENT),multi)
+COMPOSE_FILES ?= -f docker-compose.yml -f docker-compose.multi.yml
+else ifeq ($(DEPLOYMENT),single)
+COMPOSE_FILES ?= -f docker-compose.yml
+else
+$(error DEPLOYMENT must be "single" or "multi", got "$(DEPLOYMENT)")
+endif
+ifeq ($(filter $(AUTHENTICATE_FLOW),stateful stateless),)
+$(error AUTHENTICATE_FLOW must be "stateful" or "stateless", got "$(AUTHENTICATE_FLOW)")
+endif
 BROWSER_DIR ?= browser
 MCP_DIR ?= suites/mcp
 DOWNSTREAM_MTLS_DIR ?= suites/downstream-mtls
 UPSTREAM_TLS_DIR ?= suites/upstream-tls
 ARTIFACTS_DIR ?= artifacts
 
-COMPOSE := docker compose -f $(COMPOSE_FILE) -p $(COMPOSE_PROJECT)
+COMPOSE := docker compose $(COMPOSE_FILES) -p $(COMPOSE_PROJECT)
 
 export COMPOSE_PROJECT_NAME := $(COMPOSE_PROJECT)
 
@@ -24,12 +41,19 @@ help:
 	@echo "  make test-suite-authn  - Run authn tests"
 	@echo "  make test-suite-authz  - Run authz tests"
 	@echo "  make test-suite-headers  - Run headers tests"
+	@echo "  make test-suite-routing  - Run routing tests"
+	@echo "  make test-suite-http3    - Run HTTP/3 tests"
+	@echo "  make bench        - Run the Go request benchmarks against the stack"
 	@echo "  make down         - Stop the stack"
 	@echo "  make logs         - Tail container logs"
 	@echo "  make status       - Show container and health status"
 	@echo "  make report       - Show Playwright report"
 	@echo "  make artifacts    - Collect artifacts"
 	@echo "  make clean        - Stop stack and remove artifacts"
+	@echo ""
+	@echo "Stack variants (pass to up/test targets; down removes either):"
+	@echo "  DEPLOYMENT=single|multi            (default: single)"
+	@echo "  AUTHENTICATE_FLOW=stateful|stateless (default: stateful)"
 	@echo ""
 	@echo "MCP suite (testcontainers, self-contained - does NOT use the compose stack):"
 	@echo "  make deps-mcp        - Install MCP suite deps + Chromium"
@@ -55,11 +79,11 @@ deps:
 
 # Start the test stack
 up:
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d --build --wait --remove-orphans
 
 # Stop the test stack
 down:
-	$(COMPOSE) down -v
+	$(COMPOSE) down -v --remove-orphans
 
 # Run all tests (headless)
 test: up
@@ -82,6 +106,17 @@ test-suite-authz: up
 
 test-suite-headers: up
 	cd $(BROWSER_DIR) && npm run test:headers
+
+test-suite-routing: up
+	cd $(BROWSER_DIR) && npm run test:routing
+
+test-suite-http3: up
+	cd $(BROWSER_DIR) && npm run test:http3
+
+# Request latency benchmarks (Go). Logs in through Keycloak once, then
+# measures logged-in and logged-out requests.
+bench: up
+	go test -tags=acceptance -run '^$$' -bench . -benchmem .
 
 # Backward-compatible aliases
 test-headed: test-mode-headed

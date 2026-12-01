@@ -30,6 +30,13 @@ concurrency:
 # the failure check reads `needs.*.result` generically, so neither needs
 # touching.
 #
+# The browser harness runs as a matrix over the Pomerium deployment (single
+# container, or split proxy/authenticate/authorize/databroker services backed
+# by Postgres) and the authenticate flow (stateful, stateless). Only the
+# default variant (single, stateful) uploads e2e-results-browser, so the
+# summary counts one results file per job; a failure in any variant still
+# fails the browser job, which the summary reports.
+#
 # The mcp and downstream-mtls harnesses live under internal/acceptance/suites/
 # as an npm workspace, so both install from the single suites/package-lock.json
 # (npm ci at the workspace root) and run their own suite Makefile.
@@ -37,9 +44,18 @@ concurrency:
 
 jobs:
   browser:
-    name: E2E — browser
+    name: E2E — browser (${{ matrix.deployment }}, ${{ matrix.authenticate-flow }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        deployment: [single, multi]
+        authenticate-flow: [stateful, stateless]
+    env:
+      DEPLOYMENT: ${{ matrix.deployment }}
+      AUTHENTICATE_FLOW: ${{ matrix.authenticate-flow }}
+      VARIANT: ${{ matrix.deployment }}-${{ matrix.authenticate-flow }}
 
     steps:
       - name: Checkout code
@@ -81,7 +97,7 @@ jobs:
         run: ./scripts/collect-artifacts.sh
 
       - name: Upload results (for summary)
-        if: always()
+        if: always() && env.VARIANT == 'single-stateful'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: e2e-results-browser
@@ -92,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: playwright-report-browser
+          name: playwright-report-browser-${{ env.VARIANT }}
           path: internal/acceptance/artifacts/playwright/
           retention-days: 30
 
@@ -100,7 +116,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: docker-logs
+          name: docker-logs-${{ env.VARIANT }}
           path: internal/acceptance/artifacts/docker-logs/
           retention-days: 7
 
@@ -108,14 +124,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: diagnostics
+          name: diagnostics-${{ env.VARIANT }}
           path: internal/acceptance/artifacts/diagnostics/
           retention-days: 7
 
       - name: Stop test stack
         if: always()
         working-directory: internal/acceptance
-        run: docker compose down -v
+        run: make down
 
   mcp:
     name: E2E — mcp

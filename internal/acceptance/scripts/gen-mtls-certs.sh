@@ -9,7 +9,7 @@ MTLS_DIR="${CERTS_DIR}/mtls"
 DAYS_VALID=365
 
 # Skip if certificates already exist and are valid
-if [ -f "$MTLS_DIR/root-ca.crt" ] && [ -f "$MTLS_DIR/client-valid.crt" ]; then
+if [ -f "$MTLS_DIR/root-ca.crt" ] && [ -f "$MTLS_DIR/client-valid.crt" ] && [ -f "$MTLS_DIR/client-ca2.crt" ]; then
     # Check if cert is still valid (not expired)
     if openssl x509 -checkend 86400 -noout -in "$MTLS_DIR/root-ca.crt" 2>/dev/null; then
         echo "mTLS certificates already exist and are valid, skipping generation"
@@ -178,6 +178,39 @@ openssl x509 -req -days $DAYS_VALID \
     -CAcreateserial \
     -out "$MTLS_DIR/client-wrong-ca.crt" \
     -extfile "$MTLS_DIR/client-wrong-ca-ext.cnf"
+
+# ============================================================================
+# Second trusted CA (for per-route CA tests)
+# ============================================================================
+# One host has two routes, /ca1 trusting the root CA and /ca2 trusting this
+# CA. Kept separate from wrong-ca so wrong-ca stays untrusted everywhere.
+echo "Generating second CA and its client certificate..."
+
+openssl genrsa -out "$MTLS_DIR/ca2.key" 4096
+
+openssl req -new -x509 -days $DAYS_VALID -key "$MTLS_DIR/ca2.key" \
+    -out "$MTLS_DIR/ca2.crt" \
+    -subj "/C=US/ST=Test/L=Test/O=Pomerium E2E/OU=mTLS Testing/CN=Pomerium E2E Second CA"
+
+openssl genrsa -out "$MTLS_DIR/client-ca2.key" 2048
+
+openssl req -new -key "$MTLS_DIR/client-ca2.key" \
+    -out "$MTLS_DIR/client-ca2.csr" \
+    -subj "/C=US/ST=Test/L=Test/O=Pomerium E2E/CN=ca2-user/emailAddress=ca2@company.com"
+
+cat > "$MTLS_DIR/client-ca2-ext.cnf" << 'EOF'
+basicConstraints = CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = clientAuth
+EOF
+
+openssl x509 -req -days $DAYS_VALID \
+    -in "$MTLS_DIR/client-ca2.csr" \
+    -CA "$MTLS_DIR/ca2.crt" \
+    -CAkey "$MTLS_DIR/ca2.key" \
+    -CAcreateserial \
+    -out "$MTLS_DIR/client-ca2.crt" \
+    -extfile "$MTLS_DIR/client-ca2-ext.cnf"
 
 # ============================================================================
 # Cleanup

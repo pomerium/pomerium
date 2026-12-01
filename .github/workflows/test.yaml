@@ -8,46 +8,6 @@ on:
   pull_request:
 
 jobs:
-  integration:
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-22.04]
-        deployment: [multi, single]
-        authenticate-flow: [stateful, stateless]
-    runs-on: ${{ matrix.platform }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
-        with:
-          go-version-file: .tool-versions
-          cache: false
-
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .tool-versions
-
-      - name: set env vars
-        run: echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
-
-      - name: build dev docker image
-        run: |
-          ./scripts/build-dev-docker.bash
-
-      - name: start cluster
-        run: |
-          export POMERIUM_TAG=dev
-          cd ./integration/clusters/${{matrix.deployment}}-${{matrix.authenticate-flow}}
-          docker compose up -d
-
-      - name: integration tests
-        env:
-          GOTESTSUM_FORMAT: github-actions
-        run: |
-          (cd ./integration/clusters/${{matrix.deployment}}-${{matrix.authenticate-flow}} && docker compose logs -f &)
-          go tool gotestsum --packages="./integration/..." -- -tags integration -v
-
   e2e:
     runs-on: ubuntu-22.04
     steps:

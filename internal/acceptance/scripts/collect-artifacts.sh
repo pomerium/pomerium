@@ -12,13 +12,17 @@ KEYCLOAK_URL="${KEYCLOAK_URL:-http://keycloak.localhost.pomerium.io:8080}"
 POMERIUM_URL="${POMERIUM_URL:-https://authenticate.localhost.pomerium.io:8443}"
 
 COMPOSE=(docker compose -f "$COMPOSE_FILE" -p "$COMPOSE_PROJECT")
+# DEPLOYMENT=multi layers the split-service override on top (see Makefile).
+if [ "${DEPLOYMENT:-single}" = "multi" ]; then
+  COMPOSE+=(-f "${ROOT_DIR}/docker-compose.multi.yml")
+fi
 
 mkdir -p "$ARTIFACTS_DIR/docker-logs" \
   "$ARTIFACTS_DIR/config" \
   "$ARTIFACTS_DIR/diagnostics" \
   "$ARTIFACTS_DIR/playwright"
 
-services=(keycloak pomerium upstream websocket-server)
+mapfile -t services < <("${COMPOSE[@]}" config --services 2>/dev/null || printf '%s\n' keycloak pomerium upstream websocket-server)
 
 for svc in "${services[@]}"; do
   "${COMPOSE[@]}" logs --no-color "$svc" > "$ARTIFACTS_DIR/docker-logs/${svc}.log" 2>&1 || true
