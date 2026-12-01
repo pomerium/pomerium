@@ -215,7 +215,7 @@ func scrapeEndpoint(endpoint ScrapeEndpoint, extra map[string]string) promProduc
 		if endpoint.Client == nil {
 			return promProducerResult{name: name, err: errors.New("http client is nil")}
 		}
-		resp, err := endpoint.Client.Do(req) //nolint:bodyclose // closed by caller via promProducerResult.src
+		resp, err := endpoint.Client.Do(req)
 		if err != nil {
 			return promProducerResult{name: name, err: fmt.Errorf("request: %w", err)}
 		}
