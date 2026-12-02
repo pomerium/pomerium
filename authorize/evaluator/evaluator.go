@@ -37,16 +37,17 @@ import (
 
 // Request contains the inputs needed for evaluation.
 type Request struct {
-	IsInternal         bool
-	IsConsole          bool
-	Policy             *config.Policy
-	HTTP               RequestHTTP
-	SSH                RequestSSH
-	MCP                RequestMCP
-	Session            RequestSession
-	BearerTokenFormat  configpb.BearerTokenFormat
-	EnvoyRouteChecksum uint64
-	EnvoyRouteID       string
+	IsInternal          bool
+	IsConsole           bool
+	IncludePolicyAllows bool
+	Policy              *config.Policy
+	HTTP                RequestHTTP
+	SSH                 RequestSSH
+	MCP                 RequestMCP
+	Session             RequestSession
+	BearerTokenFormat   configpb.BearerTokenFormat
+	EnvoyRouteChecksum  uint64
+	EnvoyRouteID        string
 }
 
 // RequestHTTP is the HTTP field in the request.
@@ -162,6 +163,7 @@ type RequestSession struct {
 type Result struct {
 	Allow               RuleResult
 	Deny                RuleResult
+	AllowPerPolicy      []RuleResult
 	Headers             http.Header
 	HeadersToRemove     []string
 	Traces              []contextutil.PolicyEvaluationTrace
@@ -338,6 +340,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 	res := &Result{
 		Allow:               policyOutput.Allow,
 		Deny:                policyOutput.Deny,
+		AllowPerPolicy:      policyOutput.AllowPerPolicy,
 		Headers:             headersOutput.Headers,
 		HeadersToRemove:     headersOutput.HeadersToRemove,
 		Traces:              policyOutput.Traces,
@@ -408,6 +411,7 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 		MCP:                      req.MCP,
 		Session:                  req.Session,
 		IsValidClientCertificate: isValidClientCertificate,
+		IncludePolicyAllows:      req.IncludePolicyAllows,
 	})
 }
 

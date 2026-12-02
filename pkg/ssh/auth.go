@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -284,57 +285,63 @@ func (a *Auth) handlePublicKeyMethodRequest(
 	}, res, pendingAuthContextUpdates)
 }
 
+var (
+	sshPublicKeyReasons = []criteria.Reason{
+		criteria.ReasonSSHPublickeyUnauthorized,
+		criteria.ReasonSSHPublickeyOK,
+	}
+	sshUserReasons = []criteria.Reason{
+		criteria.ReasonSSHUsernameUnauthorized,
+		criteria.ReasonSSHUsernameOK,
+	}
+
+	ipReasons = []criteria.Reason{
+		criteria.ReasonSourceIPUnauthorized,
+		criteria.ReasonSourceIPOK,
+	}
+	connectionReasons  = slices.Concat(ipReasons, sshUserReasons)
+	requestOnlyReasons = slices.Concat(sshPublicKeyReasons, connectionReasons)
+)
+
+func hasAnyReason(reasons criteria.Reasons, rs []criteria.Reason) bool {
+	return slices.ContainsFunc(rs, reasons.Has)
+}
+
+// rejectedBeforeLogin returns false when critera that can be evaluated before
+// authentication, for example criteria that can be determined from the SSH handshake or
+// directly from the network request.
+// Otherwise, we ignore failures related to authentication via OAuth, because
+// it hasn't happened yet.
+func rejectedBeforeLogin(res *evaluator.Result, reasons []criteria.Reason) bool {
+	if res.Allow.Value {
+		return false
+	}
+	policyAllows := res.AllowPerPolicy
+	if len(policyAllows) == 0 {
+		policyAllows = []evaluator.RuleResult{res.Allow}
+	}
+	rejected := false
+	for _, allow := range policyAllows {
+		if hasAnyReason(allow.Reasons, reasons) {
+			rejected = true
+			continue
+		}
+		if allow.Reasons.Has(criteria.ReasonUserUnauthenticated) &&
+			!hasAnyReason(allow.Reasons, requestOnlyReasons) {
+			return false
+		}
+	}
+	return rejected
+}
+
 func resultPublicKeyRetriable(res *evaluator.Result) bool {
-	if !res.Allow.Value {
-		if res.Allow.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
-			return true
-		}
-	}
-	if res.Deny.Value {
-		if res.Deny.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
-			return true
-		}
-	}
-	return false
+	return rejectedBeforeLogin(res, sshPublicKeyReasons) ||
+		(res.Deny.Value && hasAnyReason(res.Deny.Reasons, sshPublicKeyReasons))
 }
 
 func resultNonRetriable(res *evaluator.Result) bool {
-	if !res.Allow.Value {
-		if res.Allow.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSourceIPOK) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-			return true
-		}
-	}
-	if res.Deny.Value {
-		if res.Deny.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSourceIPOK) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-			return true
-		}
-	}
-
-	return false
+	return rejectedBeforeLogin(res, connectionReasons) ||
+		(res.Deny.Value && hasAnyReason(res.Deny.Reasons, connectionReasons))
 }
 
 func (a *Auth) HandleKeyboardInteractiveMethodRequest(

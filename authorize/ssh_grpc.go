@@ -103,6 +103,9 @@ func (a *Authorize) EvaluateSSH(ctx context.Context, streamID uint64, req ssh.Au
 	} else {
 		evalreq.Policy = a.currentConfig.Load().Options.GetRouteForSSHHostname(req.Hostname)
 	}
+	// this allows the evauate logic to selectively deny / allow
+	// certain criteria by collecting the result of each evaluated criterion.
+	evalreq.IncludePolicyAllows = true
 
 	res, err := a.state.Load().evaluator.Evaluate(ctx, evalreq)
 	if err != nil {

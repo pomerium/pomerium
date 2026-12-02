@@ -27,12 +27,14 @@ type PolicyRequest struct {
 	MCP                      RequestMCP     `json:"mcp"`
 	Session                  RequestSession `json:"session"`
 	IsValidClientCertificate bool           `json:"is_valid_client_certificate"`
+	IncludePolicyAllows      bool           `json:"-"`
 }
 
 // PolicyResponse is the result of evaluating a policy.
 type PolicyResponse struct {
-	Allow, Deny RuleResult
-	Traces      []contextutil.PolicyEvaluationTrace
+	Allow, Deny    RuleResult
+	AllowPerPolicy []RuleResult
+	Traces         []contextutil.PolicyEvaluationTrace
 }
 
 // NewPolicyResponse creates a new PolicyResponse.
@@ -244,6 +246,9 @@ func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQu
 		}
 		res.Allow = MergeRuleResultsWithOr(res.Allow, o.Allow)
 		res.Deny = MergeRuleResultsWithOr(res.Deny, o.Deny)
+		if req.IncludePolicyAllows {
+			res.AllowPerPolicy = append(res.AllowPerPolicy, o.Allow)
+		}
 		res.Traces = append(res.Traces, contextutil.PolicyEvaluationTrace{
 			ID:          query.id,
 			Explanation: query.explanation,

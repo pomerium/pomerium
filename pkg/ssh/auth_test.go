@@ -287,6 +287,54 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 		assert.Equal(t, ssh.AuthMethodResponse{}, res)
 	})
 
+	t.Run("ssh username not allowed by one policy", func(t *testing.T) {
+		evaluator := &fakePolicyEvaluator{
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized, criteria.ReasonUserUnauthenticated),
+					Deny:  evaluator.NewRuleResult(false),
+					AllowPerPolicy: []evaluator.RuleResult{
+						evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
+						evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized, criteria.ReasonUserUnauthenticated),
+					},
+				}, nil
+			},
+			client: databrokerClient,
+		}
+
+		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
+		assert.NoError(t, err)
+		assert.Equal(t, ssh.AuthMethodResponse{
+			AllowMethod:            true,
+			NextRequiredAuthMethod: ssh.MethodKeyboardInteractive,
+			ContextUpdates:         newPkAuthContextUpdates(sshKey1),
+		}, res)
+	})
+
+	t.Run("ssh username not allowed by every policy", func(t *testing.T) {
+		evaluator := &fakePolicyEvaluator{
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized, criteria.ReasonUserUnauthenticated),
+					Deny:  evaluator.NewRuleResult(false),
+					AllowPerPolicy: []evaluator.RuleResult{
+						evaluator.NewRuleResult(false),
+						evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized, criteria.ReasonUserUnauthenticated),
+						evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized, criteria.ReasonUserUnauthenticated),
+					},
+				}, nil
+			},
+			client: databrokerClient,
+		}
+
+		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
+		assert.NoError(t, err)
+		// non-retriable
+		assert.Equal(t, ssh.AuthMethodResponse{}, res)
+	})
+
 	t.Run("ssh username denied", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
 			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
