@@ -1,7 +1,10 @@
 package databrokerutil
 
+import "google.golang.org/protobuf/types/known/structpb"
+
 type leaserConfig struct {
 	errorHandler func(error)
+	metadata     *structpb.Struct
 }
 
 // A LeaserOption customizes the leaser config.
@@ -11,6 +14,13 @@ type LeaserOption = func(cfg *leaserConfig)
 func WithLeaserErrorHandler(errorHandler func(error)) LeaserOption {
 	return func(cfg *leaserConfig) {
 		cfg.errorHandler = errorHandler
+	}
+}
+
+// WithLeaserMetadata sets the metadata for the leaser config.
+func WithLeaserMetadata(metadata *structpb.Struct) LeaserOption {
+	return func(cfg *leaserConfig) {
+		cfg.metadata = metadata
 	}
 }
 
