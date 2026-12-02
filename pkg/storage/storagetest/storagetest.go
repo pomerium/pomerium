@@ -295,6 +295,26 @@ func TestBackend(t *testing.T, backend storage.Backend) {
 			assert.Empty(t, cmp.Diff(metadata, leases[0].Metadata, protocmp.Transform()))
 			assert.Equal(t, "lease-test", leases[0].Name)
 		}
+
+		// release
+		acquired, err = backend.Lease(ctx, "lease-test", "client-1", -1, nil)
+		assert.NoError(t, err)
+		assert.True(t, acquired)
+
+		// acquire with client 2
+		acquired, err = backend.Lease(ctx, "lease-test", "client-2", time.Hour, nil)
+		assert.NoError(t, err)
+		assert.True(t, acquired)
+
+		leases, err = backend.ListLeases(ctx)
+		assert.NoError(t, err)
+		if assert.Len(t, leases, 1) {
+			assert.NotNil(t, leases[0].ExpiresAt)
+			assert.NotEmpty(t, leases[0].Id)
+			assert.NotEmpty(t, cmp.Diff(metadata, leases[0].Metadata, protocmp.Transform()),
+				"should not preserve metadata when the lease changes")
+			assert.Equal(t, "lease-test", leases[0].Name)
+		}
 	})
 
 	t.Run("latest", func(t *testing.T) {

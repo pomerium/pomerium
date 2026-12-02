@@ -645,7 +645,7 @@ func (backend *Backend) leaseLocked(
 		return false, nil
 	}
 
-	if metadata == nil && currentLease != nil {
+	if metadata == nil && currentLease != nil && currentLease.Id == leaseID {
 		metadata = currentLease.Metadata
 	}
 

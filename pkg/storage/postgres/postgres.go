@@ -438,9 +438,18 @@ func maybeAcquireLease(
 		INSERT INTO `+tbl+` (name, id, expires_at, metadata)
 		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name) DO UPDATE
-		SET id=CASE WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $2 ELSE `+tbl+`.id END,
-		    expires_at=CASE WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $3 ELSE `+tbl+`.expires_at END,
-				metadata=CASE WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN COALESCE($4, `+tbl+`.metadata) ELSE `+tbl+`.metadata END
+		SET id=CASE 
+					WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $2
+					ELSE `+tbl+`.id END,
+		    expires_at=CASE
+					WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $3
+					ELSE `+tbl+`.expires_at
+				END,
+				metadata=CASE 
+					WHEN `+tbl+`.id=$2 THEN COALESCE($4, `+tbl+`.metadata)
+					WHEN `+tbl+`.expires_at<$5 THEN $4
+					ELSE `+tbl+`.metadata
+				END
 		RETURNING `+tbl+`.id
 	`, leaseName, leaseID, expiresAt, metadataJSON, now).Scan(&leaseHolderID)
 	return leaseHolderID, err
