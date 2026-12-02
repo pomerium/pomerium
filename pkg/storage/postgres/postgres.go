@@ -23,6 +23,7 @@ import (
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -304,6 +305,53 @@ func listLatestRecordsAfter(ctx context.Context, q querier, expr storage.FilterE
 	return pgx.CollectRows(rows, collectRecord)
 }
 
+func listLeases(ctx context.Context, q querier) ([]*databroker.Lease, error) {
+	var leases []*databroker.Lease
+
+	query := `
+		SELECT name, id, expires_at, metadata
+		FROM ` + schemaName + `.` + leasesTableName + `
+		ORDER BY name ASC
+	`
+	rows, err := q.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: failed to execute query: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, id string
+		var expiresAt pgtype.Timestamptz
+		var metadataJSON []byte
+		err = rows.Scan(&name, &id, &expiresAt, &metadataJSON)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: failed to scan row: %w", err)
+		}
+
+		var metadata *structpb.Struct
+		if len(metadataJSON) > 0 {
+			metadata = new(structpb.Struct)
+			err = metadata.UnmarshalJSON(metadataJSON)
+			if err != nil {
+				return nil, fmt.Errorf("postgres: failed to unmarshal lease metadata: %w", err)
+			}
+		}
+
+		leases = append(leases, &databroker.Lease{
+			Name:      name,
+			Id:        id,
+			ExpiresAt: timestamppb.New(expiresAt.Time),
+			Metadata:  metadata,
+		})
+	}
+	err = rows.Err()
+	if err != nil {
+		return nil, fmt.Errorf("postgres: error iterating over rows: %w", err)
+	}
+
+	return leases, nil
+}
+
 func listServices(ctx context.Context, q querier) ([]*registry.Service, error) {
 	var services []*registry.Service
 
@@ -368,18 +416,42 @@ func listTypes(ctx context.Context, q querier) ([]string, error) {
 	return types, nil
 }
 
-func maybeAcquireLease(ctx context.Context, q querier, leaseName, leaseID string, ttl time.Duration) (leaseHolderID string, err error) {
+func maybeAcquireLease(
+	ctx context.Context,
+	q querier,
+	leaseName, leaseID string,
+	ttl time.Duration,
+	metadata *structpb.Struct,
+) (leaseHolderID string, err error) {
+	var metadataJSON []byte
+	if metadata != nil {
+		metadataJSON, err = metadata.MarshalJSON()
+		if err != nil {
+			return "", fmt.Errorf("error marshaling metadata: %w", err)
+		}
+	}
+
 	tbl := schemaName + "." + leasesTableName
 	expiresAt := timestamptzFromTimestamppb(timestamppb.New(time.Now().Add(ttl)))
 	now := timestamptzFromTimestamppb(timestamppb.Now())
 	err = q.QueryRow(ctx, `
-		INSERT INTO `+tbl+` (name, id, expires_at)
-		VALUES ($1, $2, $3)
+		INSERT INTO `+tbl+` (name, id, expires_at, metadata)
+		VALUES ($1, $2, $3, $4)
 		ON CONFLICT (name) DO UPDATE
-		SET id=CASE WHEN `+tbl+`.expires_at<$4 OR `+tbl+`.id=$2 THEN $2 ELSE `+tbl+`.id END,
-		    expires_at=CASE WHEN `+tbl+`.expires_at<$4 OR `+tbl+`.id=$2 THEN $3 ELSE `+tbl+`.expires_at END
+		SET id=CASE 
+					WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $2
+					ELSE `+tbl+`.id END,
+		    expires_at=CASE
+					WHEN `+tbl+`.expires_at<$5 OR `+tbl+`.id=$2 THEN $3
+					ELSE `+tbl+`.expires_at
+				END,
+				metadata=CASE 
+					WHEN `+tbl+`.id=$2 THEN COALESCE($4, `+tbl+`.metadata)
+					WHEN `+tbl+`.expires_at<$5 THEN $4
+					ELSE `+tbl+`.metadata
+				END
 		RETURNING `+tbl+`.id
-	`, leaseName, leaseID, expiresAt, now).Scan(&leaseHolderID)
+	`, leaseName, leaseID, expiresAt, metadataJSON, now).Scan(&leaseHolderID)
 	return leaseHolderID, err
 }
 

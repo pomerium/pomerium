@@ -125,6 +125,15 @@ func (srv *clusteredFollowerServer) List(ctx context.Context, req *registrypb.Li
 	return res, err
 }
 
+func (srv *clusteredFollowerServer) ListLeases(ctx context.Context, req *databrokerpb.ListLeasesRequest) (res *databrokerpb.ListLeasesResponse, err error) {
+	err = srv.invokeReadOnly(ctx, func(handler Server) error {
+		var err error
+		res, err = handler.ListLeases(ctx, req)
+		return err
+	})
+	return res, err
+}
+
 func (srv *clusteredFollowerServer) ListTypes(ctx context.Context, req *emptypb.Empty) (res *databrokerpb.ListTypesResponse, err error) {
 	err = srv.invokeReadOnly(ctx, func(handler Server) error {
 		var err error

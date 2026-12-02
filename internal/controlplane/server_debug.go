@@ -76,6 +76,8 @@ func (srv *debugServer) Update(cfg *config.Config) {
 		mux.HandleFunc("GET /options/", srv.databrokerOptionsHandler())
 		// databroker
 		mux.HandleFunc("GET /databroker/", srv.databrokerHandler())
+		// leases
+		mux.HandleFunc("GET /leases/", srv.leasesHandler())
 		// raft
 		mux.HandleFunc("GET /raft", srv.raftHandler())
 		// Channelz
@@ -280,6 +282,27 @@ func (srv *debugServer) databrokerHandler() http.HandlerFunc {
 	}
 }
 
+func (srv *debugServer) leasesHandler() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		clientPtr := srv.databrokerClient.Load()
+		if clientPtr == nil || *clientPtr == nil {
+			http.Error(w, "databroker client not available", http.StatusServiceUnavailable)
+			return
+		}
+		client := (*clientPtr).GetLocalDatabrokerServiceClient()
+
+		res, err := client.ListLeases(r.Context(), &databroker.ListLeasesRequest{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		srv.render(w, r, "ListLeases", map[string]any{
+			"leases": res.GetLeases(),
+		})
+	}
+}
+
 func (srv *debugServer) serveDatabrokerIndex(w http.ResponseWriter, r *http.Request, client databroker.DataBrokerServiceClient) {
 	stream, err := client.SyncLatest(r.Context(), &databroker.SyncLatestRequest{})
 	if err != nil {
@@ -327,7 +350,7 @@ func (srv *debugServer) serveDatabrokerIndex(w http.ResponseWriter, r *http.Requ
 		})
 	}
 
-	srv.render(w, r, "DatabrokerListTypes", map[string]any{
+	srv.render(w, r, "DatabrokerIndex", map[string]any{
 		"records": records,
 	})
 }

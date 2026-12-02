@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -44,7 +45,9 @@ type Backend interface {
 	// GetOptions gets the options for a type.
 	GetOptions(ctx context.Context, recordType string) (*databroker.Options, error)
 	// Lease acquires a lease, or renews an existing one. If the lease is acquired true is returned.
-	Lease(ctx context.Context, leaseName, leaseID string, ttl time.Duration) (bool, error)
+	Lease(ctx context.Context, leaseName, leaseID string, ttl time.Duration, metadata *structpb.Struct) (bool, error)
+	// ListLeases lists all the leases.
+	ListLeases(ctx context.Context) ([]*databroker.Lease, error)
 	// ListTypes lists all the known record types.
 	ListTypes(ctx context.Context) ([]string, error)
 	// Put is used to insert or update records.
