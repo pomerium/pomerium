@@ -317,12 +317,11 @@ func (t *domainTrie[T]) Insert(route T) {
 		return
 	}
 
-	hostname := u.Hostname()
-	if strings.HasPrefix(u.Scheme, "tcp+") || strings.HasPrefix(u.Scheme, "udp+") {
-		if domains := urlutil.GetDomainsForURL(u, false); len(domains) > 0 {
-			hostname = urlutil.StripPort(domains[0])
-		}
+	domains := urlutil.GetDomainsForURL(u, false)
+	if len(domains) == 0 {
+		return
 	}
+	hostname := urlutil.StripPort(domains[0])
 
 	parts := strings.Split(hostname, ".")
 	slices.Reverse(parts)
