@@ -304,8 +304,8 @@ func (t *domainTrie[T]) Walk(fn func(parents []string, node *domainTreeNode[T]))
 }
 
 func (n *domainTreeNode[T]) walk(prefix []string, fn func(parents []string, node *domainTreeNode[T])) {
+	fn(slices.Clone(prefix), n)
 	for key, child := range n.children {
-		fn(append(prefix, key), child)
 		child.walk(append(prefix, key), fn)
 	}
 }
