@@ -1615,7 +1615,7 @@ func (*ListLeasesRequest) Descriptor() ([]byte, []int) {
 
 type ListLeasesResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Leases        []*Lease               `protobuf:"bytes,3,rep,name=leases,proto3" json:"leases,omitempty"`
+	Leases        []*Lease               `protobuf:"bytes,1,rep,name=leases,proto3" json:"leases,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2104,7 +2104,7 @@ const file_databroker_proto_rawDesc = "" +
 	"\x02id\x18\x01 \x01(\tR\x02id\"\x13\n" +
 	"\x11ListLeasesRequest\"?\n" +
 	"\x12ListLeasesResponse\x12)\n" +
-	"\x06leases\x18\x03 \x03(\v2\x11.databroker.LeaseR\x06leases\"9\n" +
+	"\x06leases\x18\x01 \x03(\v2\x11.databroker.LeaseR\x06leases\"9\n" +
 	"\x13ReleaseLeaseRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"n\n" +

@@ -203,7 +203,7 @@ message AcquireLeaseResponse {
 message ListLeasesRequest {}
 
 message ListLeasesResponse {
-  repeated Lease leases = 3;
+  repeated Lease leases = 1;
 }
 
 message ReleaseLeaseRequest {
