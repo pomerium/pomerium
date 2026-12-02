@@ -311,8 +311,11 @@ func TestTimeouts(t *testing.T) {
 					"terminal": true
 				},
 				{
-					"connectionProperties": {
-						"sourceIp": true
+					"cookie": {
+						"name": "pomerium_affinity",
+						"path": "/",
+						"ttl":  "31536000s",
+						"attributes": [{"name":"Secure"}]
 					},
 					"terminal": true
 				}
@@ -476,8 +479,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -550,8 +556,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -626,8 +635,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -703,8 +715,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -778,8 +793,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -853,8 +871,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -927,8 +948,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1002,8 +1026,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1098,8 +1125,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1194,8 +1224,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1271,8 +1304,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1369,8 +1405,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1471,8 +1510,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1571,8 +1613,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1725,8 +1770,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1801,8 +1849,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1882,8 +1933,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1958,8 +2012,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -2034,8 +2091,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -2115,8 +2175,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}

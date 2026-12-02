@@ -89,7 +89,15 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 							"cluster": "route-5fbd81d8f19363f4",
 							"hashPolicy": [
 								{ "header": { "headerName": "x-pomerium-routing-key" }, "terminal": true },
-								{ "connectionProperties": { "sourceIp": true }, "terminal": true }
+								{
+									"cookie": {
+										"name": "pomerium_affinity",
+										"path": "/",
+										"ttl":  "31536000s",
+										"attributes": [{"name":"Secure"}]
+									},
+									"terminal": true
+								}
 							],
 							"timeout": "3s",
 							"upgradeConfigs": [
@@ -147,7 +155,15 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 							"cluster": "route-5fbd81d8f19363f4",
 							"hashPolicy": [
 								{ "header": { "headerName": "x-pomerium-routing-key" }, "terminal": true },
-								{ "connectionProperties": { "sourceIp": true }, "terminal": true }
+								{
+									"cookie": {
+										"name": "pomerium_affinity",
+										"path": "/",
+										"ttl":  "31536000s",
+										"attributes": [{"name":"Secure"}]
+									},
+									"terminal": true
+								}
 							],
 							"timeout": "3s",
 							"upgradeConfigs": [
