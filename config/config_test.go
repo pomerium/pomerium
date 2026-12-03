@@ -28,9 +28,10 @@ import (
 
 func TestGenerateCatchAllCertificate(t *testing.T) {
 	expected := `-----BEGIN EC PRIVATE KEY-----
-MHcCAQEEILl9Nj1pmMzK/dHZ1yZcF1aPsCL0iqDsyHvIAyr4JNX+oAoGCCqGSM49
-AwEHoUQDQgAEpDspy8qOG7ARSokzfO86qBnuMetrXUWhPoOU68aqr/KlsIW+KvX1
-FiPqTUIoAXth7BiRbJ3gNjNEtdUV1Rtn3w==
+MIGkAgEBBDBnBkNHhQ8v6skjWlyIPmo6DLAkIy+lYas8xqGQlYd7p5A82DQjvB7U
+Me8YULnyJtSgBwYFK4EEACKhZANiAASCm2YHm/NMXZctEOIca3a6mA0givFirQh8
+6SfjnjOFQSL9cpbM4qtqfLELPkMskIOsm4nGynkHQt5Hs7XWzGTniCtwcMSkFDP1
+64EVujkLLfnGUKlhWfsjFDZ6aGQdRh4=
 -----END EC PRIVATE KEY-----
 `
 	cfg := config.New(&config.Options{
