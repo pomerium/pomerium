@@ -3,6 +3,7 @@ package databrokerutil
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -27,6 +28,16 @@ func (err retryableError) Is(target error) bool {
 	return false
 }
 
+var errLeaseLost = errors.New("lease lost")
+
+type LeaseState int32
+
+const (
+	LeaseAcquiring LeaseState = iota
+	LeaseHeldElsewhere
+	LeaseHeld
+)
+
 // A LeaserHandler is a handler for the locker.
 type LeaserHandler interface {
 	GetDataBrokerServiceClient() databrokerpb.DataBrokerServiceClient
@@ -41,6 +52,8 @@ type Leaser struct {
 	handler   LeaserHandler
 	leaseName string
 	ttl       time.Duration
+
+	state atomic.Int32
 }
 
 // NewLeaser creates a new Leaser.
@@ -56,6 +69,10 @@ func NewLeaser(leaseName string, ttl time.Duration, handler LeaserHandler, optio
 // NewLeasers creates a leaser using multiple handler functions
 func NewLeasers(leaseName string, ttl time.Duration, client databrokerpb.DataBrokerServiceClient, handlers ...func(context.Context) error) *Leaser {
 	return NewLeaser(leaseName, ttl, &leaseHandlers{client, handlers})
+}
+
+func (locker *Leaser) State() LeaseState {
+	return LeaseState(locker.state.Load())
 }
 
 // Run acquires the lease and runs the handler. This continues until either:
@@ -98,20 +115,29 @@ func (locker *Leaser) runOnce(ctx context.Context, resetBackoff func()) error {
 	})
 	// if the lease already exists, retry later
 	if status.Code(err) == codes.AlreadyExists {
+		locker.state.Store(int32(LeaseHeldElsewhere))
 		return nil
 	} else if err != nil {
+		locker.state.Store(int32(LeaseAcquiring))
 		log.Ctx(ctx).Error().Err(err).Str("lease-name", locker.leaseName).Msg("leaser: error acquiring lease")
 		return retryableError{err}
 	}
 	resetBackoff()
 	leaseID := res.Id
+	locker.state.Store(int32(LeaseHeld))
 
 	log.Ctx(ctx).Debug().
 		Str("lease-name", locker.leaseName).
 		Str("lease-id", leaseID).
 		Msg("leaser: lease acquired")
 
-	return locker.withLease(ctx, leaseID)
+	err = locker.withLease(ctx, leaseID)
+	if errors.Is(err, errLeaseLost) {
+		locker.state.Store(int32(LeaseHeldElsewhere))
+		return nil
+	}
+	locker.state.Store(int32(LeaseAcquiring))
+	return err
 }
 
 func (locker *Leaser) withLease(ctx context.Context, leaseID string) error {
@@ -151,8 +177,7 @@ func (locker *Leaser) withLease(ctx context.Context, leaseID string) error {
 					Str("lease-name", locker.leaseName).
 					Str("lease-id", leaseID).
 					Msg("leaser: lease lost")
-				// failed to renew lease
-				return nil
+				return errLeaseLost
 			} else if err != nil {
 				log.Ctx(ctx).Error().Err(err).Str("lease-name", locker.leaseName).Msg("leaser: error renewing lease")
 				return retryableError{err}
