@@ -56,11 +56,15 @@ func (g *GRPC) broadcastBatches() {
 	for {
 		select {
 		case <-g.latest.signal:
+		case <-g.shutdownC:
+			return
 		case <-g.ctx.Done():
 			return
 		}
 		select {
 		case <-time.After(g.batchWindow):
+		case <-g.shutdownC:
+			return
 		case <-g.ctx.Done():
 			return
 		}

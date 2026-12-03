@@ -2,6 +2,7 @@ package sink
 
 import (
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -190,81 +191,101 @@ func TestGRPC(t *testing.T) {
 		return msg
 	}
 
-	t.Run("lifecycle", func(t *testing.T) {
-		sink, client := newSink(t, time.Millisecond)
-		stream := connect(t, client)
+	t.Run("protocol ordering", func(t *testing.T) {
+		t.Parallel()
+		// run this in a bubble, so we don't have any heartbeat or batching interfere with expected order
+		synctest.Test(t, func(t *testing.T) {
+			sink, client := newSink(t, time.Millisecond)
+			stream := connect(t, client)
 
-		assert.NotNil(t, recv(t, stream).GetInit())
-		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
+			assert.NotNil(t, recv(t, stream).GetInit())
+			testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
 
-		snap := snapshotOf(
-			starting(healthv2.ServiceControlPlane, "foo"),
-			healthy(healthv2.ServiceControlPlane, "bar"),
-		)
-		sink.Notify(snap)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+			snap := snapshotOf(
+				starting(healthv2.ServiceControlPlane, "foo"),
+				healthy(healthv2.ServiceControlPlane, "bar"),
+			)
+			sink.Notify(snap)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
 
-		snap = snapshotOf(
-			healthy(healthv2.ServiceControlPlane, "foo"),
-			healthy(healthv2.ServiceControlPlane, "bar"),
-		)
-		sink.Notify(snap)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+			snap = snapshotOf(
+				healthy(healthv2.ServiceControlPlane, "foo"),
+				healthy(healthv2.ServiceControlPlane, "bar"),
+			)
+			sink.Notify(snap)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
 
-		snap = snapshotOf(
-			notReady(healthv2.ServiceControlPlane, "foo"),
-			unhealthy(healthv2.ServiceControlPlane, "bar"),
-		)
-		sink.Notify(snap)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
+			snap = snapshotOf(
+				notReady(healthv2.ServiceControlPlane, "foo"),
+				unhealthy(healthv2.ServiceControlPlane, "bar"),
+			)
+			sink.Notify(snap)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream))
 
-		sink.Shutdown(t.Context())
-		assert.NotNil(t, recv(t, stream).GetTerm())
+			sink.Shutdown(t.Context())
+			assert.NotNil(t, recv(t, stream).GetTerm())
+		})
 	})
 
 	t.Run("batching", func(t *testing.T) {
-		sink, client := newSink(t, 100*time.Millisecond)
-		stream := connect(t, client)
+		t.Parallel()
+		// run this in a bubble, so we don't have any heartbeat or batching interfere with expected order
+		synctest.Test(t, func(t *testing.T) {
+			batchWindow := time.Millisecond * 100
+			sink, client := newSink(t, batchWindow)
+			stream := connect(t, client)
 
-		assert.NotNil(t, recv(t, stream).GetInit())
-		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
+			assert.NotNil(t, recv(t, stream).GetInit())
+			testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream))
 
-		sink.Notify(snapshotOf(
-			starting(healthv2.ServiceControlPlane, "foo"),
-		))
-		sink.Notify(snapshotOf(
-			notReady(healthv2.ServiceControlPlane, "foo"),
-		))
-		last := snapshotOf(
-			healthy(healthv2.ServiceControlPlane, "foo"),
-		)
-		sink.Notify(last)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(last), recv(t, stream))
+			sink.Notify(snapshotOf(
+				starting(healthv2.ServiceControlPlane, "foo"),
+			))
+			sink.Notify(snapshotOf(
+				notReady(healthv2.ServiceControlPlane, "foo"),
+			))
+			last := snapshotOf(
+				healthy(healthv2.ServiceControlPlane, "foo"),
+			)
+			sink.Notify(last)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(last), recv(t, stream))
+
+			sink.Shutdown(t.Context())
+			assert.NotNil(t, recv(t, stream).GetTerm())
+		})
 	})
 
 	t.Run("subscribers", func(t *testing.T) {
-		sink, client := newSink(t, time.Millisecond)
-		first := connect(t, client)
+		t.Parallel()
+		// run this in a bubble, so we don't have any heartbeat or batching interfere with expected order
+		synctest.Test(t, func(t *testing.T) {
+			sink, client := newSink(t, time.Millisecond)
+			stream1 := connect(t, client)
 
-		assert.NotNil(t, recv(t, first).GetInit())
-		testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, first))
+			assert.NotNil(t, recv(t, stream1).GetInit())
+			testutil.AssertProtoEqual(t, snapshotToPbV2(healthv2.Snapshot{}), recv(t, stream1))
 
-		snap := snapshotOf(
-			healthy(healthv2.ServiceControlPlane, "foo"),
-		)
-		sink.Notify(snap)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, first))
+			snap := snapshotOf(
+				healthy(healthv2.ServiceControlPlane, "foo"),
+			)
+			sink.Notify(snap)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream1))
 
-		second := connect(t, client)
-		assert.NotNil(t, recv(t, second).GetInit())
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, second))
+			stream2 := connect(t, client)
+			assert.NotNil(t, recv(t, stream2).GetInit())
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream2))
 
-		snap = snapshotOf(
-			unhealthy(healthv2.ServiceControlPlane, "foo"),
-		)
-		sink.Notify(snap)
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, first))
-		testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, second))
+			snap = snapshotOf(
+				unhealthy(healthv2.ServiceControlPlane, "foo"),
+			)
+			sink.Notify(snap)
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream1))
+			testutil.AssertProtoEqual(t, snapshotToPbV2(snap), recv(t, stream2))
+
+			sink.Shutdown(t.Context())
+			assert.NotNil(t, recv(t, stream1).GetTerm())
+			assert.NotNil(t, recv(t, stream2).GetTerm())
+		})
 	})
 }
 
