@@ -57,36 +57,59 @@ func RelabelTextStream(dst io.Writer, src io.Reader, addLabels map[string]string
 			continue
 		}
 
-		spaceIdx := bytes.IndexByte(line, ' ')
-		if spaceIdx == -1 {
+		firstSpaceIdx := bytes.IndexByte(line, ' ')
+		openBraceIdx := bytes.IndexByte(line, '{')
+
+		if openBraceIdx == -1 || (firstSpaceIdx != -1 && firstSpaceIdx < openBraceIdx) {
+			if firstSpaceIdx == -1 {
+				if _, err := dst.Write(line); err != nil {
+					return err
+				}
+				continue
+			}
+			metricName := line[:firstSpaceIdx]
+			value := line[firstSpaceIdx:]
+			if err := writeMulti(dst, metricName, []byte("{"), addedLabels, []byte("}"), value); err != nil {
+				return err
+			}
+			continue
+		}
+
+		closeBraceIdx := -1
+		inQuotes := false
+		escaped := false
+		for i := openBraceIdx + 1; i < len(line); i++ {
+			ch := line[i]
+			if escaped {
+				escaped = false
+				continue
+			}
+			if inQuotes {
+				if ch == '\\' {
+					escaped = true
+				} else if ch == '"' {
+					inQuotes = false
+				}
+				continue
+			}
+			if ch == '"' {
+				inQuotes = true
+			} else if ch == '}' {
+				closeBraceIdx = i
+				break
+			}
+		}
+
+		if closeBraceIdx == -1 || closeBraceIdx <= openBraceIdx || closeBraceIdx+1 >= len(line) || line[closeBraceIdx+1] != ' ' {
 			if _, err := dst.Write(line); err != nil {
 				return err
 			}
 			continue
 		}
 
-		metricWithLabels := line[:spaceIdx]
-		value := line[spaceIdx:]
-
-		openBraceIdx := bytes.IndexByte(metricWithLabels, '{')
-		if openBraceIdx == -1 { // no labels
-			if err := writeMulti(dst, metricWithLabels, []byte("{"), addedLabels, []byte("}"), value); err != nil {
-				return err
-			}
-			continue
-		}
-
-		metricName := metricWithLabels[:openBraceIdx]
-
-		closeBraceIdx := bytes.LastIndexByte(metricWithLabels, '}')
-		if closeBraceIdx == -1 || closeBraceIdx <= openBraceIdx {
-			if _, err := dst.Write(line); err != nil {
-				return err
-			}
-			continue
-		}
-
-		existingLabels := metricWithLabels[openBraceIdx+1 : closeBraceIdx]
+		metricName := line[:openBraceIdx]
+		existingLabels := line[openBraceIdx+1 : closeBraceIdx]
+		value := line[closeBraceIdx+1:]
 
 		if len(existingLabels) > 0 {
 			if err := writeMulti(dst, metricName, []byte("{"), existingLabels, []byte(","), addedLabels, []byte("}"), value); err != nil {
