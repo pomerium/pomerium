@@ -31,6 +31,7 @@ var (
 		"X25519",
 		"P-256",
 		"P-384",
+		"P-521",
 		"MLKEM1024",
 	}
 	tlsDownstreamParams = &envoy_extensions_transport_sockets_tls_v3.TlsParameters{
