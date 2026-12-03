@@ -302,9 +302,9 @@ func TestSystemdWatchdog(t *testing.T) {
 			"STOPPING=1",
 			"STATUS=",
 			"WATCHDOG=1",
-			"EXTEND_TIMEOUT_USEC=1000",
+			"EXTEND_TIMEOUT_USEC=1000000",
 			"WATCHDOG=1",
-			"EXTEND_TIMEOUT_USEC=1000",
+			"EXTEND_TIMEOUT_USEC=1000000",
 		), wc.read())
 
 		sink.Notify(healthv2.Snapshot{Results: []healthv2.EvalStatus{{
@@ -321,9 +321,9 @@ func TestSystemdWatchdog(t *testing.T) {
 			"STOPPING=1",
 			"STATUS=",
 			"WATCHDOG=1",
-			"EXTEND_TIMEOUT_USEC=1000",
+			"EXTEND_TIMEOUT_USEC=1000000",
 			"WATCHDOG=1",
-			"EXTEND_TIMEOUT_USEC=1000",
+			"EXTEND_TIMEOUT_USEC=1000000",
 			"STATUS=Error: ControlPlane/envoy: graceful drain failed",
 			"WATCHDOG=1",
 			"WATCHDOG=1",

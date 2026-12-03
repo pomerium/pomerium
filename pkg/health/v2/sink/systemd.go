@@ -24,14 +24,15 @@ const (
 	sdNotifyStatusMaxLen = 80
 )
 
-// TODO : bad comments
 type SystemdOptions struct {
-	// configures the interval at which WATHCDOG=1 is expected to be sent to systemd
+	// This field should use WATCHDOG_USEC.
 	WatchdogInterval time.Duration
-	// configures the allowed amount of time for STOPPING=1 one to complete in systemd
+
+	// How long after STOPPING=1 the sink can keep sending EXTEND_TIMEOUT_USEC. Default 10mins to match Envoy.
 	StopGracePeriod time.Duration
 
-	// configures how often to check whether the graceful shutdown is progressing cleanly.
+	// Interval between EXTEND_TIMEOUT_USEC messages and the extension of time setn.
+	// Only sent while graceful shutdown is progressing cleanly. Default 30s.
 	StopExtendProbe time.Duration
 }
 
@@ -205,7 +206,7 @@ func (s *Systemd) runGracefulShutdownHook() {
 			// with the Ubuntu defaults & our defaults, this would tolerate ~3 unhealthy probes during graceful
 			// shutdown which feels reasonable.
 			if snap.Healthy() {
-				_ = s.send(fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", interval.Milliseconds()))
+				_ = s.send(fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", interval.Microseconds()))
 			}
 		}
 	}
