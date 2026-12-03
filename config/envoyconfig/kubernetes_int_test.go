@@ -15,11 +15,6 @@ import (
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
 )
 
-// TestKubernetesImpersonationHeaders verifies, end to end through Envoy, the
-// headers a Kubernetes route (kubernetes_service_account_token) presents to
-// the upstream API server. Kubernetes takes each Impersonate-Group header as a
-// single group name (https://github.com/kubernetes/kubernetes/issues/82468),
-// so groups must arrive as separate headers, not one comma-joined value.
 func TestKubernetesImpersonationHeaders(t *testing.T) {
 	const saToken = "KUBERNETES-SERVICE-ACCOUNT-TOKEN"
 
