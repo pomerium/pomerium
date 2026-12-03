@@ -420,6 +420,35 @@ func TestAuthorize_okResponse(t *testing.T) {
 	}
 }
 
+func TestAuthorize_okResponseImpersonateHeaders(t *testing.T) {
+	t.Parallel()
+
+	a := &Authorize{}
+	headers := http.Header{
+		"Authorization":     {"Bearer TOKEN"},
+		"Impersonate-User":  {"user@example.com"},
+		"Impersonate-Group": {"eng,ops", "dev"},
+	}
+	got := a.okResponse(nil, headers, nil)
+
+	// the impersonation headers are sent in dynamic metadata for a lua filter
+	// to add to the request
+	testutil.AssertProtoJSONEqual(t, `{
+		"headers": [
+			{"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD", "header": {"key": "Authorization", "value": "Bearer TOKEN"}}
+		]
+	}`, got.GetOkResponse())
+	testutil.AssertProtoJSONEqual(t, `{
+		"pomerium_impersonate_user": "user@example.com",
+		"pomerium_impersonate_groups": ["eng,ops", "dev"]
+	}`, got.GetDynamicMetadata())
+	assert.Equal(t, http.Header{
+		"Authorization":     {"Bearer TOKEN"},
+		"Impersonate-User":  {"user@example.com"},
+		"Impersonate-Group": {"eng,ops", "dev"},
+	}, headers, "the caller's headers should not be modified")
+}
+
 func TestAuthorize_deniedResponse(t *testing.T) {
 	t.Parallel()
 

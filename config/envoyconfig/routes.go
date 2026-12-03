@@ -369,19 +369,6 @@ func (b *Builder) buildRouteForPolicyAndMatch(
 		}
 	}
 
-	if policy.IsForKubernetes() {
-		for _, hdr := range b.reproxy.GetPolicyIDHeaders(routeID) {
-			route.RequestHeadersToAdd = append(route.RequestHeadersToAdd,
-				&envoy_config_core_v3.HeaderValueOption{
-					Header: &envoy_config_core_v3.HeaderValue{
-						Key:   hdr[0],
-						Value: hdr[1],
-					},
-					AppendAction: envoy_config_core_v3.HeaderValueOption_OVERWRITE_IF_EXISTS_OR_ADD,
-				})
-		}
-	}
-
 	route.Metadata.FilterMetadata = map[string]*structpb.Struct{
 		"envoy.filters.http.lua": {Fields: luaMetadata},
 	}
@@ -439,10 +426,6 @@ func (b *Builder) buildPolicyRouteRedirectAction(r *config.PolicyRedirect) (*env
 
 func (b *Builder) buildPolicyRouteRouteAction(options *config.Options, policy *config.Policy) (*envoy_config_route_v3.RouteAction, error) {
 	clusterName := GetClusterID(policy)
-	// kubernetes requests are sent to the http control plane to be reproxied
-	if policy.IsForKubernetes() {
-		clusterName = httpCluster
-	}
 	routeTimeout := getRouteTimeout(options, policy)
 	idleTimeout := getRouteIdleTimeout(options, policy)
 	maxStreamDuration := getRouteMaxStreamDuration(options, policy)
@@ -601,12 +584,6 @@ func getRequestHeadersToRemove(options *config.Options, policy *config.Policy) [
 			requestHeadersToRemove = append(requestHeadersToRemove, headerName)
 		}
 	}
-	// remove these headers to prevent a user from re-proxying requests through the control plane
-	requestHeadersToRemove = append(
-		requestHeadersToRemove,
-		httputil.HeaderPomeriumReproxyPolicy,
-		httputil.HeaderPomeriumReproxyPolicyHMAC,
-	)
 	return requestHeadersToRemove
 }
 

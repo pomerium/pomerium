@@ -137,11 +137,10 @@ func (e *headersEvaluatorEvaluation) fillKubernetesHeaders(ctx context.Context) 
 	e.response.Headers.Add("Authorization", "Bearer "+token)
 	impersonateUser := e.getJWTPayloadEmail(ctx)
 	if impersonateUser != "" {
-		e.response.Headers.Add("Impersonate-User", impersonateUser)
+		e.response.Headers.Add(httputil.HeaderImpersonateUser, impersonateUser)
 	}
-	impersonateGroups := e.getJWTPayloadGroups(ctx)
-	if len(impersonateGroups) > 0 {
-		e.response.Headers.Add("Impersonate-Group", strings.Join(impersonateGroups, ","))
+	for _, group := range e.getJWTPayloadGroups(ctx) {
+		e.response.Headers.Add(httputil.HeaderImpersonateGroup, group)
 	}
 }
 

@@ -383,7 +383,7 @@ func TestHeadersEvaluator(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer TOKEN", output.Headers.Get("Authorization"))
 		assert.Equal(t, "u1@example.com", output.Headers.Get("Impersonate-User"))
-		assert.Equal(t, "g1,g2,g3,GROUP1,GROUP2", output.Headers.Get("Impersonate-Group"))
+		assert.Equal(t, []string{"g1", "g2", "g3", "GROUP1", "GROUP2"}, output.Headers.Values("Impersonate-Group"))
 	})
 
 	t.Run("routing key", func(t *testing.T) {

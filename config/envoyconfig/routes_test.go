@@ -15,7 +15,6 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
-	"github.com/pomerium/pomerium/internal/httputil/reproxy"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/nullable"
@@ -435,7 +434,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 		8: "9572416118952349043",
 	}
 
-	b := &Builder{filemgr: filemgr.NewManager(), reproxy: reproxy.New()}
+	b := &Builder{filemgr: filemgr.NewManager()}
 	routes, err := b.buildRoutesForPoliciesWithHost(config.New(&config.Options{
 		CookieName:             "pomerium",
 		DefaultUpstreamTimeout: time.Second * 3,
@@ -488,10 +487,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -563,10 +558,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -638,10 +629,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -715,10 +702,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -791,9 +774,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 					]
 				},
 				"requestHeadersToRemove": [
-					"HEADER-KEY",
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
+					"HEADER-KEY"
 				],
 				"responseHeadersToAdd": [
 					{
@@ -865,10 +846,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -940,10 +917,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1015,10 +988,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1110,10 +1079,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							{ "enabled": false, "upgradeType": "spdy/3.1"}
 						]
 					},
-					"requestHeadersToRemove": [
-						"x-pomerium-reproxy-policy",
-						"x-pomerium-reproxy-policy-hmac"
-					],
 					"responseHeadersToAdd": [
 						{
 							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1208,10 +1173,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect", "connectConfig": {} }
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1285,10 +1246,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect" }
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1383,10 +1340,6 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect-udp", "connectConfig": {} }
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1486,9 +1439,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 					"requestHeadersToRemove": [
 						"x-pomerium-jwt-assertion",
 						"x-pomerium-jwt-assertion-for",
-						"x-email",
-						"x-pomerium-reproxy-policy",
-						"x-pomerium-reproxy-policy-hmac"
+						"x-email"
 					],
 					"responseHeadersToAdd": [
 						{
@@ -1562,7 +1513,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 					"route": {
 						"appendXForwardedHost": true,
 						"autoHostRewrite": true,
-						"cluster": "pomerium-control-plane-http",
+						"cluster": "policy-14",
 						"hashPolicy": [
 							{
 								"header": {
@@ -1584,27 +1535,9 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							{ "enabled": true, "upgradeType": "spdy/3.1"}
 						]
 					},
-					"requestHeadersToAdd": [
-						{
-							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
-							"header": {
-								"key": "x-pomerium-reproxy-policy",
-								"value": "a81e6b1e66c1e2cd"
-							}
-						},
-						{
-							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
-							"header": {
-								"key": "x-pomerium-reproxy-policy-hmac",
-								"value": "0EisedpElEUeBI5OPTVcMtza+Yyju2lsbSoBya2jBJ0="
-							}
-						}
-					],
 					"requestHeadersToRemove": [
 						"x-pomerium-jwt-assertion",
-						"x-pomerium-jwt-assertion-for",
-						"x-pomerium-reproxy-policy",
-						"x-pomerium-reproxy-policy-hmac"
+						"x-pomerium-jwt-assertion-for"
 					],
 					"responseHeadersToAdd": [
 						{
@@ -1737,10 +1670,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1813,10 +1742,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1894,10 +1819,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1970,10 +1891,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -2046,10 +1963,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -2127,10 +2040,6 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
-				"requestHeadersToRemove": [
-					"x-pomerium-reproxy-policy",
-					"x-pomerium-reproxy-policy-hmac"
-				],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -2549,7 +2458,7 @@ func Test_setHostRewriteOptions(t *testing.T) {
 func Test_statefulSessionFilterEnabledForConsoleRoutes(t *testing.T) {
 	t.Parallel()
 
-	b := &Builder{filemgr: filemgr.NewManager(), reproxy: reproxy.New()}
+	b := &Builder{filemgr: filemgr.NewManager()}
 	t.Run("audiences not set", func(t *testing.T) {
 		routes, err := b.buildRoutesForPoliciesWithHost(config.New(&config.Options{
 			CookieName:             "pomerium",

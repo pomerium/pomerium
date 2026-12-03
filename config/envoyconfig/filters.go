@@ -123,7 +123,13 @@ func HTTPRouterFilter() *envoy_extensions_filters_network_http_connection_manage
 }
 
 const (
-	UseFilterChainMetadataKey          = "com.pomerium.use_filter_chain"
+	UseFilterChainMetadataKey = "com.pomerium.use_filter_chain"
+	// ImpersonateUserMetadataKey is the ext_authz dynamic metadata key for the
+	// Kubernetes user to send in the Impersonate-User header.
+	ImpersonateUserMetadataKey = "pomerium_impersonate_user"
+	// ImpersonateGroupsMetadataKey is the ext_authz dynamic metadata key for the
+	// list of Kubernetes groups to send as separate Impersonate-Group headers.
+	ImpersonateGroupsMetadataKey       = "pomerium_impersonate_groups"
 	CompositeFilterChainUpstreamTunnel = "upstream_tunnel"
 	CompositeFilterChainConsole        = "console"
 	CompositeFilterChainMCP            = "mcp"

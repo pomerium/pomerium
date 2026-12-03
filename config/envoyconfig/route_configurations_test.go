@@ -35,7 +35,7 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 			},
 		},
 	})
-	b := New("connect", "grpc", "http", "debug", "metrics", filemgr.NewManager(), nil, true)
+	b := New("connect", "grpc", "http", "debug", "metrics", filemgr.NewManager(), true)
 	routeConfiguration, err := b.buildMainRouteConfiguration(ctx, cfg)
 	assert.NoError(t, err)
 	testutil.AssertProtoJSONEqual(t, `{
@@ -75,9 +75,7 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 						},
 						"requestHeadersToRemove": [
 							"x-pomerium-jwt-assertion",
-							"x-pomerium-jwt-assertion-for",
-							"x-pomerium-reproxy-policy",
-							"x-pomerium-reproxy-policy-hmac"
+							"x-pomerium-jwt-assertion-for"
 						],
 						"responseHeadersToAdd": [
 							{ "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD", "header": { "key": "X-Frame-Options", "value": "SAMEORIGIN" } },
@@ -133,9 +131,7 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 						},
 						"requestHeadersToRemove": [
 							"x-pomerium-jwt-assertion",
-							"x-pomerium-jwt-assertion-for",
-							"x-pomerium-reproxy-policy",
-							"x-pomerium-reproxy-policy-hmac"
+							"x-pomerium-jwt-assertion-for"
 						],
 						"responseHeadersToAdd": [
 							{ "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD", "header": { "key": "X-Frame-Options", "value": "SAMEORIGIN" } },

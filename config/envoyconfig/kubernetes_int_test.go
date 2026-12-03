@@ -36,7 +36,7 @@ func TestKubernetesImpersonationHeaders(t *testing.T) {
 	up := upstreams.HTTP(nil, upstreams.WithDisplayName("KubernetesAPI"))
 	up.Handle("/", func(w http.ResponseWriter, r *http.Request) {
 		out := make(map[string][]string)
-		for _, k := range []string{"Authorization", "Impersonate-User", "Impersonate-Group"} {
+		for _, k := range []string{"Authorization", "Impersonate-User", "Impersonate-Group", "Impersonate-Extra-Scopes"} {
 			if vs := r.Header.Values(k); len(vs) > 0 {
 				out[k] = vs
 			}
@@ -60,9 +60,9 @@ func TestKubernetesImpersonationHeaders(t *testing.T) {
 	env.Start()
 	snippets.WaitStartupComplete(env)
 
-	get := func(t *testing.T, r testenv.Route, email string) map[string][]string {
+	get := func(t *testing.T, r testenv.Route, email string, opts ...upstreams.RequestOption) map[string][]string {
 		t.Helper()
-		resp, err := up.Get(r, upstreams.AuthenticateAs(email))
+		resp, err := up.Get(r, append([]upstreams.RequestOption{upstreams.AuthenticateAs(email)}, opts...)...)
 		require.NoError(t, err)
 		defer resp.Body.Close()
 		require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -85,5 +85,17 @@ func TestKubernetesImpersonationHeaders(t *testing.T) {
 			"Impersonate-User":  {"comma@example.com"},
 			"Impersonate-Group": {"eng,ops", "dev"},
 		}, get(t, commaRoute, "comma@example.com"))
+	})
+
+	t.Run("client impersonation headers are replaced", func(t *testing.T) {
+		assert.Equal(t, map[string][]string{
+			"Authorization":     {"Bearer " + saToken},
+			"Impersonate-User":  {"user@example.com"},
+			"Impersonate-Group": {"group1", "group2"},
+		}, get(t, route, "user@example.com", upstreams.Headers(map[string]string{
+			"Impersonate-User":         "admin@example.com",
+			"Impersonate-Group":        "system:masters",
+			"Impersonate-Extra-Scopes": "everything",
+		})))
 	})
 }
