@@ -115,6 +115,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
@@ -147,6 +148,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
@@ -188,6 +190,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
@@ -232,6 +235,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
@@ -377,6 +381,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
@@ -410,6 +415,7 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"X25519",
 						"P-256",
 						"P-384",
+						"P-521",
 						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
