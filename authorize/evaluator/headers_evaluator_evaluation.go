@@ -134,11 +134,16 @@ func (e *headersEvaluatorEvaluation) fillKubernetesHeaders(ctx context.Context) 
 		return
 	}
 
-	e.response.Headers.Add("Authorization", "Bearer "+token)
+	// Without a user to impersonate, Kubernetes would run the request as the
+	// service account itself, so no credentials are sent at all.
 	impersonateUser := e.getJWTPayloadEmail(ctx)
-	if impersonateUser != "" {
-		e.response.Headers.Add(httputil.HeaderImpersonateUser, impersonateUser)
+	if impersonateUser == "" {
+		e.response.HeadersToRemove = append(e.response.HeadersToRemove, httputil.HeaderAuthorization)
+		return
 	}
+
+	e.response.Headers.Add(httputil.HeaderAuthorization, "Bearer "+token)
+	e.response.Headers.Add(httputil.HeaderImpersonateUser, impersonateUser)
 	for _, group := range e.getJWTPayloadGroups(ctx) {
 		e.response.Headers.Add(httputil.HeaderImpersonateGroup, group)
 	}

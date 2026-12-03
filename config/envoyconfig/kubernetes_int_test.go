@@ -55,6 +55,12 @@ func TestKubernetesImpersonationHeaders(t *testing.T) {
 	}
 	route := newRoute("kubernetes")
 	commaRoute := newRoute("kubernetes-comma")
+	publicRoute := up.Route().
+		From(env.SubdomainURL("kubernetes-public")).
+		Policy(func(p *config.Policy) {
+			p.AllowPublicUnauthenticatedAccess = true
+			p.KubernetesServiceAccountToken = saToken
+		})
 	env.AddUpstream(up)
 
 	env.Start()
@@ -97,5 +103,19 @@ func TestKubernetesImpersonationHeaders(t *testing.T) {
 			"Impersonate-Group":        "system:masters",
 			"Impersonate-Extra-Scopes": "everything",
 		})))
+	})
+
+	// Without a user to impersonate, Kubernetes would run the request as the
+	// service account itself, so no credentials may be sent.
+	t.Run("no authorization without a user", func(t *testing.T) {
+		resp, err := up.Get(publicRoute, upstreams.Headers(map[string]string{
+			"Authorization": "Bearer client-token",
+		}))
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		var got map[string][]string
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&got))
+		assert.Empty(t, got)
 	})
 }

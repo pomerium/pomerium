@@ -386,6 +386,31 @@ func TestHeadersEvaluator(t *testing.T) {
 		assert.Equal(t, []string{"g1", "g2", "g3", "GROUP1", "GROUP2"}, output.Headers.Values("Impersonate-Group"))
 	})
 
+	t.Run("kubernetes without email", func(t *testing.T) {
+		t.Parallel()
+
+		output, err := eval(t,
+			[]protoreflect.ProtoMessage{
+				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1"},
+				newDirectoryUserRecord(directory.User{
+					ID:       "u1",
+					GroupIDs: []string{"g1"},
+				}),
+			},
+			&Request{
+				Policy: &config.Policy{
+					KubernetesServiceAccountToken: "TOKEN",
+				},
+				Session: RequestSession{ID: "s1"},
+			})
+		require.NoError(t, err)
+		assert.Empty(t, output.Headers.Values("Authorization"))
+		assert.Empty(t, output.Headers.Values("Impersonate-User"))
+		assert.Empty(t, output.Headers.Values("Impersonate-Group"))
+		assert.Contains(t, output.HeadersToRemove, "Authorization")
+	})
+
 	t.Run("routing key", func(t *testing.T) {
 		t.Parallel()
 
@@ -890,6 +915,7 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 
 			ctx := storage.WithQuerier(t.Context(), storage.NewStaticQuerier(
 				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1", Email: "u1@example.com"},
 			))
 			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
 				IsInternal:        tc.internal,
