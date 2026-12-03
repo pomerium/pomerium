@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/internal/testutil"
+	"github.com/pomerium/pomerium/pkg/cryptutil"
 	healthpb "github.com/pomerium/pomerium/pkg/grpc/health"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
@@ -165,7 +166,8 @@ func TestSnapshotToPb(t *testing.T) {
 func TestGRPC(t *testing.T) {
 	t.Parallel()
 
-	sharedKey := func() []byte { return []byte("key") }
+	key := cryptutil.NewKey()
+	sharedKey := func() []byte { return key }
 
 	newSink := func(t *testing.T, batchWindow time.Duration) (*GRPC, healthpb.HealthNotifierV2Client) {
 		sink := NewGRPC(batchWindow, sharedKey)
@@ -269,12 +271,11 @@ func TestGRPC(t *testing.T) {
 func TestGRPCSecure(t *testing.T) {
 	t.Parallel()
 
-	sink := NewGRPC(time.Millisecond, func() []byte {
-		return []byte("key")
-	})
+	key, wrong := cryptutil.NewKey(), cryptutil.NewKey()
+	sink := NewGRPC(time.Millisecond, func() []byte { return key })
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 		healthpb.RegisterHealthNotifierV2Server(s, sink)
-	}, grpc.WithStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte { return []byte("wrong") })))
+	}, grpc.WithStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte { return wrong })))
 
 	stream, err := healthpb.NewHealthNotifierV2Client(cc).SyncHealthV2(t.Context(), &healthpb.HealthStreamRequestV2{})
 	require.NoError(t, err)
