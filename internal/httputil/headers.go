@@ -12,11 +12,9 @@ const (
 
 // Standard headers
 const (
-	HeaderAuthorization    = "Authorization"
-	HeaderReferrer         = "Referer"
-	HeaderImpersonateGroup = "Impersonate-Group"
-	HeaderImpersonateUser  = "Impersonate-User"
-	HeaderUpgrade          = "Upgrade"
+	HeaderAuthorization = "Authorization"
+	HeaderReferrer      = "Referer"
+	HeaderUpgrade       = "Upgrade"
 )
 
 // Pomerium headers contain information added to a request.

@@ -25,6 +25,7 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -382,8 +383,10 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer TOKEN", output.Headers.Get("Authorization"))
-		assert.Equal(t, "u1@example.com", output.Headers.Get("Impersonate-User"))
-		assert.Equal(t, []string{"g1", "g2", "g3", "GROUP1", "GROUP2"}, output.Headers.Values("Impersonate-Group"))
+		testutil.AssertProtoJSONEqual(t, `{
+			"pomerium_impersonate_user": "u1@example.com",
+			"pomerium_impersonate_groups": ["g1", "g2", "g3", "GROUP1", "GROUP2"]
+		}`, &structpb.Struct{Fields: output.DynamicMetadata})
 	})
 
 	t.Run("kubernetes without email", func(t *testing.T) {
@@ -406,8 +409,7 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Empty(t, output.Headers.Values("Authorization"))
-		assert.Empty(t, output.Headers.Values("Impersonate-User"))
-		assert.Empty(t, output.Headers.Values("Impersonate-Group"))
+		assert.Empty(t, output.DynamicMetadata)
 		assert.Contains(t, output.HeadersToRemove, "Authorization")
 	})
 

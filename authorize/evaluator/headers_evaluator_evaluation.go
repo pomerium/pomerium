@@ -21,6 +21,7 @@ import (
 
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/headertemplate"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
@@ -143,10 +144,24 @@ func (e *headersEvaluatorEvaluation) fillKubernetesHeaders(ctx context.Context) 
 	}
 
 	e.response.Headers.Add(httputil.HeaderAuthorization, "Bearer "+token)
-	e.response.Headers.Add(httputil.HeaderImpersonateUser, impersonateUser)
-	for _, group := range e.getJWTPayloadGroups(ctx) {
-		e.response.Headers.Add(httputil.HeaderImpersonateGroup, group)
+
+	// user and groups are passed as metadata rather than set directly as headers
+	// so that we can send multiple headers with the same name (when set directly
+	// they would be sent comma-joined, which kubernetes treats a single value)
+	groups := e.getJWTPayloadGroups(ctx)
+	groupValues := make([]*structpb.Value, len(groups))
+	for i, group := range groups {
+		groupValues[i] = structpb.NewStringValue(group)
 	}
+	e.setDynamicMetadata(envoyconfig.ImpersonateUserMetadataKey, structpb.NewStringValue(impersonateUser))
+	e.setDynamicMetadata(envoyconfig.ImpersonateGroupsMetadataKey, structpb.NewListValue(&structpb.ListValue{Values: groupValues}))
+}
+
+func (e *headersEvaluatorEvaluation) setDynamicMetadata(key string, value *structpb.Value) {
+	if e.response.DynamicMetadata == nil {
+		e.response.DynamicMetadata = make(map[string]*structpb.Value)
+	}
+	e.response.DynamicMetadata[key] = value
 }
 
 func (e *headersEvaluatorEvaluation) fillGoogleCloudServerlessHeaders(ctx context.Context) {

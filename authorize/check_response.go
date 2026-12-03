@@ -25,7 +25,6 @@ import (
 	"github.com/pomerium/pomerium/authorize/checkrequest"
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/config"
-	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
@@ -82,7 +81,7 @@ func (a *Authorize) handleResultAllowed(
 	request *evaluator.Request,
 	result *evaluator.Result,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
-	return a.okResponse(request, result.Headers, result.HeadersToRemove), nil
+	return a.okResponse(request, result), nil
 }
 
 func (a *Authorize) handleResultDenied(
@@ -130,15 +129,13 @@ func invalidClientCertReason(reasons criteria.Reasons) bool {
 		reasons.Has(criteria.ReasonInvalidClientCertificate)
 }
 
-func (a *Authorize) okResponse(request *evaluator.Request, headersToSet http.Header, headersToRemove []string) *envoy_service_auth_v3.CheckResponse {
-	headersToSet, impersonateMetadata := extractImpersonateHeaders(headersToSet)
-
+func (a *Authorize) okResponse(request *evaluator.Request, result *evaluator.Result) *envoy_service_auth_v3.CheckResponse {
 	resp := &envoy_service_auth_v3.CheckResponse{
 		Status: &status.Status{Code: int32(codes.OK), Message: "OK"},
 		HttpResponse: &envoy_service_auth_v3.CheckResponse_OkResponse{
 			OkResponse: &envoy_service_auth_v3.OkHttpResponse{
-				Headers:         toEnvoyHeaders(headersToSet),
-				HeadersToRemove: headersToRemove,
+				Headers:         toEnvoyHeaders(result.Headers),
+				HeadersToRemove: result.HeadersToRemove,
 			},
 		},
 	}
@@ -149,44 +146,14 @@ func (a *Authorize) okResponse(request *evaluator.Request, headersToSet http.Hea
 		log.Debug().Msg("authorize: set route context metadata for MCP route")
 	}
 
-	if len(impersonateMetadata) > 0 {
+	if len(result.DynamicMetadata) > 0 {
 		if resp.DynamicMetadata == nil {
 			resp.DynamicMetadata = &structpb.Struct{Fields: map[string]*structpb.Value{}}
 		}
-		maps.Copy(resp.DynamicMetadata.Fields, impersonateMetadata)
+		maps.Copy(resp.DynamicMetadata.Fields, result.DynamicMetadata)
 	}
 
 	return resp
-}
-
-// extractImpersonateHeaders removes the Kubernetes impersonation headers from
-// headers and returns them as ext_authz dynamic metadata, for a lua filter to
-// add to the request. Kubernetes treats each Impersonate-Group header as a
-// single group name, but ext_authz can only join repeated headers with commas,
-// so the lua filter adds each group as a separate header.
-func extractImpersonateHeaders(headers http.Header) (http.Header, map[string]*structpb.Value) {
-	users := headers.Values(httputil.HeaderImpersonateUser)
-	groups := headers.Values(httputil.HeaderImpersonateGroup)
-	if len(users) == 0 && len(groups) == 0 {
-		return headers, nil
-	}
-
-	metadata := make(map[string]*structpb.Value)
-	if len(users) > 0 {
-		metadata[envoyconfig.ImpersonateUserMetadataKey] = structpb.NewStringValue(users[0])
-	}
-	if len(groups) > 0 {
-		values := make([]*structpb.Value, len(groups))
-		for i, group := range groups {
-			values[i] = structpb.NewStringValue(group)
-		}
-		metadata[envoyconfig.ImpersonateGroupsMetadataKey] = structpb.NewListValue(&structpb.ListValue{Values: values})
-	}
-
-	headers = headers.Clone()
-	headers.Del(httputil.HeaderImpersonateUser)
-	headers.Del(httputil.HeaderImpersonateGroup)
-	return headers, metadata
 }
 
 func deniedResponseForMCP(
@@ -376,7 +343,7 @@ func (a *Authorize) requireWebAuthnResponse(
 	// If we're already on a webauthn route, return OK.
 	// https://github.com/pomerium/pomerium-console/issues/3210
 	if checkRequestURL.Path == endpoints.PathPomeriumWebAuthn || checkRequestURL.Path == endpoints.PathPomeriumDeviceEnrolled {
-		return a.okResponse(request, result.Headers, result.HeadersToRemove), nil
+		return a.okResponse(request, result), nil
 	}
 
 	if !ShouldRedirect(a.currentConfig.Load(), in, request) {
