@@ -155,6 +155,7 @@ func (b *Builder) buildMainHTTPConnectionManagerFilter(
 		ExtAuthzFilter(getGrpcClientTimeout(cfg)),
 		CompositeFilter(cfg),
 		LuaFilter(luascripts.ExtAuthzSetCookie),
+		LuaFilter(luascripts.SetImpersonateHeaders),
 		LuaFilter(luascripts.CleanUpstream),
 		LuaFilter(luascripts.RewriteHeaders),
 		LuaFilter(luascripts.LocalReplyType),

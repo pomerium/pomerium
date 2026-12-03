@@ -164,6 +164,7 @@ type Result struct {
 	Deny                RuleResult
 	Headers             http.Header
 	HeadersToRemove     []string
+	DynamicMetadata     map[string]*structpb.Value
 	Traces              []contextutil.PolicyEvaluationTrace
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
@@ -340,6 +341,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 		Deny:                policyOutput.Deny,
 		Headers:             headersOutput.Headers,
 		HeadersToRemove:     headersOutput.HeadersToRemove,
+		DynamicMetadata:     headersOutput.DynamicMetadata,
 		Traces:              policyOutput.Traces,
 		AdditionalLogFields: headersOutput.AdditionalLogFields,
 	}
