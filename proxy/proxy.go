@@ -182,7 +182,7 @@ func (p *Proxy) querierMiddleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		ctx = storage.WithQuerier(ctx, storage.NewCachingQuerier(
-			storage.NewQuerier(p.state.Load().dataBrokerClient),
+			storage.NewQuerier(p.state.Load().dataBrokerClientConnection),
 			storage.GlobalCache,
 		))
 		r = r.WithContext(ctx)

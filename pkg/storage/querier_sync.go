@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 type syncQuerier struct {
@@ -31,6 +33,10 @@ type syncQuerier struct {
 	latestRecordVersion  uint64
 
 	done chan struct{}
+
+	running           atomic.Bool
+	readiness         atomic.Bool
+	shutdownRequested atomic.Bool
 }
 
 // NewSyncQuerier creates a new Querier backed by an in-memory record collection
@@ -111,6 +117,8 @@ func (q *syncQuerier) reset() {
 
 func (q *syncQuerier) run(ctx context.Context) {
 	defer close(q.done)
+	q.running.Store(true)
+	defer q.running.Store(false)
 	bo := backoff.WithContext(backoff.NewExponentialBackOff(backoff.WithMaxElapsedTime(0)), ctx)
 	_ = backoff.RetryNotify(func() error {
 		if q.serverVersion == 0 {
@@ -166,6 +174,7 @@ func (q *syncQuerier) syncLatest(ctx context.Context) error {
 		Msg("storage/sync-querier: synced latest records")
 	q.ready = true
 	q.mu.Unlock()
+	q.readiness.Store(true)
 
 	return nil
 }
@@ -202,4 +211,24 @@ func (q *syncQuerier) sync(ctx context.Context) error {
 		}
 		q.mu.Unlock()
 	}
+}
+
+func (q *syncQuerier) Initialized(context.Context) (bool, healthv2.Info) {
+	return q.readiness.Load(), healthv2.Info{}
+}
+
+func (q *syncQuerier) Ready(context.Context) (bool, healthv2.Info) {
+	return q.readiness.Load(), healthv2.Info{}
+}
+
+func (q *syncQuerier) Healthy(context.Context) (bool, healthv2.Info) {
+	running := q.running.Load()
+	if q.shutdownRequested.Load() {
+		return !running, healthv2.Info{}
+	}
+	return running, healthv2.Info{}
+}
+
+func (q *syncQuerier) OnShutdown(context.Context, error) {
+	q.shutdownRequested.Store(true)
 }
