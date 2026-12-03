@@ -15,6 +15,7 @@ import (
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -58,6 +59,8 @@ type Authenticate struct {
 	tracer         oteltrace.Tracer
 
 	outboundGrpcConn grpc.CachedOutboundGRPClientConn
+
+	shutdownRequested atomic.Bool
 }
 
 // New validates and creates a new authenticate service from a set of Options.
@@ -123,4 +126,34 @@ func (a *Authenticate) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	} else {
 		a.state.Store(state)
 	}
+}
+
+var _ healthv2.ServiceEvaluator = (*Authenticate)(nil)
+
+func (a *Authenticate) Service() healthv2.ServiceID {
+	return healthv2.ServiceAuthenticate
+}
+
+func (a *Authenticate) Component() string {
+	return "server"
+}
+
+func (a *Authenticate) Initialized(ctx context.Context) (bool, healthv2.Info) {
+	return a.state.Load().evaluator.Initialized(ctx)
+}
+
+func (a *Authenticate) Ready(ctx context.Context) (bool, healthv2.Info) {
+	return a.state.Load().evaluator.Ready(ctx)
+}
+
+func (a *Authenticate) Healthy(ctx context.Context) (bool, healthv2.Info) {
+	healthy, info := a.state.Load().evaluator.Healthy(ctx)
+	if a.shutdownRequested.Load() {
+		return !healthy, info
+	}
+	return healthy, info
+}
+
+func (a *Authenticate) OnShutdown(context.Context, error) {
+	a.shutdownRequested.Store(true)
 }
