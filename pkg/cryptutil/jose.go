@@ -3,6 +3,7 @@ package cryptutil
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/hex"
@@ -16,7 +17,11 @@ import (
 
 // SigningKeyAlgorithms are the algorithms Pomerium signs JWT assertions with:
 // one per key type supported by SignatureAlgorithmForKey.
-var SigningKeyAlgorithms = []jose.SignatureAlgorithm{jose.ES256, jose.RS256}
+var SigningKeyAlgorithms = []jose.SignatureAlgorithm{
+	jose.ES256,
+	jose.ES384,
+	jose.RS256,
+}
 
 // IDTokenAlgorithms are the algorithms identity provider ID tokens may be
 // signed with. Pomerium verifies ID tokens with go-oidc, which supports only
@@ -124,7 +129,6 @@ func loadPrivateKey(b []byte) (any, error) {
 	return nil, fmt.Errorf("couldn't load private key: %w", wrappedErr)
 }
 
-// https://github.com/square/go-jose/tree/v2.5.1#supported-key-types
 func loadPublicKey(b []byte) (any, error) {
 	var wrappedErr error
 	var err error
@@ -157,12 +161,25 @@ func loadPublicKey(b []byte) (any, error) {
 
 // SignatureAlgorithmForKey returns the signature algorithm for the given key.
 func SignatureAlgorithmForKey(key any) (jose.SignatureAlgorithm, error) {
-	switch key.(type) {
-	case *ecdsa.PrivateKey, *ecdsa.PublicKey:
-		return jose.ES256, nil
+	switch key := key.(type) {
+	case *ecdsa.PrivateKey:
+		return signatureAlgorithmForCurve(key.Curve)
+	case *ecdsa.PublicKey:
+		return signatureAlgorithmForCurve(key.Curve)
 	case *rsa.PrivateKey, *rsa.PublicKey:
 		return jose.RS256, nil
 	default:
 		return "", fmt.Errorf("crypto: unsupported key type for signing: %T", key)
+	}
+}
+
+func signatureAlgorithmForCurve(curve elliptic.Curve) (jose.SignatureAlgorithm, error) {
+	switch curve {
+	case elliptic.P256():
+		return jose.ES256, nil
+	case elliptic.P384():
+		return jose.ES384, nil
+	default:
+		return "", fmt.Errorf("crypto: unsupported elliptic curve for signing: %s", curve.Params().Name)
 	}
 }

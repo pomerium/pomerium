@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"os"
 	"testing"
 
 	"github.com/go-jose/go-jose/v4"
@@ -62,6 +63,8 @@ func TestPrivateJWKFromBytes(t *testing.T) {
 
 func TestPublicJWKFromBytes(t *testing.T) {
 	t.Parallel()
+	es384data, err := os.ReadFile("testdata/es-384-private-key.pem")
+	require.NoError(t, err)
 	tests := []struct {
 		name    string
 		cert    string
@@ -74,11 +77,16 @@ func TestPublicJWKFromBytes(t *testing.T) {
 			`{"use":"sig","kty":"RSA","kid":"f0cc8033b422c2a199dcb456dde29589a9f5edd27d1c345bdf308957e957becf","alg":"RS256","n":"67KjqmQYGq0MVtACVpeCmXminlQbDPGLmsZAUEwueHQnrt3WtvpDOm6AlaJMUnW-Hu55jjokalKeVjTKmgYGbqUzVDoMbPDaHekltdBTMGlOUFsP4UJSDrO4zdN-zo428TX2PnG2FCdVKGy4PE8ilHbWLcr871YjV51fw8CLDX9PZJNu861CF7V9iEJm6sSfQlmnhN8j3-WzVbPQNy1WsR7i9e9j63EqKt22Q9OXL-WAcKskoISmCNVRUAjU8YRVcgQJB-zQ34AQPlz0Op5O_QN_MedjaF8wLS-iv_zviS8cqPbxo6sLq6FNTltk_QkxeCeKKTQe_3kPYvQAdnl65Q","e":"AQAB"}`,
 			false,
 		},
-
 		{
 			"good ES256",
 			"LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSUJlMFRxbXJkSXBZWE03c3pSRERWYndXOS83RWJHVWhTdFFJalhsVHNXM1BvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFb0xaRDI2bEdYREhRQmhhZkdlbEVmRDdlNmYzaURjWVJPVjdUbFlIdHF1Y1BFL2hId2dmYQpNY3FBUEZsRmpueUpySXJhYTFlQ2xZRTJ6UktTQk5kNXBRPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo=",
 			`{"use":"sig","kty":"EC","kid":"d591aa6e01e57ea8b80f349dc5de8517aa7b1f12f77700d89cbdba83938c0c61","crv":"P-256","alg":"ES256","x":"oLZD26lGXDHQBhafGelEfD7e6f3iDcYROV7TlYHtquc","y":"DxP4R8IH2jHKgDxZRY58iayK2mtXgpWBNs0SkgTXeaU"}`,
+			false,
+		},
+		{
+			"good ES384",
+			base64.StdEncoding.EncodeToString(es384data),
+			`{"use":"sig","kty":"EC","kid":"ca2bc445cea1ec8489ca5b98c0bc56a9f810e865fef559395ffc763c8c170923","crv":"P-384","alg":"ES384","x":"sx3d-J1GO0xSN2tkKa2N8aSOW-8u6CqJ4oMpQsTcsZHJzMFAN0r4XknBGOST5B4m","y":"tDiVpus3xxyZMsmVzGW65l4_oCMgZRujwskW8XbU-19rV1e5RB3UJHqJ76vDhlVn"}`,
 			false,
 		},
 		{

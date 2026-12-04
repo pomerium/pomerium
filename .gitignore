@@ -110,3 +110,5 @@ gha-creds-*.json
 # tcpdump captures
 *.pcap
 *.pcapng
+
+!pkg/cryptutil/testdata/*
