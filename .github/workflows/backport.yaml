@@ -1,27 +1,67 @@
+# Backport backports changes from merged pull requests to release branches.
+#
+# This workflow is triggered by "Backport Trigger", which uploads a pull
+# request number to an artifact.
 name: Backport
 permissions:
   contents: read
 on:
-  pull_request_target:
+  workflow_run:
+    workflows:
+      - Backport Trigger
     types:
-      - closed
-      - labeled
+      - completed
 
 jobs:
   backport:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-latest
     name: Backport
+    if: >
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read # download the artifact from the trigger run
+      contents: read
     steps:
+      - name: Download PR number
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: backport-pr
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/backport-pr
+
+      - name: Read PR number
+        id: pr
+        run: |
+          pr_number="$(head -c 16 "$RUNNER_TEMP/backport-pr/pr-number" | tr -d '[:space:]')"
+          if ! [[ "$pr_number" =~ ^[0-9]+$ ]]; then
+            echo "::error::invalid PR number in artifact"
+            exit 1
+          fi
+          echo "number=$pr_number" >> "$GITHUB_OUTPUT"
+
       - name: Generate token
         id: generate_token
-        uses: tibdex/github-app-token@3beb63f4bd073e61482598c45c71c1019b59b73a
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
-          app_id: ${{ secrets.BACKPORT_APP_APPID }}
-          private_key: ${{ secrets.BACKPORT_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.BACKPORT_APP_APPID }}
+          private-key: ${{ secrets.BACKPORT_APP_PRIVATE_KEY }}
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # the backport action pushes branches with these credentials
+          token: ${{ steps.generate_token.outputs.token }}
 
       - name: Backport
-        uses: pomerium/backport@e2ffd4c5a70730dfd19046859dfaf366e3de6466
+        uses: korthout/backport-action@ad272ff24e4a8593bf18a951a154ae6af93b26b8 # v5.0.0
         with:
           github_token: ${{ steps.generate_token.outputs.token }}
-          title_template: "{{originalTitle}}"
-          copy_original_labels: true
+          source_pr_number: ${{ steps.pr.outputs.number }}
+          label_pattern: "^backport ([^ ]+)$"
+          branch_name: "backport-${pull_number}-to-${target_branch}"
+          pull_title: "${pull_title}"
+          pull_description: "Backport of #${pull_number} to `${target_branch}`."
+          # backport labels are excluded automatically
+          copy_labels_pattern: ".*"
