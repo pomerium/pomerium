@@ -92,6 +92,9 @@ type ClientLookup struct {
 	// Routes keyed by "From" URL host.
 	nonWildcardRoutes map[string][]*config.Policy
 
+	// Routes Keyed by "From" URL host, that are explicitly disabled for OIDCBridge (Enabled=false)
+	nonWildcardDisabled map[string][]*config.Policy
+
 	// List of all wildcard "From" URL clients.
 	wildcardRoutes []*config.Policy
 
@@ -102,30 +105,54 @@ type ClientLookup struct {
 // buildForConfig rebuilds the ClientLookup for the provided configuration.
 func (c *ClientLookup) buildForConfig(o *config.Options) {
 	c.nonWildcardRoutes = make(map[string][]*config.Policy)
+	c.nonWildcardDisabled = make(map[string][]*config.Policy)
 	c.wildcardRoutes = make([]*config.Policy, 0)
 	c.globalOptions = o
 
 	// Index all of the routes with the OIDCBridge option set.
 	for r := range o.GetAllPolicies() {
-		if !o.GetOIDCBridgeForPolicy(r).IsEnabled() {
+		oidcBridgePolicy := o.GetOIDCBridgeForPolicy(r)
+		if oidcBridgePolicy.IsDisabled() {
+			c.buildDisabled(r)
+		}
+		if !oidcBridgePolicy.IsEnabled() {
 			continue
 		}
+		c.buildEnabled(r)
+	}
+}
 
-		fromURL, err := urlutil.ParseAndValidateURL(r.From)
-		if err != nil {
-			// Config validation is performed separately, so this branch should
-			// never be hit in practice.
-			continue
-		}
+func (c *ClientLookup) buildDisabled(r *config.Policy) {
+	fromURL, err := urlutil.ParseAndValidateURL(r.From)
+	if err != nil {
+		// Config validation is performed separately, so this branch should
+		// never be hit in practice.
+		return
+	}
 
-		// TODO: refactor out a helper method to keep this in sync with the envoyconfig code
-		host := fromURL.Host
-		hasWildcard := strings.Contains(host, "*")
-		if !hasWildcard {
-			c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
-		} else {
-			c.wildcardRoutes = append(c.wildcardRoutes, r)
-		}
+	host := fromURL.Host
+	hasWildcard := strings.Contains(host, "*")
+	if hasWildcard {
+		return
+	}
+	c.nonWildcardDisabled[host] = append(c.nonWildcardDisabled[host], r)
+}
+
+func (c *ClientLookup) buildEnabled(r *config.Policy) {
+	fromURL, err := urlutil.ParseAndValidateURL(r.From)
+	if err != nil {
+		// Config validation is performed separately, so this branch should
+		// never be hit in practice.
+		return
+	}
+
+	// TODO: refactor out a helper method to keep this in sync with the envoyconfig code
+	host := fromURL.Host
+	hasWildcard := strings.Contains(host, "*")
+	if !hasWildcard {
+		c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
+	} else {
+		c.wildcardRoutes = append(c.wildcardRoutes, r)
 	}
 }
 
@@ -153,6 +180,15 @@ func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redirect_uri: %w", err)
 	}
+
+	if blacklist, ok := c.nonWildcardDisabled[parsedClient.Host]; ok {
+		for _, r := range blacklist {
+			if r.Matches(asRequestURL(parsedClient), false) {
+				return nil, errors.New("unknown client_id")
+			}
+		}
+	}
+
 	var routesToScan []*config.Policy
 	if routes, ok := c.nonWildcardRoutes[parsedClient.Host]; ok {
 		routesToScan = routes

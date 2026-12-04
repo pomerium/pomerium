@@ -435,3 +435,74 @@ func TestDefaultRedirectAfterProtoRoundTrip(t *testing.T) {
 	// default redirect should fallback to subpaths.
 	require.NoError(t, err)
 }
+
+func TestClientLookupWildcardPrecedence(t *testing.T) {
+	t.Parallel()
+	globalEnabled := config.NewDefaultOptions()
+	globalEnabled.OidcBridge = nullable.From(config.OIDCBridge{})
+	globalDisabled := config.NewDefaultOptions()
+	for _, o := range []*config.Options{
+		globalEnabled,
+		globalDisabled,
+	} {
+		upstream := config.WeightedURLs{{URL: url.URL{Scheme: "http", Host: "localhost:1234"}}}
+
+		// this if-else branches tests that the wildcard inherits global
+		// and in the non global enabled test, we want to make sure explicitly enabled on wildcard
+		// doesn't mess with explicit opt-outs.
+		if o.OidcBridge.IsSet {
+			o.Routes = append(o.Routes, config.Policy{
+				From: "https://*.example.com",
+				To:   upstream,
+			})
+		} else {
+			o.Routes = append(o.Routes, config.Policy{
+				From:       "https://*.example.com",
+				To:         upstream,
+				OidcBridge: nullable.From(config.OIDCBridge{}),
+			})
+		}
+
+		o.Routes = append(o.Routes, []config.Policy{
+			{
+				From: "https://disabled.example.com",
+				To:   upstream,
+				OidcBridge: nullable.From(config.OIDCBridge{
+					Enabled: nullable.From(false),
+				}),
+			},
+			{
+				From: "https://*.foo.com",
+				To:   upstream,
+				OidcBridge: nullable.From(config.OIDCBridge{
+					Enabled: nullable.From(false),
+				}),
+			},
+			{
+				From:       "https://enabled.foo.com",
+				To:         upstream,
+				OidcBridge: nullable.From(config.OIDCBridge{}),
+			},
+		}...)
+		require.NoError(t, o.Validate())
+
+		var c ClientLookup
+		c.buildForConfig(o)
+
+		disabledButHasWildcard, err := c.Lookup("https://disabled.example.com", "https://disabled.example.com/callback")
+		assert.Nil(t, disabledButHasWildcard, "explicit opt-out should override *.example.com (global=%v)", o.OidcBridge.IsSet)
+		assert.ErrorContains(t, err, "unknown client_id", "explicit opt-out should override *.example.com (global=%v)", o.OidcBridge.IsSet)
+
+		shouldHaveWildcard, err := c.Lookup("https://something.example.com", "https://something.example.com/callback")
+		assert.NoError(t, err, "*.example.com should be enabled (global=%v)", o.OidcBridge.IsSet)
+		assert.NotNil(t, shouldHaveWildcard, "*.example.com should be enabled (global=%v)", o.OidcBridge.IsSet)
+
+		wildcardDisabledButExplicit, err := c.Lookup("https://enabled.foo.com", "https://enabled.foo.com/callback")
+		assert.NoError(t, err, "explicit opt-in should override disabled *.foo.com (global=%v)", o.OidcBridge.IsSet)
+		assert.NotNil(t, wildcardDisabledButExplicit, "explicit opt-in should override disabled *.foo.com (global=%v)", o.OidcBridge.IsSet)
+
+		wildcardDisabled, err := c.Lookup("https://foo.com", "https://foo.com/callback")
+		assert.Nil(t, wildcardDisabled, "disabled *.foo.com should not register a client (global=%v)", o.OidcBridge.IsSet)
+		assert.ErrorContains(t, err, "unknown client_id", "disabled *.foo.com should not register a client (global=%v)", o.OidcBridge.IsSet)
+	}
+}
