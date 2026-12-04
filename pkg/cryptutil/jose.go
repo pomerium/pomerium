@@ -180,6 +180,6 @@ func signatureAlgorithmForCurve(curve elliptic.Curve) (jose.SignatureAlgorithm, 
 	case elliptic.P384():
 		return jose.ES384, nil
 	default:
-		return "", fmt.Errorf("crypto: unsupported elliptice curve for signing: %s", curve.Params().Name)
+		return "", fmt.Errorf("crypto: unsupported elliptic curve for signing: %s", curve.Params().Name)
 	}
 }
