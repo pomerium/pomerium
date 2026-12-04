@@ -160,41 +160,17 @@ func (c *ClientLookup) Empty() bool {
 	return len(c.nonWildcardRoutes) == 0 && len(c.wildcardRoutes) == 0
 }
 
-// Lookup returns the ClientInfo for the given clientID and redirectURI, or an
-// error if these parameters are not valid.
-func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error) {
-	if clientID == "" {
-		return nil, errors.New("missing client_id")
-	} else if redirectURI == "" {
-		return nil, errors.New("missing redirect_uri")
-	}
+type LookupMatchResult struct {
+	Info *ClientInfo
+	Err  error
+}
 
-	parsedClient, err := parseURL(clientID)
-	if err != nil {
-		return nil, fmt.Errorf("invalid client_id: %w", err)
-	}
-	if err := validateClientIDURL(parsedClient); err != nil {
-		return nil, fmt.Errorf("invalid client_id : %w", err)
-	}
-	parsedRedirect, err := parseURL(redirectURI)
-	if err != nil {
-		return nil, fmt.Errorf("invalid redirect_uri: %w", err)
-	}
+func (l LookupMatchResult) AsTuple() (*ClientInfo, error) {
+	return l.Info, l.Err
+}
 
-	if blacklist, ok := c.nonWildcardDisabled[parsedClient.Host]; ok {
-		for _, r := range blacklist {
-			if r.Matches(asRequestURL(parsedClient), false) {
-				return nil, errors.New("unknown client_id")
-			}
-		}
-	}
-
-	var routesToScan []*config.Policy
-	if routes, ok := c.nonWildcardRoutes[parsedClient.Host]; ok {
-		routesToScan = routes
-	} else {
-		routesToScan = c.wildcardRoutes
-	}
+// can iterates through the given routes to see if there is a possible match and if there is, validates it
+func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL, parsedRedirect *url.URL, clientID string, redirectURI string) (*LookupMatchResult, bool) {
 	for _, r := range routesToScan {
 		clientMatches := r.Matches(asRequestURL(parsedClient), false)
 		if !clientMatches {
@@ -216,20 +192,78 @@ func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error)
 		if len(oidcBridge.RedirectURIs.Value) > 0 {
 			// OpenId Connect Core §3.1.2.1, registered redirect_uri validation.
 			if slices.Contains(oidcBridge.RedirectURIs.Value, info.RedirectURI) {
-				return &info, nil
+				// return &info, nil
+				return &LookupMatchResult{Info: &info}, true
 			}
-			return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
+			// return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI),
+			}, true
 		}
 
 		// default fallback : any subpath of the parsedClient is accepted
 		if !r.Matches(asRequestURL(parsedRedirect), false) {
-			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
+			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
+			}, true
 		}
 		if !redirectURIMatches(parsedClient, parsedRedirect) {
-			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
+			}, true
+			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
 		}
-		return &info, nil
+		return &LookupMatchResult{
+			Info: &info,
+		}, true
 	}
+
+	return nil, false
+}
+
+// Lookup returns the ClientInfo for the given clientID and redirectURI, or an
+// error if these parameters are not valid.
+func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error) {
+	if clientID == "" {
+		return nil, errors.New("missing client_id")
+	} else if redirectURI == "" {
+		return nil, errors.New("missing redirect_uri")
+	}
+
+	parsedClient, err := parseURL(clientID)
+	if err != nil {
+		return nil, fmt.Errorf("invalid client_id: %w", err)
+	}
+	if err := validateClientIDURL(parsedClient); err != nil {
+		return nil, fmt.Errorf("invalid client_id : %w", err)
+	}
+	parsedRedirect, err := parseURL(redirectURI)
+	if err != nil {
+		return nil, fmt.Errorf("invalid redirect_uri: %w", err)
+	}
+
+	if routes, ok := c.nonWildcardRoutes[parsedClient.Host]; ok {
+		result, ok := c.scan(routes, parsedClient, parsedRedirect, clientID, redirectURI)
+		if ok {
+			return result.AsTuple()
+		}
+		return nil, errors.New("unknown client_id")
+	}
+
+	if blacklist, ok := c.nonWildcardDisabled[parsedClient.Host]; ok {
+		for _, r := range blacklist {
+			if r.Matches(asRequestURL(parsedClient), false) {
+				return nil, errors.New("unknown client_id")
+			}
+		}
+	}
+
+	result, ok := c.scan(c.wildcardRoutes, parsedClient, parsedRedirect, clientID, redirectURI)
+	if ok {
+		return result.AsTuple()
+	}
+
 	return nil, errors.New("unknown client_id")
 }
 

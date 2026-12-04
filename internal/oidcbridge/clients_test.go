@@ -506,3 +506,27 @@ func TestClientLookupWildcardPrecedence(t *testing.T) {
 		assert.ErrorContains(t, err, "unknown client_id", "disabled *.foo.com should not register a client (global=%v)", o.OidcBridge.IsSet)
 	}
 }
+
+func TestClientLookupEnabledPathWithDisabledFallback(t *testing.T) {
+	var c ClientLookup
+	setupClientLookup(t, &c, []config.Policy{
+		{
+			From:       "https://example.com",
+			Prefix:     "/app",
+			OidcBridge: nullable.From(config.OIDCBridge{}),
+		},
+		{
+			From: "https://example.com",
+			OidcBridge: nullable.From(config.OIDCBridge{
+				Enabled: nullable.From(false),
+			}),
+		},
+	})
+
+	info, err := c.Lookup(
+		"https://example.com/app",
+		"https://example.com/app/callback",
+	)
+	require.NoError(t, err)
+	require.NotNil(t, info)
+}
