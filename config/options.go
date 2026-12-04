@@ -1310,6 +1310,12 @@ func (o *OIDCBridge) IsEnabled() bool {
 	return o != nil && (!o.Enabled.IsSet || o.Enabled.Value)
 }
 
+// IsDisabled returns true when the config explicitly opts-out of
+// OIDC Bridge functionality.
+func (o *OIDCBridge) IsDisabled() bool {
+	return o != nil && (!o.Enabled.Or(true))
+}
+
 // GetCodecType gets a codec type.
 func (o *Options) GetCodecType() configpb.CodecType {
 	if !o.CodecType.IsSet {

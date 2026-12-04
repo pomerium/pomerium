@@ -92,6 +92,9 @@ type ClientLookup struct {
 	// Routes keyed by "From" URL host.
 	nonWildcardRoutes map[string][]*config.Policy
 
+	// Routes Keyed by "From" URL host, that are explicitly disabled for OIDCBridge (Enabled=false)
+	nonWildcardDisabled map[string][]*config.Policy
+
 	// List of all wildcard "From" URL clients.
 	wildcardRoutes []*config.Policy
 
@@ -102,35 +105,121 @@ type ClientLookup struct {
 // buildForConfig rebuilds the ClientLookup for the provided configuration.
 func (c *ClientLookup) buildForConfig(o *config.Options) {
 	c.nonWildcardRoutes = make(map[string][]*config.Policy)
+	c.nonWildcardDisabled = make(map[string][]*config.Policy)
 	c.wildcardRoutes = make([]*config.Policy, 0)
 	c.globalOptions = o
 
 	// Index all of the routes with the OIDCBridge option set.
 	for r := range o.GetAllPolicies() {
-		if !o.GetOIDCBridgeForPolicy(r).IsEnabled() {
+		oidcBridgePolicy := o.GetOIDCBridgeForPolicy(r)
+		if oidcBridgePolicy.IsDisabled() {
+			c.buildDisabled(r)
+		}
+		if !oidcBridgePolicy.IsEnabled() {
 			continue
 		}
+		c.buildEnabled(r)
+	}
+}
 
-		fromURL, err := urlutil.ParseAndValidateURL(r.From)
-		if err != nil {
-			// Config validation is performed separately, so this branch should
-			// never be hit in practice.
-			continue
-		}
+func (c *ClientLookup) buildDisabled(r *config.Policy) {
+	fromURL, err := urlutil.ParseAndValidateURL(r.From)
+	if err != nil {
+		// Config validation is performed separately, so this branch should
+		// never be hit in practice.
+		return
+	}
 
-		// TODO: refactor out a helper method to keep this in sync with the envoyconfig code
-		host := fromURL.Host
-		hasWildcard := strings.Contains(host, "*")
-		if !hasWildcard {
-			c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
-		} else {
-			c.wildcardRoutes = append(c.wildcardRoutes, r)
-		}
+	host := fromURL.Host
+	hasWildcard := strings.Contains(host, "*")
+	if hasWildcard {
+		return
+	}
+	c.nonWildcardDisabled[host] = append(c.nonWildcardDisabled[host], r)
+}
+
+func (c *ClientLookup) buildEnabled(r *config.Policy) {
+	fromURL, err := urlutil.ParseAndValidateURL(r.From)
+	if err != nil {
+		// Config validation is performed separately, so this branch should
+		// never be hit in practice.
+		return
+	}
+
+	// TODO: refactor out a helper method to keep this in sync with the envoyconfig code
+	host := fromURL.Host
+	hasWildcard := strings.Contains(host, "*")
+	if !hasWildcard {
+		c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
+	} else {
+		c.wildcardRoutes = append(c.wildcardRoutes, r)
 	}
 }
 
 func (c *ClientLookup) Empty() bool {
 	return len(c.nonWildcardRoutes) == 0 && len(c.wildcardRoutes) == 0
+}
+
+type LookupMatchResult struct {
+	Info *ClientInfo
+	Err  error
+}
+
+func (l LookupMatchResult) AsTuple() (*ClientInfo, error) {
+	return l.Info, l.Err
+}
+
+// can iterates through the given routes to see if there is a possible match and if there is, validates it
+func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL, parsedRedirect *url.URL, clientID string, redirectURI string) (*LookupMatchResult, bool) {
+	for _, r := range routesToScan {
+		clientMatches := r.Matches(asRequestURL(parsedClient), false)
+		if !clientMatches {
+			continue
+		}
+		info := ClientInfo{
+			ID:          clientID,
+			RedirectURI: redirectURI,
+		}
+		oidcBridge := c.globalOptions.GetOIDCBridgeForPolicy(r)
+		if oidcBridge.ClientSecret.IsSet {
+			// Store a hash of the explicit client_secret, so we can perform
+			// a constant-time string comparison during verification.
+			hash := sha256.Sum256([]byte(oidcBridge.ClientSecret.Value))
+			info.SecretHash = hash[:]
+		}
+
+		// Checking IsSet=true is wrong here, since proto conversion sets it to true
+		if len(oidcBridge.RedirectURIs.Value) > 0 {
+			// OpenId Connect Core §3.1.2.1, registered redirect_uri validation.
+			if slices.Contains(oidcBridge.RedirectURIs.Value, info.RedirectURI) {
+				// return &info, nil
+				return &LookupMatchResult{Info: &info}, true
+			}
+			// return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI),
+			}, true
+		}
+
+		// default fallback : any subpath of the parsedClient is accepted
+		if !r.Matches(asRequestURL(parsedRedirect), false) {
+			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
+			}, true
+		}
+		if !redirectURIMatches(parsedClient, parsedRedirect) {
+			return &LookupMatchResult{
+				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
+			}, true
+			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
+		}
+		return &LookupMatchResult{
+			Info: &info,
+		}, true
+	}
+
+	return nil, false
 }
 
 // Lookup returns the ClientInfo for the given clientID and redirectURI, or an
@@ -153,47 +242,28 @@ func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error)
 	if err != nil {
 		return nil, fmt.Errorf("invalid redirect_uri: %w", err)
 	}
-	var routesToScan []*config.Policy
+
 	if routes, ok := c.nonWildcardRoutes[parsedClient.Host]; ok {
-		routesToScan = routes
-	} else {
-		routesToScan = c.wildcardRoutes
+		result, ok := c.scan(routes, parsedClient, parsedRedirect, clientID, redirectURI)
+		if ok {
+			return result.AsTuple()
+		}
+		return nil, errors.New("unknown client_id")
 	}
-	for _, r := range routesToScan {
-		clientMatches := r.Matches(asRequestURL(parsedClient), false)
-		if !clientMatches {
-			continue
-		}
-		info := ClientInfo{
-			ID:          clientID,
-			RedirectURI: redirectURI,
-		}
-		oidcBridge := c.globalOptions.GetOIDCBridgeForPolicy(r)
-		if oidcBridge.ClientSecret.IsSet {
-			// Store a hash of the explicit client_secret, so we can perform
-			// a constant-time string comparison during verification.
-			hash := sha256.Sum256([]byte(oidcBridge.ClientSecret.Value))
-			info.SecretHash = hash[:]
-		}
 
-		// Checking IsSet=true is wrong here, since proto conversion sets it to true
-		if len(oidcBridge.RedirectURIs.Value) > 0 {
-			// OpenId Connect Core §3.1.2.1, registered redirect_uri validation.
-			if slices.Contains(oidcBridge.RedirectURIs.Value, info.RedirectURI) {
-				return &info, nil
+	if blacklist, ok := c.nonWildcardDisabled[parsedClient.Host]; ok {
+		for _, r := range blacklist {
+			if r.Matches(asRequestURL(parsedClient), false) {
+				return nil, errors.New("unknown client_id")
 			}
-			return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
 		}
-
-		// default fallback : any subpath of the parsedClient is accepted
-		if !r.Matches(asRequestURL(parsedRedirect), false) {
-			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
-		}
-		if !redirectURIMatches(parsedClient, parsedRedirect) {
-			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
-		}
-		return &info, nil
 	}
+
+	result, ok := c.scan(c.wildcardRoutes, parsedClient, parsedRedirect, clientID, redirectURI)
+	if ok {
+		return result.AsTuple()
+	}
+
 	return nil, errors.New("unknown client_id")
 }
 
