@@ -135,9 +135,12 @@ func GetDomainsForURL(u *url.URL, includeDefaultPort bool) []string {
 	}
 
 	var defaultPort string
-	if u.Scheme == "http" {
+	switch u.Scheme {
+	case "http":
 		defaultPort = "80"
-	} else {
+	case "ssh":
+		defaultPort = "22"
+	default:
 		defaultPort = "443"
 	}
 
