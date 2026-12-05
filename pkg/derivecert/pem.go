@@ -1,7 +1,7 @@
 package derivecert
 
 import (
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -15,13 +15,13 @@ type PEM struct {
 }
 
 // ToPEM converts private key and certificate into PEM representation
-func ToPEM(key *ecdsa.PrivateKey, certDer []byte) (*PEM, error) {
-	b, err := x509.MarshalECPrivateKey(key)
+func ToPEM(key *mldsa.PrivateKey, certDer []byte) (*PEM, error) {
+	b, err := x509.MarshalPKCS8PrivateKey(key)
 	if err != nil {
-		return nil, fmt.Errorf("unable to marshal ecdsa private key: %w", err)
+		return nil, fmt.Errorf("unable to marshal private key: %w", err)
 	}
 	return &PEM{
-		Key:  pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: b}),
+		Key:  pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: b}),
 		Cert: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDer}),
 	}, nil
 }
@@ -32,7 +32,7 @@ func (p *PEM) TLS() (tls.Certificate, error) {
 }
 
 // KeyCert parses private key and cert from PEM encoded format
-func (p *PEM) KeyCert() (*ecdsa.PrivateKey, *x509.Certificate, error) {
+func (p *PEM) KeyCert() (*mldsa.PrivateKey, *x509.Certificate, error) {
 	certDer, _ := pem.Decode(p.Cert)
 	if certDer == nil {
 		return nil, nil, fmt.Errorf("parse PEM cert")
@@ -46,10 +46,13 @@ func (p *PEM) KeyCert() (*ecdsa.PrivateKey, *x509.Certificate, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse cert: %w", err)
 	}
-	key, err := x509.ParseECPrivateKey(keyDer.Bytes)
+	key, err := x509.ParsePKCS8PrivateKey(keyDer.Bytes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse key: %w", err)
 	}
-
-	return key, cert, nil
+	mldsaKey, ok := key.(*mldsa.PrivateKey)
+	if !ok {
+		return nil, nil, fmt.Errorf("unexpected key type: %T", key)
+	}
+	return mldsaKey, cert, nil
 }
