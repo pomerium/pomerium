@@ -1,4 +1,4 @@
-FROM node:26.13.1-bookworm@sha256:893ea48106e988a5f91e69629d6472600daa9d0494adf7db87eb0b886ce82255 AS build-ui
+FROM node:26.14.0-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f AS build-ui
 WORKDIR /build
 
 COPY ui/package.json ./ui/package-lock.json ./
