@@ -55,9 +55,10 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// recordChangesLockKey is the key of the transaction-level advisory lock that
-// every write to record_changes holds (see beginRecordChanges).
-const recordChangesLockKey int64 = 0x706f6d6572697563 // "pomeriuc"
+// recordChangesLock names the transaction-level advisory lock that every
+// write to record_changes holds (see beginRecordChanges). The lock's key is
+// the name's hash (hashtextextended), so it needs no number of its own.
+var recordChangesLock = schemaName + "." + recordChangesTableName
 
 // beginRecordChanges starts a transaction that writes to record_changes, and
 // takes the advisory lock that serializes those writes until the transaction
@@ -78,7 +79,7 @@ func beginRecordChanges(ctx context.Context, p *pgxpool.Pool) (pgx.Tx, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, recordChangesLockKey); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, recordChangesLock); err != nil {
 		_ = tx.Rollback(ctx)
 		return nil, fmt.Errorf("postgres: failed to lock record changes: %w", err)
 	}
@@ -448,7 +449,7 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 		WITH t1 AS (
 			INSERT INTO ` + schemaName + `.` + recordChangesTableName + ` (type, id, data, modified_at, deleted_at)
 			SELECT $1, $2, $3::jsonb, $4::timestamptz, $5::timestamptz
-			FROM (SELECT pg_advisory_xact_lock($6)) AS record_changes_lock
+			FROM (SELECT pg_advisory_xact_lock(hashtextextended($6::text, 0))) AS record_changes_lock
 			RETURNING *
 		)
 	`
@@ -457,7 +458,7 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 	// lock only until it commits; in a transaction begun with
 	// beginRecordChanges, which already holds it, this is a no-op.
 	args := []any{
-		record.GetType(), record.GetId(), data, modifiedAt, deletedAt, recordChangesLockKey,
+		record.GetType(), record.GetId(), data, modifiedAt, deletedAt, recordChangesLock,
 	}
 	// versionMatches is appended to the write's WHERE clause when the write
 	// is conditional, so a row whose version changed is left untouched and
