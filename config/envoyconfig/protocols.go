@@ -172,6 +172,11 @@ func getUpstreamProtocolForPolicy(_ context.Context, options *config.Options, po
 		// The console should always use http2 for upstream connections
 		return upstreamProtocolHTTP2
 	}
+	if policy.IsForKubernetes() {
+		// kubectl exec, attach and port-forward use SPDY or websocket upgrades,
+		// which can't be sent over an HTTP/2 connection
+		return upstreamProtocolHTTP1
+	}
 	if policy.GetAllowWebsockets(options) {
 		// #2388, force http/1 when using web sockets
 		log.WarnWebSocketHTTP1_1(GetClusterID(policy))

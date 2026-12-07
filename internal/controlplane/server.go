@@ -38,7 +38,6 @@ import (
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
 	"github.com/pomerium/pomerium/internal/controlplane/xdsmgr"
 	"github.com/pomerium/pomerium/internal/events"
-	"github.com/pomerium/pomerium/internal/httputil/reproxy"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
@@ -126,7 +125,6 @@ type Server struct {
 	xdsmgr        *xdsmgr.Manager
 	filemgr       *filemgr.Manager
 	metricsMgr    *config.MetricsManager
-	reproxy       *reproxy.Handler
 
 	mcpExtProcHandler *mcp.UpstreamAuthHandler
 
@@ -172,7 +170,6 @@ func NewServer(
 		metricsMgr:      metricsMgr,
 		EventsMgr:       eventsMgr,
 		filemgr:         fileMgr,
-		reproxy:         reproxy.New(),
 		haveSetCapacity: map[string]bool{},
 		updateConfig:    make(chan *config.Config, 1),
 		healthMetrics:   metrics,
@@ -344,7 +341,6 @@ func NewServer(
 		srv.DebugListener.Addr().String(),
 		srv.MetricsListener.Addr().String(),
 		srv.filemgr,
-		srv.reproxy,
 		nettest.SupportsIPv6(),
 	)
 
@@ -480,7 +476,6 @@ func (srv *Server) update(ctx context.Context, cfg *config.Config) error {
 	if err := srv.updateRouter(ctx, cfg); err != nil {
 		return err
 	}
-	srv.reproxy.Update(ctx, cfg)
 	srv.currentConfig.Store(cfg)
 	srv.debug.Update(cfg)
 

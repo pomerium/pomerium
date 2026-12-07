@@ -17,7 +17,7 @@ import (
 func Test_requireProxyProtocol(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	t.Run("required", func(t *testing.T) {
 		li, err := b.buildMainListener(t.Context(), config.New(&config.Options{
 			UseProxyProtocol: true,

@@ -390,7 +390,7 @@ func TestEvaluator(t *testing.T) {
 				},
 			})
 			require.NoError(t, err)
-			assert.Equal(t, "a@example.com", res.Headers.Get("Impersonate-User"))
+			assert.Equal(t, "a@example.com", res.DynamicMetadata["pomerium_impersonate_user"].GetStringValue())
 		})
 		t.Run("google_cloud_serverless", func(t *testing.T) {
 			withMockGCP(t, func(w http.ResponseWriter, _ *http.Request) {

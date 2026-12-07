@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/authorize/internal/store"
@@ -411,13 +412,26 @@ func TestAuthorize_okResponse(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := a.okResponse(nil, tc.reply.Headers, tc.reply.HeadersToRemove)
+			got := a.okResponse(nil, tc.reply)
 			assert.Equal(t, tc.want.Status.Code, got.Status.Code)
 			assert.Equal(t, tc.want.Status.Message, got.Status.Message)
 			want, _ := protojson.Marshal(tc.want.GetOkResponse())
 			testutil.AssertProtoJSONEqual(t, string(want), got.GetOkResponse())
 		})
 	}
+}
+
+func TestAuthorize_okResponseDynamicMetadata(t *testing.T) {
+	t.Parallel()
+
+	a := &Authorize{}
+	got := a.okResponse(nil, &evaluator.Result{
+		Allow: evaluator.NewRuleResult(true),
+		DynamicMetadata: map[string]*structpb.Value{
+			"key": structpb.NewStringValue("value"),
+		},
+	})
+	testutil.AssertProtoJSONEqual(t, `{"key": "value"}`, got.GetDynamicMetadata())
 }
 
 func TestAuthorize_deniedResponse(t *testing.T) {
