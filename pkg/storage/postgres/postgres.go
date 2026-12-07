@@ -87,28 +87,17 @@ func clearRecords(ctx context.Context, q querier, newServerVersion uint64) error
 	return nil
 }
 
-func deleteChangesBefore(ctx context.Context, q querier, cutoff time.Time) error {
-	// we always want to keep at least one row in the changes table,
-	// so we take the changes table, sort by version descending, skip the first row
-	// and then find any changes before the cutoff
-	_, err := q.Exec(ctx, `
-		WITH t1 AS (
-			SELECT *
-			FROM `+schemaName+`.`+recordChangesTableName+`
-			ORDER BY version DESC
-			OFFSET 1
-			FOR UPDATE SKIP LOCKED
-		), t2 AS (
-			SELECT version
-			FROM t1
+func deleteChangesBefore(ctx context.Context, p *pgxpool.Pool, cutoff time.Time) error {
+	return withReadWriteTransactionForRecordChanges(ctx, p, func(tx readWriteTransactionForRecordChanges) error {
+		// we always want to keep at least one row in the changes table,
+		// so the change with the latest version is never deleted
+		_, err := tx.Exec(ctx, `
+			DELETE FROM `+schemaName+`.`+recordChangesTableName+`
 			WHERE modified_at<$1
-			FOR UPDATE SKIP LOCKED
-		)
-		DELETE FROM `+schemaName+`.`+recordChangesTableName+` t3
-		USING t2
-		WHERE t2.version=t3.version
-	`, cutoff)
-	return err
+				AND version<(SELECT MAX(version) FROM `+schemaName+`.`+recordChangesTableName+`)
+		`, cutoff)
+		return err
+	})
 }
 
 func deleteExpiredServices(ctx context.Context, q querier, cutoff time.Time) (rowCount int64, err error) {
@@ -130,27 +119,31 @@ func deleteExpiredServices(ctx context.Context, q querier, cutoff time.Time) (ro
 	return cmd.RowsAffected(), nil
 }
 
-func deleteExpiredRecords(ctx context.Context, q querier, recordType string, cutoff time.Time) (int64, error) {
-	cmd, err := q.Exec(ctx, `
-		WITH expired AS (
-			SELECT type, id
-			FROM `+schemaName+`.`+recordsTableName+`
-			WHERE type = $1 AND modified_at < $2
-			FOR UPDATE SKIP LOCKED
-		),
-		tombstones AS (
-			INSERT INTO `+schemaName+`.`+recordChangesTableName+` (type, id, data, modified_at, deleted_at)
-			SELECT type, id, NULL, NOW(), NOW()
-			FROM expired
-		)
-		DELETE FROM `+schemaName+`.`+recordsTableName+` t
-		USING expired
-		WHERE t.type = expired.type AND t.id = expired.id
-	`, recordType, cutoff)
-	if err != nil {
-		return 0, err
-	}
-	return cmd.RowsAffected(), nil
+func deleteExpiredRecords(ctx context.Context, p *pgxpool.Pool, recordType string, cutoff time.Time) (deleted int64, err error) {
+	err = withReadWriteTransactionForRecordChanges(ctx, p, func(tx readWriteTransactionForRecordChanges) error {
+		cmd, err := tx.Exec(ctx, `
+			WITH expired AS (
+				SELECT type, id
+				FROM `+schemaName+`.`+recordsTableName+`
+				WHERE type = $1 AND modified_at < $2
+				FOR UPDATE SKIP LOCKED
+			),
+			tombstones AS (
+				INSERT INTO `+schemaName+`.`+recordChangesTableName+` (type, id, data, modified_at, deleted_at)
+				SELECT type, id, NULL, NOW(), NOW()
+				FROM expired
+			)
+			DELETE FROM `+schemaName+`.`+recordsTableName+` t
+			USING expired
+			WHERE t.type = expired.type AND t.id = expired.id
+		`, recordType, cutoff)
+		if err != nil {
+			return err
+		}
+		deleted = cmd.RowsAffected()
+		return nil
+	})
+	return deleted, err
 }
 
 func enforceOptions(ctx context.Context, q querier, recordType string, options *databroker.Options) error {
@@ -389,7 +382,7 @@ func maybeAcquireLease(ctx context.Context, q querier, leaseName, leaseID string
 // exist yet). Postgres evaluates the version predicate against the latest
 // committed row, after waiting for any concurrent writer to that row, so
 // this stays correct against ordinary writers that take no locks at all.
-func putRecordAndChange(ctx context.Context, q querier, record *databroker.Record, ifMatchVersion bool) error {
+func putRecordAndChange(ctx context.Context, tx readWriteTransactionForRecordChanges, record *databroker.Record, ifMatchVersion bool) error {
 	data, err := jsonbFromAny(record.GetData())
 	if err != nil {
 		return fmt.Errorf("postgres: failed to convert any to json: %w", err)
@@ -453,7 +446,7 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 	query += `
 		RETURNING ` + tbl + `.version
 	`
-	err = q.QueryRow(ctx, query, args...).Scan(&record.Version)
+	err = tx.QueryRow(ctx, query, args...).Scan(&record.Version)
 	if err == nil {
 		return nil
 	}
@@ -470,7 +463,7 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 	// to 0, but the write did not happen, so a create or update is a
 	// mismatch regardless. A delete of an absent record at version 0 is a
 	// no-op, which is the one case CheckRecordVersion accepts.
-	current, err := getRecordVersion(ctx, q, record.GetType(), record.GetId())
+	current, err := getRecordVersion(ctx, tx, record.GetType(), record.GetId())
 	if err != nil {
 		return err
 	}
@@ -505,47 +498,49 @@ func putRecordsIfMatchVersion(ctx context.Context, p *pgxpool.Pool, records []*d
 		return err
 	}
 
-	tx, err := p.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	for _, record := range slices.SortedFunc(slices.Values(records), storage.CompareRecords) {
-		if err := putRecordAndChange(ctx, tx, record, true); err != nil {
-			return err
+	return withReadWriteTransactionForRecordChanges(ctx, p, func(tx readWriteTransactionForRecordChanges) error {
+		for _, record := range slices.SortedFunc(slices.Values(records), storage.CompareRecords) {
+			if err := putRecordAndChange(ctx, tx, record, true); err != nil {
+				return err
+			}
 		}
-	}
+		return nil
+	})
+}
 
-	return tx.Commit(ctx)
+// putRecords writes the records unconditionally in one transaction.
+func putRecords(ctx context.Context, p *pgxpool.Pool, records []*databroker.Record) error {
+	return withReadWriteTransactionForRecordChanges(ctx, p, func(tx readWriteTransactionForRecordChanges) error {
+		for _, record := range records {
+			if err := putRecordAndChange(ctx, tx, record, false); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // patchRecord updates specific fields of an existing record.
 func patchRecord(
 	ctx context.Context, p *pgxpool.Pool, record *databroker.Record, fields *fieldmaskpb.FieldMask,
 ) error {
-	tx, err := p.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
+	return withReadWriteTransactionForRecordChanges(ctx, p, func(tx readWriteTransactionForRecordChanges) error {
+		existing, err := getRecord(ctx, tx, record.GetType(), record.GetId(), lockModeUpdate)
+		if isNotFound(err) {
+			return storage.ErrNotFound
+		} else if err != nil {
+			return err
+		}
 
-	existing, err := getRecord(ctx, tx, record.GetType(), record.GetId(), lockModeUpdate)
-	if isNotFound(err) {
-		return storage.ErrNotFound
-	} else if err != nil {
-		return err
-	}
+		if err := storage.PatchRecord(existing, record, fields); err != nil {
+			return err
+		}
 
-	if err := storage.PatchRecord(existing, record, fields); err != nil {
-		return err
-	}
-
-	if err := putRecordAndChange(ctx, tx, record, false); err != nil {
-		return err
-	}
-
-	return tx.Commit(ctx)
+		if err := putRecordAndChange(ctx, tx, record, false); err != nil {
+			return err
+		}
+		return nil
+	})
 }
 
 func putService(ctx context.Context, q querier, svc *registry.Service, expiresAt time.Time) error {
