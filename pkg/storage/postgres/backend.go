@@ -279,12 +279,7 @@ func (backend *Backend) Put(
 	if storage.GetPutOptions(opts...).IfMatchVersion {
 		err = putRecordsIfMatchVersion(ctx, pool, records)
 	} else {
-		for _, record := range records {
-			err = putRecordAndChange(ctx, pool, record, false)
-			if err != nil {
-				break
-			}
-		}
+		err = putRecords(ctx, pool, records)
 	}
 	if err != nil {
 		return serverVersion, fmt.Errorf("storage/postgres: error saving record: %w", err)
