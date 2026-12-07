@@ -280,7 +280,7 @@ func (backend *Backend) Put(
 		err = putRecordsIfMatchVersion(ctx, pool, records)
 	} else {
 		for _, record := range records {
-			err = putRecordAndChange(ctx, pool, record, false)
+			err = putRecord(ctx, pool, record)
 			if err != nil {
 				break
 			}

@@ -184,7 +184,54 @@ func TestSyncSeesChangesCommittedOutOfVersionOrder(t *testing.T) {
 	assert.Eventually(t, hasSeen("fast"), 10*time.Second, 10*time.Millisecond)
 }
 
-// Concurrent puts, conditional puts and patches neither deadlock nor hide a change from a reader syncing meanwhile.
+// An unconditional delete takes the record changes lock before the record's row, as a patch does, so a delete and a
+// patch of the same record can't deadlock: a delete that locked the row first would wait for the lock the patch holds
+// while the patch waited for the row.
+func TestDeleteTakesRecordChangesLockBeforeRow(t *testing.T) {
+	t.Parallel()
+
+	if os.Getenv("GITHUB_ACTION") != "" && runtime.GOOS == "darwin" {
+		t.Skip("Github action can not run docker on MacOS")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	dsn := testutil.StartPostgres(t)
+	backend := New(ctx, dsn)
+	t.Cleanup(func() { _ = backend.Close() })
+	_, pool, err := backend.init(ctx)
+	require.NoError(t, err)
+	_, err = backend.Put(ctx, []*databroker.Record{{Type: "example", Id: "session", Data: protoutil.NewAnyString("session")}})
+	require.NoError(t, err)
+
+	// A patch that has taken the lock and hasn't yet locked the record's row
+	patch, err := beginRecordChanges(ctx, pool)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = patch.Rollback(context.Background()) })
+
+	// The delete, waiting for the lock
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := backend.Put(ctx, []*databroker.Record{{Type: "example", Id: "session", DeletedAt: timestamppb.Now()}})
+		deleted <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int
+		err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted`).Scan(&waiting)
+		return err == nil && waiting > 0
+	}, 10*time.Second, 10*time.Millisecond, "the delete never waited for the lock")
+
+	// The patch can still lock the row
+	_, err = getRecord(ctx, patch, "example", "session", lockModeUpdate)
+	require.NoError(t, err, "the delete locked the row before the lock")
+	require.NoError(t, patch.Commit(ctx))
+	require.NoError(t, <-deleted)
+	_, err = backend.Get(ctx, "example", "session")
+	assert.True(t, storage.IsNotFound(err), "the record was not deleted: %v", err)
+}
+
+// Concurrent puts, conditional puts, patches and deletes neither deadlock nor hide a change from a reader syncing
+// meanwhile.
 func TestConcurrentWritesReachSync(t *testing.T) {
 	t.Parallel()
 
@@ -231,7 +278,7 @@ func TestConcurrentWritesReachSync(t *testing.T) {
 			for i := range writes {
 				id := (w + i) % ids
 				data := strconv.Itoa(w) + "-" + strconv.Itoa(i)
-				switch i % 3 {
+				switch i % 4 {
 				case 0:
 					if _, err := backend.Put(egCtx, []*databroker.Record{record(id, data, 0), record(id+ids, data, 0)}); err != nil {
 						return err
@@ -257,6 +304,12 @@ func TestConcurrentWritesReachSync(t *testing.T) {
 				case 2:
 					if _, _, err := backend.Patch(egCtx, []*databroker.Record{record(id, data, 0)},
 						&fieldmaskpb.FieldMask{Paths: []string{"value"}}); err != nil {
+						return err
+					}
+				case 3:
+					deleted := record(id, data, 0)
+					deleted.DeletedAt = timestamppb.Now()
+					if _, err := backend.Put(egCtx, []*databroker.Record{deleted}); err != nil {
 						return err
 					}
 				}

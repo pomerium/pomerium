@@ -427,9 +427,12 @@ func maybeAcquireLease(ctx context.Context, q querier, leaseName, leaseID string
 // committed row, after waiting for any concurrent writer to that row, so
 // this stays correct against ordinary writers that take no locks at all.
 //
-// The change takes the record_changes lock itself, so q may be the pool for a
-// single write. Several writes, or a conditional one, must use a transaction
-// begun with beginRecordChanges, which takes the lock before any row lock.
+// The change takes the record_changes lock itself, and an upsert's statement
+// takes it before the record's row, as it reads the change's version, so q may
+// be the pool for a single unconditional upsert (see putRecord). Every other
+// write must use a transaction begun with beginRecordChanges, which takes the
+// lock before any row lock: a delete doesn't read the change, which PostgreSQL
+// then inserts after deleting the row, and so after locking it.
 func putRecordAndChange(ctx context.Context, q querier, record *databroker.Record, ifMatchVersion bool) error {
 	data, err := jsonbFromAny(record.GetData())
 	if err != nil {
@@ -524,6 +527,26 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 		return storage.CheckRecordVersion(record, current)
 	}
 	return storage.NewRecordVersionMismatchError(record, current)
+}
+
+// putRecord writes a record and its change entry unconditionally, taking the
+// record_changes lock before the record's row (see putRecordAndChange).
+func putRecord(ctx context.Context, p *pgxpool.Pool, record *databroker.Record) error {
+	if record.GetDeletedAt() == nil {
+		return putRecordAndChange(ctx, p, record, false)
+	}
+
+	tx, err := beginRecordChanges(ctx, p)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := putRecordAndChange(ctx, tx, record, false); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
 }
 
 // getRecordVersion returns the stored version of a record, or 0 when there is
