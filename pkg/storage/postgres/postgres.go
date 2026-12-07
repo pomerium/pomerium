@@ -55,6 +55,36 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
+// recordChangesLockKey is the key of the transaction-level advisory lock that
+// every write to record_changes holds (see beginRecordChanges).
+const recordChangesLockKey int64 = 0x706f6d6572697563 // "pomeriuc"
+
+// beginRecordChanges starts a transaction that writes to record_changes, and
+// takes the advisory lock that serializes those writes until the transaction
+// ends.
+//
+// A change's version comes from an identity column, so it is assigned when the
+// change is inserted, not when its transaction commits. Without the lock, two
+// writers on different connections can commit out of version order: if the
+// change at version 2 commits before the one at version 1, a reader of the
+// changes after the latest version it has seen (Sync, or SyncLatest's starting
+// version) can read version 2 and move past version 1 before it is visible,
+// and never see it. Holding the lock from before the insert until commit means
+// a change only becomes visible after every change with a lower version has
+// committed or rolled back. The lock is taken first, before any row lock, so
+// that writers always take locks in the same order.
+func beginRecordChanges(ctx context.Context, p *pgxpool.Pool) (pgx.Tx, error) {
+	tx, err := p.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, recordChangesLockKey); err != nil {
+		_ = tx.Rollback(ctx)
+		return nil, fmt.Errorf("postgres: failed to lock record changes: %w", err)
+	}
+	return tx, nil
+}
+
 func clearRecords(ctx context.Context, q querier, newServerVersion uint64) error {
 	_, err := q.Exec(ctx, `DELETE FROM `+schemaName+`.`+recordChangesTableName)
 	if err != nil {
@@ -130,8 +160,14 @@ func deleteExpiredServices(ctx context.Context, q querier, cutoff time.Time) (ro
 	return cmd.RowsAffected(), nil
 }
 
-func deleteExpiredRecords(ctx context.Context, q querier, recordType string, cutoff time.Time) (int64, error) {
-	cmd, err := q.Exec(ctx, `
+func deleteExpiredRecords(ctx context.Context, p *pgxpool.Pool, recordType string, cutoff time.Time) (int64, error) {
+	tx, err := beginRecordChanges(ctx, p)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	cmd, err := tx.Exec(ctx, `
 		WITH expired AS (
 			SELECT type, id
 			FROM `+schemaName+`.`+recordsTableName+`
@@ -150,7 +186,7 @@ func deleteExpiredRecords(ctx context.Context, q querier, recordType string, cut
 	if err != nil {
 		return 0, err
 	}
-	return cmd.RowsAffected(), nil
+	return cmd.RowsAffected(), tx.Commit(ctx)
 }
 
 func enforceOptions(ctx context.Context, q querier, recordType string, options *databroker.Options) error {
@@ -389,6 +425,10 @@ func maybeAcquireLease(ctx context.Context, q querier, leaseName, leaseID string
 // exist yet). Postgres evaluates the version predicate against the latest
 // committed row, after waiting for any concurrent writer to that row, so
 // this stays correct against ordinary writers that take no locks at all.
+//
+// The change takes the record_changes lock itself, so q may be the pool for a
+// single write. Several writes, or a conditional one, must use a transaction
+// begun with beginRecordChanges, which takes the lock before any row lock.
 func putRecordAndChange(ctx context.Context, q querier, record *databroker.Record, ifMatchVersion bool) error {
 	data, err := jsonbFromAny(record.GetData())
 	if err != nil {
@@ -407,12 +447,17 @@ func putRecordAndChange(ctx context.Context, q querier, record *databroker.Recor
 	query := `
 		WITH t1 AS (
 			INSERT INTO ` + schemaName + `.` + recordChangesTableName + ` (type, id, data, modified_at, deleted_at)
-			VALUES ($1, $2, $3, $4, $5)
+			SELECT $1, $2, $3::jsonb, $4::timestamptz, $5::timestamptz
+			FROM (SELECT pg_advisory_xact_lock($6)) AS record_changes_lock
 			RETURNING *
 		)
 	`
+	// The change takes the record_changes lock (see beginRecordChanges) before
+	// its row, and so its version, exists: on its own, the statement holds the
+	// lock only until it commits; in a transaction begun with
+	// beginRecordChanges, which already holds it, this is a no-op.
 	args := []any{
-		record.GetType(), record.GetId(), data, modifiedAt, deletedAt,
+		record.GetType(), record.GetId(), data, modifiedAt, deletedAt, recordChangesLockKey,
 	}
 	// versionMatches is appended to the write's WHERE clause when the write
 	// is conditional, so a row whose version changed is left untouched and
@@ -505,7 +550,7 @@ func putRecordsIfMatchVersion(ctx context.Context, p *pgxpool.Pool, records []*d
 		return err
 	}
 
-	tx, err := p.Begin(ctx)
+	tx, err := beginRecordChanges(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -524,7 +569,7 @@ func putRecordsIfMatchVersion(ctx context.Context, p *pgxpool.Pool, records []*d
 func patchRecord(
 	ctx context.Context, p *pgxpool.Pool, record *databroker.Record, fields *fieldmaskpb.FieldMask,
 ) error {
-	tx, err := p.Begin(ctx)
+	tx, err := beginRecordChanges(ctx, p)
 	if err != nil {
 		return err
 	}

@@ -1,15 +1,26 @@
 package postgres
 
 import (
+	"context"
+	"errors"
 	"os"
 	"runtime"
+	"strconv"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/testutil"
+	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/iterutil"
+	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/storage/storagetest"
 )
@@ -114,4 +125,165 @@ func BenchmarkPut(b *testing.B) {
 	backend := New(b.Context(), dsn)
 	b.Cleanup(func() { _ = backend.Close() })
 	storagetest.BenchmarkPut(b, backend)
+}
+
+// A change that commits after a later-numbered one must still reach a reader that has already read the later one.
+// Versions come from an identity column, assigned at insert, so without serializing the writes a reader of the changes
+// after the latest version it has seen could move past a change still being committed, and never see it.
+func TestSyncSeesChangesCommittedOutOfVersionOrder(t *testing.T) {
+	t.Parallel()
+
+	if os.Getenv("GITHUB_ACTION") != "" && runtime.GOOS == "darwin" {
+		t.Skip("Github action can not run docker on MacOS")
+	}
+
+	ctx := t.Context()
+	dsn := testutil.StartPostgres(t)
+	backend := New(ctx, dsn)
+	t.Cleanup(func() { _ = backend.Close() })
+	serverVersion, pool, err := backend.init(ctx)
+	require.NoError(t, err)
+	put := func(id string) error {
+		_, err := backend.Put(ctx, []*databroker.Record{{Type: "example", Id: id, Data: protoutil.NewAnyString(id)}})
+		return err
+	}
+	require.NoError(t, put("first"))
+
+	// The reader, as the authorize service's synced copy reads: the changes after the latest version it has seen
+	var seen sync.Map
+	go func() {
+		for record, err := range backend.Sync(ctx, "example", serverVersion, 0, true) {
+			if err != nil {
+				return
+			}
+			seen.Store(record.GetId(), true)
+		}
+	}()
+	hasSeen := func(id string) func() bool {
+		return func() bool { _, ok := seen.Load(id); return ok }
+	}
+	require.Eventually(t, hasSeen("first"), 10*time.Second, 10*time.Millisecond)
+
+	// A slow writer: its change has taken its version, and its transaction is still open
+	slow, err := beginRecordChanges(ctx, pool)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = slow.Rollback(context.Background()) })
+	require.NoError(t, putRecordAndChange(ctx, slow, &databroker.Record{
+		Type: "example", Id: "slow", Data: protoutil.NewAnyString("slow"), ModifiedAt: timestamppb.Now(),
+	}, false))
+
+	// A second writer meanwhile, given time to commit and be read if nothing holds it back
+	fast := make(chan error, 1)
+	go func() { fast <- put("fast") }()
+	assert.Never(t, hasSeen("fast"), 500*time.Millisecond, 10*time.Millisecond,
+		"a later change was readable while an earlier one was still being committed")
+
+	require.NoError(t, slow.Commit(ctx))
+	require.NoError(t, <-fast)
+	assert.Eventually(t, hasSeen("slow"), 10*time.Second, 10*time.Millisecond, "the slow writer's change never reached the reader")
+	assert.Eventually(t, hasSeen("fast"), 10*time.Second, 10*time.Millisecond)
+}
+
+// Concurrent puts, conditional puts and patches neither deadlock nor hide a change from a reader syncing meanwhile.
+func TestConcurrentWritesReachSync(t *testing.T) {
+	t.Parallel()
+
+	if os.Getenv("GITHUB_ACTION") != "" && runtime.GOOS == "darwin" {
+		t.Skip("Github action can not run docker on MacOS")
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	dsn := testutil.StartPostgres(t)
+	backend := New(ctx, dsn)
+	t.Cleanup(func() { _ = backend.Close() })
+	serverVersion, _, err := backend.init(ctx)
+	require.NoError(t, err)
+
+	const writers, writes, ids = 16, 40, 8
+	record := func(id int, data string, version uint64) *databroker.Record {
+		return &databroker.Record{
+			Type: "example", Id: strconv.Itoa(id), Version: version, Data: protoutil.NewAnyString(data),
+		}
+	}
+
+	// The reader: every change it sees, by version, as the authorize service's synced copy reads them
+	seen := map[uint64]bool{}
+	var seenMu sync.Mutex
+	readerCtx, stopReader := context.WithCancel(ctx)
+	readerDone := make(chan error, 1)
+	go func() {
+		for record, err := range backend.Sync(readerCtx, "example", serverVersion, 0, true) {
+			if err != nil {
+				readerDone <- err
+				return
+			}
+			seenMu.Lock()
+			seen[record.GetVersion()] = true
+			seenMu.Unlock()
+		}
+		readerDone <- nil
+	}()
+
+	eg, egCtx := errgroup.WithContext(ctx)
+	for w := range writers {
+		eg.Go(func() error {
+			for i := range writes {
+				id := (w + i) % ids
+				data := strconv.Itoa(w) + "-" + strconv.Itoa(i)
+				switch i % 3 {
+				case 0:
+					if _, err := backend.Put(egCtx, []*databroker.Record{record(id, data, 0), record(id+ids, data, 0)}); err != nil {
+						return err
+					}
+				case 1:
+					// A conditional write of two records, in the opposite order to the other writers' next one
+					current, err := backend.Get(egCtx, "example", strconv.Itoa(id))
+					if storage.IsNotFound(err) {
+						continue
+					} else if err != nil {
+						return err
+					}
+					other, err := backend.Get(egCtx, "example", strconv.Itoa(id+ids))
+					if err != nil && !storage.IsNotFound(err) {
+						return err
+					}
+					_, err = backend.Put(egCtx, []*databroker.Record{
+						record(id+ids, data, other.GetVersion()), record(id, data, current.GetVersion()),
+					}, storage.WithIfMatchVersion())
+					if err != nil && !databroker.IsRecordVersionMismatch(err) {
+						return err
+					}
+				case 2:
+					if _, _, err := backend.Patch(egCtx, []*databroker.Record{record(id, data, 0)},
+						&fieldmaskpb.FieldMask{Paths: []string{"value"}}); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		})
+	}
+	require.NoError(t, eg.Wait())
+
+	// Every change committed, and the reader caught up with them all
+	_, pool, err := backend.init(ctx)
+	require.NoError(t, err)
+	rows, err := pool.Query(ctx, `SELECT version FROM `+schemaName+`.`+recordChangesTableName+` WHERE type='example'`)
+	require.NoError(t, err)
+	committed, err := pgx.CollectRows(rows, pgx.RowTo[uint64])
+	require.NoError(t, err)
+	require.NotEmpty(t, committed)
+	assert.EventuallyWithT(t, func(c *assert.CollectT) {
+		seenMu.Lock()
+		defer seenMu.Unlock()
+		for _, version := range committed {
+			assert.True(c, seen[version], "version %d not seen", version)
+		}
+	}, 10*time.Second, 50*time.Millisecond)
+	stopReader()
+	err = <-readerDone
+	if err != nil && !errors.Is(err, context.Canceled) {
+		require.NoError(t, err)
+	}
 }
