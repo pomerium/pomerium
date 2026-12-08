@@ -145,6 +145,11 @@ func TestClientLookup(t *testing.T) {
 					clientSecret: nullable.From("bar"),
 				},
 				{
+					name:         "prefix partial segment",
+					clientID:     "https://example.com/barbaz",
+					clientSecret: nullable.From("bar"),
+				},
+				{
 					name:         "regix match",
 					clientID:     "https://example.com/foo/bar/baz",
 					clientSecret: nullable.From("baz"),
@@ -327,9 +332,9 @@ func TestClientLookup(t *testing.T) {
 				},
 			},
 		},
-		// === Order matters for how the route's address inherits oidc bridge enabled ===
+		// Route order matters
 		{
-			name: "disabled prefix first",
+			name: "disabled prefix",
 			routes: []config.Policy{
 				{
 					From:   "https://example.com",
@@ -353,7 +358,7 @@ func TestClientLookup(t *testing.T) {
 			},
 		},
 		{
-			name: "disabled path first",
+			name: "disabled path",
 			routes: []config.Policy{
 				{
 					From: "https://example.com",
@@ -377,7 +382,7 @@ func TestClientLookup(t *testing.T) {
 			},
 		},
 		{
-			name: "disabled regex first",
+			name: "disabled regex",
 			routes: []config.Policy{
 				{
 					From:  "https://example.com",
@@ -401,7 +406,7 @@ func TestClientLookup(t *testing.T) {
 			},
 		},
 		{
-			name: "enabled catchall first",
+			name: "enabled catch-all",
 			routes: []config.Policy{
 				{
 					From:       "https://example.com",
@@ -424,7 +429,33 @@ func TestClientLookup(t *testing.T) {
 			},
 		},
 		{
-			name: "disabled host unmatched path",
+			name: "unset prefix",
+			routes: []config.Policy{
+				{
+					From:   "https://example.com",
+					Prefix: "/admin",
+				},
+				{
+					From:       "https://example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+			testcases: []testcase{
+				{
+					name:        "admin",
+					clientID:    "https://example.com/admin",
+					redirectURI: nullable.From("https://example.com/admin/callback"),
+					expectErr:   errLookupNotFound,
+				},
+				{
+					name:        "other",
+					clientID:    "https://example.com/other",
+					redirectURI: nullable.From("https://example.com/other/callback"),
+				},
+			},
+		},
+		{
+			name: "disabled host",
 			routes: []config.Policy{
 				{
 					From:       "https://*.example.com",
@@ -447,7 +478,107 @@ func TestClientLookup(t *testing.T) {
 				},
 			},
 		},
-		// ===
+		{
+			name: "unset host",
+			routes: []config.Policy{
+				{
+					From:       "https://*.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+				{
+					From: "https://api.example.com",
+				},
+			},
+			testcases: []testcase{
+				{
+					name:        "exact",
+					clientID:    "https://api.example.com",
+					redirectURI: nullable.From("https://api.example.com/callback"),
+					expectErr:   errLookupNotFound,
+				},
+				{
+					name:        "wildcard",
+					clientID:    "https://other.example.com",
+					redirectURI: nullable.From("https://other.example.com/callback"),
+				},
+			},
+		},
+		// Wildcard route order matters
+		{
+			name: "disabled wildcard prefix",
+			routes: []config.Policy{
+				{
+					From:   "https://*.example.com",
+					Prefix: "/admin",
+					OidcBridge: nullable.From(config.OIDCBridge{
+						Enabled: nullable.From(false),
+					}),
+				},
+				{
+					From:       "https://*.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+			testcases: []testcase{
+				{
+					name:        "admin",
+					clientID:    "https://a.example.com/admin",
+					redirectURI: nullable.From("https://a.example.com/admin/callback"),
+					expectErr:   errLookupNotFound,
+				},
+			},
+		},
+		// First matching wildcard takes precedence even on a subdomain
+		{
+			name: "nested wildcard",
+			routes: []config.Policy{
+				{
+					From:       "https://*.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+				{
+					From: "https://*.foo.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{
+						Enabled: nullable.From(false),
+					}),
+				},
+			},
+			testcases: []testcase{
+				{
+					name:        "subdomain",
+					clientID:    "https://a.foo.example.com",
+					redirectURI: nullable.From("https://a.foo.example.com/callback"),
+				},
+			},
+		},
+		{
+			name: "disabled nested wildcard",
+			routes: []config.Policy{
+				{
+					From: "https://*.foo.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{
+						Enabled: nullable.From(false),
+					}),
+				},
+				{
+					From:       "https://*.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+			testcases: []testcase{
+				{
+					name:        "subdomain",
+					clientID:    "https://a.foo.example.com",
+					redirectURI: nullable.From("https://a.foo.example.com/callback"),
+					expectErr:   errLookupNotFound,
+				},
+				{
+					name:        "other",
+					clientID:    "https://a.example.com",
+					redirectURI: nullable.From("https://a.example.com/callback"),
+				},
+			},
+		},
 	} {
 		var c ClientLookup
 		setupClientLookup(t, &c, tcGroup.routes)

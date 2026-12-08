@@ -106,37 +106,15 @@ func (c *ClientLookup) buildForConfig(o *config.Options) {
 	c.nonWildcardRoutes = make(map[string][]*config.Policy)
 	c.wildcardRoutes = make([]*config.Policy, 0)
 	c.globalOptions = o
-
-	// Index all of the routes with the OIDCBridge option set or explicitly disabled.
+	// we must index ALL routes to maintain consistency for how enabled/disabled is set.
+	// this depends on route ordering - a best effort match to how we translate these to envoy routes
+	// and how Envoy handles them.
 	for r := range o.GetAllPolicies() {
-		oidcBridgePolicy := o.GetOIDCBridgeForPolicy(r)
-		if oidcBridgePolicy.IsDisabled() {
-			c.buildDisabled(r)
-		}
-		if !oidcBridgePolicy.IsEnabled() {
-			continue
-		}
-		c.buildEnabled(r)
+		c.buildIndex(r)
 	}
 }
 
-func (c *ClientLookup) buildDisabled(r *config.Policy) {
-	fromURL, err := urlutil.ParseAndValidateURL(r.From)
-	if err != nil {
-		// Config validation is performed separately, so this branch should
-		// never be hit in practice.
-		return
-	}
-
-	host := fromURL.Host
-	hasWildcard := strings.Contains(host, "*")
-	if hasWildcard {
-		return
-	}
-	c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
-}
-
-func (c *ClientLookup) buildEnabled(r *config.Policy) {
+func (c *ClientLookup) buildIndex(r *config.Policy) {
 	fromURL, err := urlutil.ParseAndValidateURL(r.From)
 	if err != nil {
 		// Config validation is performed separately, so this branch should
@@ -156,15 +134,6 @@ func (c *ClientLookup) buildEnabled(r *config.Policy) {
 
 func (c *ClientLookup) Empty() bool {
 	return len(c.nonWildcardRoutes) == 0 && len(c.wildcardRoutes) == 0
-}
-
-type LookupMatchResult struct {
-	Info *ClientInfo
-	Err  error
-}
-
-func (l LookupMatchResult) AsTuple() (*ClientInfo, error) {
-	return l.Info, l.Err
 }
 
 // can iterates through the given routes to see if there is a possible match and if there is, validates it

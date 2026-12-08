@@ -1313,7 +1313,7 @@ func (o *OIDCBridge) IsEnabled() bool {
 // IsDisabled returns true when the config explicitly opts-out of
 // OIDC Bridge functionality.
 func (o *OIDCBridge) IsDisabled() bool {
-	return o != nil && (!o.Enabled.Or(true))
+	return o == nil || (!o.Enabled.Or(true))
 }
 
 // GetCodecType gets a codec type.
