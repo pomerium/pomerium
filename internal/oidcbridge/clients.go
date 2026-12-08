@@ -14,6 +14,8 @@ import (
 	"github.com/pomerium/pomerium/internal/urlutil"
 )
 
+var ErrUnknownClientID = errors.New("unknown client_id")
+
 type ClientInfo struct {
 	// ID is the client_id string.
 	ID string
@@ -92,9 +94,6 @@ type ClientLookup struct {
 	// Routes keyed by "From" URL host.
 	nonWildcardRoutes map[string][]*config.Policy
 
-	// Routes Keyed by "From" URL host, that are explicitly disabled for OIDCBridge (Enabled=false)
-	nonWildcardDisabled map[string][]*config.Policy
-
 	// List of all wildcard "From" URL clients.
 	wildcardRoutes []*config.Policy
 
@@ -105,11 +104,10 @@ type ClientLookup struct {
 // buildForConfig rebuilds the ClientLookup for the provided configuration.
 func (c *ClientLookup) buildForConfig(o *config.Options) {
 	c.nonWildcardRoutes = make(map[string][]*config.Policy)
-	c.nonWildcardDisabled = make(map[string][]*config.Policy)
 	c.wildcardRoutes = make([]*config.Policy, 0)
 	c.globalOptions = o
 
-	// Index all of the routes with the OIDCBridge option set.
+	// Index all of the routes with the OIDCBridge option set or explicitly disabled.
 	for r := range o.GetAllPolicies() {
 		oidcBridgePolicy := o.GetOIDCBridgeForPolicy(r)
 		if oidcBridgePolicy.IsDisabled() {
@@ -135,7 +133,7 @@ func (c *ClientLookup) buildDisabled(r *config.Policy) {
 	if hasWildcard {
 		return
 	}
-	c.nonWildcardDisabled[host] = append(c.nonWildcardDisabled[host], r)
+	c.nonWildcardRoutes[host] = append(c.nonWildcardRoutes[host], r)
 }
 
 func (c *ClientLookup) buildEnabled(r *config.Policy) {
@@ -170,12 +168,16 @@ func (l LookupMatchResult) AsTuple() (*ClientInfo, error) {
 }
 
 // can iterates through the given routes to see if there is a possible match and if there is, validates it
-func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL, parsedRedirect *url.URL, clientID string, redirectURI string) (*LookupMatchResult, bool) {
+func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL, parsedRedirect *url.URL, clientID string, redirectURI string) (*ClientInfo, error) {
 	for _, r := range routesToScan {
 		clientMatches := r.Matches(asRequestURL(parsedClient), false)
 		if !clientMatches {
 			continue
 		}
+		if c.globalOptions.GetOIDCBridgeForPolicy(r).IsDisabled() {
+			return nil, ErrUnknownClientID
+		}
+
 		info := ClientInfo{
 			ID:          clientID,
 			RedirectURI: redirectURI,
@@ -193,33 +195,24 @@ func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL
 			// OpenId Connect Core §3.1.2.1, registered redirect_uri validation.
 			if slices.Contains(oidcBridge.RedirectURIs.Value, info.RedirectURI) {
 				// return &info, nil
-				return &LookupMatchResult{Info: &info}, true
+				return &info, nil
 			}
 			// return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
-			return &LookupMatchResult{
-				Err: fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI),
-			}, true
+			return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
 		}
 
 		// default fallback : any subpath of the parsedClient is accepted
 		if !r.Matches(asRequestURL(parsedRedirect), false) {
-			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
-			return &LookupMatchResult{
-				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
-			}, true
+			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
 		}
 		if !redirectURIMatches(parsedClient, parsedRedirect) {
-			return &LookupMatchResult{
-				Err: fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID),
-			}, true
+			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
 			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
 		}
-		return &LookupMatchResult{
-			Info: &info,
-		}, true
+		return &info, nil
 	}
 
-	return nil, false
+	return nil, ErrUnknownClientID
 }
 
 // Lookup returns the ClientInfo for the given clientID and redirectURI, or an
@@ -243,28 +236,11 @@ func (c *ClientLookup) Lookup(clientID, redirectURI string) (*ClientInfo, error)
 		return nil, fmt.Errorf("invalid redirect_uri: %w", err)
 	}
 
+	routesToScan := c.wildcardRoutes
 	if routes, ok := c.nonWildcardRoutes[parsedClient.Host]; ok {
-		result, ok := c.scan(routes, parsedClient, parsedRedirect, clientID, redirectURI)
-		if ok {
-			return result.AsTuple()
-		}
-		return nil, errors.New("unknown client_id")
+		routesToScan = routes
 	}
-
-	if blacklist, ok := c.nonWildcardDisabled[parsedClient.Host]; ok {
-		for _, r := range blacklist {
-			if r.Matches(asRequestURL(parsedClient), false) {
-				return nil, errors.New("unknown client_id")
-			}
-		}
-	}
-
-	result, ok := c.scan(c.wildcardRoutes, parsedClient, parsedRedirect, clientID, redirectURI)
-	if ok {
-		return result.AsTuple()
-	}
-
-	return nil, errors.New("unknown client_id")
+	return c.scan(routesToScan, parsedClient, parsedRedirect, clientID, redirectURI)
 }
 
 // redirectURIMatches returns whether redirect is equal to or a "child" path of client.
