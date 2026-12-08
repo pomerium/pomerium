@@ -2,7 +2,7 @@
 
 E2E tests for Pomerium's global [`downstream_mtls` settings](https://www.pomerium.com/docs/reference/downstream-mtls-settings)
 (client certificate requirements for end users), exercised against the
-**official published Pomerium Docker image** with a real Keycloak IdP and a
+**Pomerium Docker image built from the current source** with a real Keycloak IdP and a
 real browser.
 
 The suite is **Playwright-native**, following the same architecture as the
@@ -14,7 +14,7 @@ It complements the parent acceptance suite with a different harness:
 |                     | `internal/acceptance` (parent) | this suite |
 |---------------------|--------------------------------|------------|
 | Orchestration       | docker-compose                 | testcontainers (from Playwright global setup) |
-| Pomerium            | built from source              | official image (`pomerium/pomerium:main`) |
+| Pomerium            | built from source              | built from source (override with `POMERIUM_IMAGE`) |
 | mTLS coverage       | deprecated per-route `tls_downstream_client_ca_file` | global `downstream_mtls` + IdP login combined |
 
 Everything is injected into containers as **volume mounts**: the Pomerium
@@ -47,7 +47,7 @@ from the browser on the host and from inside the containers alike.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `POMERIUM_IMAGE` | `pomerium/pomerium:main` | Image under test (`:latest`, `git-<sha>`, ... for bisecting) |
+| `POMERIUM_IMAGE` | built from source | Image under test; set it (`pomerium/pomerium:main`, `git-<sha>`, ...) to skip the build |
 | `MTLS_E2E_LOGS` | unset | Stream container + cert-gen logs to the console |
 | (certs path) | `.certs/mtls` | Client-certificate fixture location used by the specs (currently fixed in code) |
 
