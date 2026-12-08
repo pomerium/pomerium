@@ -21,6 +21,8 @@ const (
 	UnsupportedGrantType ErrorCode = "unsupported_grant_type"
 	// InvalidScope The requested scope is invalid, unknown, malformed, or exceeds the scope granted by the resource owner.
 	InvalidScope ErrorCode = "invalid_scope"
+	// ServerError The authorization server encountered an unexpected condition that prevented it from fulfilling the request.
+	ServerError ErrorCode = "server_error"
 )
 
 type Error struct {
