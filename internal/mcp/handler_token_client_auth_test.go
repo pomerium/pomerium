@@ -57,16 +57,19 @@ func TestTokenClientLookupFailureIsNotClientError(t *testing.T) {
 			name:       "databroker unavailable",
 			err:        status.Error(codes.Unavailable, "connection refused"),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "server_error",
 		},
 		{
 			name:       "databroker deadline exceeded",
 			err:        status.Error(codes.DeadlineExceeded, "context deadline exceeded"),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "server_error",
 		},
 		{
 			name:       "client metadata fetch failed",
 			err:        fmt.Errorf("%w: upstream returned 502", ErrClientMetadataFetch),
 			wantStatus: http.StatusInternalServerError,
+			wantError:  "server_error",
 		},
 		{
 			// The contrast case: the client really is gone.
@@ -102,14 +105,9 @@ func TestTokenClientLookupFailureIsNotClientError(t *testing.T) {
 			srv.Token(w, req)
 
 			assert.Equal(t, tc.wantStatus, w.Code)
-			if tc.wantError != "" {
-				var body map[string]any
-				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
-				assert.Equal(t, tc.wantError, body["error"])
-			} else {
-				assert.NotContains(t, w.Body.String(), "invalid_client",
-					"a server-side failure must not tell the client its registration is dead")
-			}
+			var body map[string]any
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body), "body: %s", w.Body.String())
+			assert.Equal(t, tc.wantError, body["error"])
 		})
 	}
 }
