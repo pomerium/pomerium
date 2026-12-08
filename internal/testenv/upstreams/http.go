@@ -513,9 +513,12 @@ func (h *httpUpstream) DialWS(r testenv.Route, f func(conn *websocket.Conn) erro
 	defer span.End()
 
 	client := h.getRouteClient(r, &options)
+	// the client's config offers h2 once it has used HTTP/2; websockets need HTTP/1.1
+	tlsConfig := client.Transport.(*Transport).Base.TLSClientConfig.Clone()
+	tlsConfig.NextProtos = []string{"http/1.1"}
 	d := &websocket.Dialer{
 		HandshakeTimeout: 10 * time.Second,
-		TLSClientConfig:  client.Transport.(*Transport).Base.TLSClientConfig,
+		TLSClientConfig:  tlsConfig,
 		Jar:              client.Jar,
 	}
 	if options.dialerHook != nil {
@@ -523,7 +526,9 @@ func (h *httpUpstream) DialWS(r testenv.Route, f func(conn *websocket.Conn) erro
 	}
 	conn, resp, err := d.DialContext(options.requestCtx, u.String(), nil)
 	if err != nil {
-		resp.Body.Close()
+		if resp != nil {
+			resp.Body.Close()
+		}
 		return fmt.Errorf("DialContext: %w", err)
 	}
 	defer conn.Close()
