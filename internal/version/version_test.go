@@ -53,6 +53,66 @@ func TestSetFromBuildInfo(t *testing.T) {
 	}
 }
 
+// When pomerium is a dependency of another module (e.g. the ingress
+// controller), the main module and vcs settings describe that module, so the
+// version must come from the dependency instead.
+func TestSetFromBuildInfoDependency(t *testing.T) {
+	settings := []debug.BuildSetting{
+		{Key: "vcs", Value: "git"},
+		{Key: "vcs.revision", Value: "0123456789abcdef0123456789abcdef01234567"},
+		{Key: "vcs.time", Value: "2026-01-01T00:00:00Z"},
+	}
+	main := debug.Module{Path: "github.com/pomerium/ingress-controller", Version: "v0.32.0"}
+
+	for _, tc := range []struct {
+		name         string
+		deps         []*debug.Module
+		expect       string
+		expectCommit string
+		expectTime   string
+	}{
+		{
+			"release",
+			[]*debug.Module{{Path: "github.com/pomerium/pomerium", Version: "v0.34.0"}},
+			"v0.34.0", "", "",
+		},
+		{
+			"pseudo-version",
+			[]*debug.Module{{Path: "github.com/pomerium/pomerium", Version: "v0.34.1-0.20261207193019-f4e8e07a53e4"}},
+			"v0.34.1-0.20261207193019-f4e8e07a53e4", "f4e8e07a53e4", "2026-12-07T19:30:19Z",
+		},
+		{
+			"replaced with a version",
+			[]*debug.Module{{
+				Path: "github.com/pomerium/pomerium", Version: "v0.34.0",
+				Replace: &debug.Module{Path: "github.com/example/pomerium", Version: "v0.34.1-0.20261207193019-f4e8e07a53e4"},
+			}},
+			"v0.34.1-0.20261207193019-f4e8e07a53e4", "f4e8e07a53e4", "2026-12-07T19:30:19Z",
+		},
+		{
+			"replaced with a directory",
+			[]*debug.Module{{
+				Path: "github.com/pomerium/pomerium", Version: "v0.34.0",
+				Replace: &debug.Module{Path: "../pomerium", Version: "(devel)"},
+			}},
+			"v0.34.0", "", "",
+		},
+		{
+			"not a dependency",
+			[]*debug.Module{{Path: "github.com/pomerium/pomerium/pkg/grpc/config", Version: "v0.34.0"}},
+			"v0.0.0", "", "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resetVars(t)
+			setFromBuildInfo(&debug.BuildInfo{Main: main, Deps: tc.deps, Settings: settings})
+			assert.Equal(t, tc.expect, Version)
+			assert.Equal(t, tc.expectCommit, GitCommit)
+			assert.Equal(t, tc.expectTime, BuildTime())
+		})
+	}
+}
+
 func TestUserAgent(t *testing.T) {
 	resetVars(t)
 	Version, GitCommit = "v1.0.0", "f4e8e07a53e4dfb3c1559b0f732c721d9ee08bc1"

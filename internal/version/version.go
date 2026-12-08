@@ -35,9 +35,16 @@ func init() {
 	}
 }
 
-// setFromBuildInfo populates the version variables from the version control
-// information the go command embeds in binaries it builds
+const modulePath = "github.com/pomerium/pomerium"
+
+// setFromBuildInfo populates the version variables from the module and
+// version control information the go command embeds in binaries it builds.
 func setFromBuildInfo(info *debug.BuildInfo) {
+	if info.Main.Path != modulePath {
+		setFromDependency(info.Deps)
+		return
+	}
+
 	if v := info.Main.Version; v != "" && v != "(devel)" {
 		Version = v
 	}
@@ -50,6 +57,34 @@ func setFromBuildInfo(info *debug.BuildInfo) {
 				Timestamp = strconv.FormatInt(t.Unix(), 10)
 			}
 		}
+	}
+}
+
+// setFromDependency populates the version variables when pomerium is built as
+// a dependency of another module, such as the ingress controller.
+func setFromDependency(deps []*debug.Module) {
+	for _, dep := range deps {
+		if dep.Path != modulePath {
+			continue
+		}
+		// a module replaced by a directory has no version of its own
+		if dep.Replace != nil && dep.Replace.Version != "" && dep.Replace.Version != "(devel)" {
+			dep = dep.Replace
+		}
+		if dep.Version == "" || dep.Version == "(devel)" {
+			return
+		}
+		Version = dep.Version
+		if !module.IsPseudoVersion(Version) {
+			return
+		}
+		if rev, err := module.PseudoVersionRev(Version); err == nil {
+			GitCommit = rev
+		}
+		if t, err := module.PseudoVersionTime(Version); err == nil {
+			Timestamp = strconv.FormatInt(t.Unix(), 10)
+		}
+		return
 	}
 }
 
