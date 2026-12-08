@@ -14,13 +14,14 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/signal"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
-	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -177,7 +178,7 @@ func (backend *Backend) Clear(ctx context.Context) error {
 func (backend *Backend) Get(
 	ctx context.Context,
 	recordType, recordID string,
-) (*databroker.Record, error) {
+) (*databrokerpb.Record, error) {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
 	defer cancel(nil)
 
@@ -204,7 +205,7 @@ func (backend *Backend) GetCheckpoint(
 func (backend *Backend) GetOptions(
 	ctx context.Context,
 	recordType string,
-) (*databroker.Options, error) {
+) (*databrokerpb.Options, error) {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
 	defer cancel(nil)
 
@@ -221,6 +222,7 @@ func (backend *Backend) Lease(
 	ctx context.Context,
 	leaseName, leaseID string,
 	ttl time.Duration,
+	metadata *structpb.Struct,
 ) (acquired bool, err error) {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
 	defer cancel(nil)
@@ -230,12 +232,24 @@ func (backend *Backend) Lease(
 		return false, err
 	}
 
-	leaseHolderID, err := maybeAcquireLease(ctx, conn, leaseName, leaseID, ttl)
+	leaseHolderID, err := maybeAcquireLease(ctx, conn, leaseName, leaseID, ttl, metadata)
 	if err != nil {
 		return false, err
 	}
 
 	return leaseHolderID == leaseID, nil
+}
+
+func (backend *Backend) ListLeases(ctx context.Context) ([]*databrokerpb.Lease, error) {
+	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
+	defer cancel(nil)
+
+	_, conn, err := backend.init(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return listLeases(ctx, conn)
 }
 
 // ListTypes lists the record types.
@@ -254,7 +268,7 @@ func (backend *Backend) ListTypes(ctx context.Context) ([]string, error) {
 // Put puts a record into Postgres.
 func (backend *Backend) Put(
 	ctx context.Context,
-	records []*databroker.Record,
+	records []*databrokerpb.Record,
 	opts ...storage.PutOption,
 ) (serverVersion uint64, err error) {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
@@ -289,7 +303,7 @@ func (backend *Backend) Put(
 	for recordType := range recordTypes {
 		options, err := getOptions(ctx, pool, recordType)
 		if st, ok := status.FromError(err); ok && st.Code() == codes.NotFound {
-			options = new(databroker.Options)
+			options = new(databrokerpb.Options)
 		} else if err != nil {
 			return serverVersion, fmt.Errorf("storage/postgres: error getting options: %w", err)
 		}
@@ -306,9 +320,9 @@ func (backend *Backend) Put(
 // Patch updates specific fields of existing records in Postgres.
 func (backend *Backend) Patch(
 	ctx context.Context,
-	records []*databroker.Record,
+	records []*databrokerpb.Record,
 	fields *fieldmaskpb.FieldMask,
-) (uint64, []*databroker.Record, error) {
+) (uint64, []*databrokerpb.Record, error) {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
 	defer cancel(nil)
 
@@ -317,7 +331,7 @@ func (backend *Backend) Patch(
 		return serverVersion, nil, err
 	}
 
-	patchedRecords := make([]*databroker.Record, 0, len(records))
+	patchedRecords := make([]*databrokerpb.Record, 0, len(records))
 
 	now := timestamppb.Now()
 
@@ -355,7 +369,7 @@ func (backend *Backend) SetCheckpoint(
 func (backend *Backend) SetOptions(
 	ctx context.Context,
 	recordType string,
-	options *databroker.Options,
+	options *databrokerpb.Options,
 ) error {
 	ctx, cancel := contextutil.Merge(ctx, backend.closeCtx)
 	defer cancel(nil)

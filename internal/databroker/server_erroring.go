@@ -44,6 +44,10 @@ func (srv *erroringServer) List(_ context.Context, _ *registrypb.ListRequest) (*
 	return nil, srv.err
 }
 
+func (srv *erroringServer) ListLeases(_ context.Context, _ *databrokerpb.ListLeasesRequest) (*databrokerpb.ListLeasesResponse, error) {
+	return nil, srv.err
+}
+
 func (srv *erroringServer) ListTypes(_ context.Context, _ *emptypb.Empty) (*databrokerpb.ListTypesResponse, error) {
 	return nil, srv.err
 }

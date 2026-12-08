@@ -95,9 +95,13 @@ func (locker *Leaser) runOnce(ctx context.Context, resetBackoff func()) error {
 	res, err := locker.handler.GetDataBrokerServiceClient().AcquireLease(ctx, &databrokerpb.AcquireLeaseRequest{
 		Name:     locker.leaseName,
 		Duration: durationpb.New(locker.ttl),
+		Metadata: locker.cfg.metadata,
 	})
 	// if the lease already exists, retry later
 	if status.Code(err) == codes.AlreadyExists {
+		log.Ctx(ctx).Debug().
+			Str("lease-name", locker.leaseName).
+			Msg("leaser: lease is already held")
 		return nil
 	} else if err != nil {
 		log.Ctx(ctx).Error().Err(err).Str("lease-name", locker.leaseName).Msg("leaser: error acquiring lease")
