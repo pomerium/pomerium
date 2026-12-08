@@ -119,7 +119,6 @@ func (srv *debugServer) versionHandler() http.HandlerFunc {
 		Version     string `json:"version"`
 		FullVersion string `json:"full_version"`
 		GitCommit   string `json:"git_commit"`
-		BuildMeta   string `json:"build_meta"`
 		BuildTime   string `json:"build_time"`
 	}
 	type envoyVersion struct {
@@ -141,7 +140,6 @@ func (srv *debugServer) versionHandler() http.HandlerFunc {
 				Version:     version.Version,
 				FullVersion: version.FullVersion(),
 				GitCommit:   version.GitCommit,
-				BuildMeta:   version.BuildMeta,
 				BuildTime:   version.BuildTime(),
 			},
 			Envoy: envoyVersion{
