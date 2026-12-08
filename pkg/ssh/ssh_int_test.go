@@ -133,13 +133,18 @@ func (s *SSHTestSuite) SetupSuite() {
 		})
 }
 
+// certPrincipal is the principal in user certificates issued by toCertKey. The
+// ssh_ca criterion checks it against the SSH login name (without the @route
+// suffix), so tests that rely on ssh_ca must log in as this user.
+const certPrincipal = "username"
+
 func (s *SSHTestSuite) toCertKey(pk gossh.Signer) gossh.Signer {
 	caSigner, err := gossh.NewSignerFromKey(s.ClientCAKey)
 	s.Require().NoError(err)
 	cert := &gossh.Certificate{
 		CertType:        gossh.UserCert,
 		Key:             pk.PublicKey(),
-		ValidPrincipals: []string{"username"},
+		ValidPrincipals: []string{certPrincipal},
 		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
 		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
@@ -1181,7 +1186,7 @@ allow:
 			user := s.lookupUser(api.RouteUserEmail(1))
 			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			certKey := s.toCertKey(randomUserKey)
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
+			cc := s.newClientConfig(certPrincipal, api.RouteName(), user.Email)
 			cc.Auth = []gossh.AuthMethod{
 				gossh.PublicKeys(certKey),
 				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
@@ -1203,7 +1208,7 @@ allow:
 			cert := &gossh.Certificate{
 				CertType:        gossh.UserCert,
 				Key:             randomUserKey.PublicKey(),
-				ValidPrincipals: []string{"username"},
+				ValidPrincipals: []string{certPrincipal},
 				ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
 				ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 			}
@@ -1212,7 +1217,7 @@ allow:
 			certKey, err := gossh.NewCertSigner(cert, randomUserKey)
 			s.Require().NoError(err)
 
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
+			cc := s.newClientConfig(certPrincipal, api.RouteName(), user.Email)
 			cc.Auth = []gossh.AuthMethod{
 				gossh.PublicKeys(certKey),
 				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {

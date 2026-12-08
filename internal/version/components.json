@@ -2,5 +2,5 @@
   "config": "v0.50.0",
   "hosted-authenticate-oidc": "v0.1.0",
   "mcp": "v0.39.0",
-  "ssh": "v0.25.0"
+  "ssh": "v0.26.0"
 }
