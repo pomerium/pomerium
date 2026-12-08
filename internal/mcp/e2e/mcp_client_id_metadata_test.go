@@ -222,6 +222,7 @@ func TestMCPServer_AcceptsExternalClientCIMD(t *testing.T) {
 		resp, err := upstreams.AuthenticateFlow(ctx, authClient, req, "user@example.com", false)
 		require.NoError(t, err)
 		defer resp.Body.Close()
+		resp = submitConsent(t, authClient, resp, true)
 
 		var returnedState string
 		ts.authCode, returnedState, _ = parseCallbackParams(t, resp.Header.Get("Location"))
