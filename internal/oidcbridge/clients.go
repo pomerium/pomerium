@@ -91,6 +91,8 @@ func validateClientIDURL(u *url.URL) error {
 
 // ClientLookup is an indexed view of the routes with the OIDCBridge option set.
 type ClientLookup struct {
+	enabledRoutesCount int
+
 	// Routes keyed by "From" URL host.
 	nonWildcardRoutes map[string][]*config.Policy
 
@@ -110,6 +112,9 @@ func (c *ClientLookup) buildForConfig(o *config.Options) {
 	// this depends on route ordering - a best effort match to how we translate these to envoy routes
 	// and how Envoy handles them.
 	for r := range o.GetAllPolicies() {
+		if o.GetOIDCBridgeForPolicy(r).IsEnabled() {
+			c.enabledRoutesCount++
+		}
 		c.buildIndex(r)
 	}
 }
@@ -133,7 +138,7 @@ func (c *ClientLookup) buildIndex(r *config.Policy) {
 }
 
 func (c *ClientLookup) Empty() bool {
-	return len(c.nonWildcardRoutes) == 0 && len(c.wildcardRoutes) == 0
+	return c.enabledRoutesCount == 0
 }
 
 // can iterates through the given routes to see if there is a possible match and if there is, validates it

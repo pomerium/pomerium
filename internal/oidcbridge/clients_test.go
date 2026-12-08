@@ -870,26 +870,170 @@ func TestClientLookupWildcardPrecedence(t *testing.T) {
 	}
 }
 
-// func TestClientLookupEnabledPathWithDisabledFallback(t *testing.T) {
-// 	var c ClientLookup
-// 	setupClientLookup(t, &c, []config.Policy{
-// 		{
-// 			From:       "https://example.com",
-// 			Prefix:     "/app",
-// 			OidcBridge: nullable.From(config.OIDCBridge{}),
-// 		},
-// 		{
-// 			From: "https://example.com",
-// 			OidcBridge: nullable.From(config.OIDCBridge{
-// 				Enabled: nullable.From(false),
-// 			}),
-// 		},
-// 	})
+func TestClientLookupEmpty(t *testing.T) {
+	t.Parallel()
 
-// 	info, err := c.Lookup(
-// 		"https://example.com/app",
-// 		"https://example.com/app/callback",
-// 	)
-// 	require.NoError(t, err)
-// 	require.NotNil(t, info)
-// }
+	upstream := config.WeightedURLs{{URL: url.URL{Scheme: "http", Host: "localhost:1234"}}}
+
+	type testcase struct {
+		name   string
+		routes []config.Policy
+	}
+
+	empty := []testcase{
+		{
+			name:   "no routes",
+			routes: []config.Policy{},
+		},
+		{
+			name: "unset",
+			routes: []config.Policy{
+				{
+					From: "https://example.com",
+				},
+			},
+		},
+		{
+			name: "disabled",
+			routes: []config.Policy{
+				{
+					From:       "https://example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{Enabled: nullable.From(false)}),
+				},
+			},
+		},
+	}
+	for _, tc := range empty {
+		t.Run(tc.name, func(t *testing.T) {
+			var c ClientLookup
+			setupClientLookup(t, &c, tc.routes)
+			assert.True(t, c.Empty())
+		})
+	}
+
+	nonEmpty := []testcase{
+		{
+			name: "enabled",
+			routes: []config.Policy{
+				{
+					From:       "https://example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+		},
+		{
+			name: "wildcard enabled",
+			routes: []config.Policy{
+				{
+					From:       "https://*.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+		},
+		{
+			name: "mixed",
+			routes: []config.Policy{
+				{
+					From:       "https://disabled.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{Enabled: nullable.From(false)}),
+				},
+				{
+					From: "https://unset.example.com",
+				},
+				{
+					From:       "https://enabled.example.com",
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+		},
+	}
+	for _, tc := range nonEmpty {
+		t.Run(tc.name, func(t *testing.T) {
+			var c ClientLookup
+			setupClientLookup(t, &c, tc.routes)
+			assert.False(t, c.Empty())
+		})
+	}
+
+	type globalTestcase struct {
+		name   string
+		global *config.OIDCBridge
+		routes []config.Policy
+	}
+
+	globalEmpty := []globalTestcase{
+		{
+			name:   "global disabled",
+			global: &config.OIDCBridge{Enabled: nullable.From(false)},
+			routes: []config.Policy{
+				{
+					From: "https://example.com",
+					To:   upstream,
+				},
+			},
+		},
+		{
+			name:   "global enabled route disabled",
+			global: &config.OIDCBridge{},
+			routes: []config.Policy{
+				{
+					From:       "https://example.com",
+					To:         upstream,
+					OidcBridge: nullable.From(config.OIDCBridge{Enabled: nullable.From(false)}),
+				},
+			},
+		},
+	}
+
+	for _, tc := range globalEmpty {
+		t.Run(tc.name, func(t *testing.T) {
+			o := config.NewDefaultOptions()
+			if tc.global != nil {
+				o.OidcBridge = nullable.From(*tc.global)
+			}
+			o.Routes = tc.routes
+			require.NoError(t, o.Validate())
+			var c ClientLookup
+			c.buildForConfig(o)
+			assert.True(t, c.Empty())
+		})
+	}
+
+	globalNonEmpty := []globalTestcase{
+		{
+			name:   "global enabled",
+			global: &config.OIDCBridge{},
+			routes: []config.Policy{
+				{
+					From: "https://example.com",
+					To:   upstream,
+				},
+			},
+		},
+		{
+			name:   "global disabled route enabled",
+			global: &config.OIDCBridge{Enabled: nullable.From(false)},
+			routes: []config.Policy{
+				{
+					From:       "https://example.com",
+					To:         upstream,
+					OidcBridge: nullable.From(config.OIDCBridge{}),
+				},
+			},
+		},
+	}
+
+	for _, tc := range globalNonEmpty {
+		t.Run(tc.name, func(t *testing.T) {
+			o := config.NewDefaultOptions()
+			if tc.global != nil {
+				o.OidcBridge = nullable.From(*tc.global)
+			}
+			o.Routes = tc.routes
+			require.NoError(t, o.Validate())
+			var c ClientLookup
+			c.buildForConfig(o)
+			assert.False(t, c.Empty())
+		})
+	}
+}
