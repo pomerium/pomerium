@@ -107,12 +107,13 @@ func TestRawFingerprintSHA256(t *testing.T) {
 	caSigner, err := gossh.NewSignerFromKey(clientCAKey)
 	require.NoError(t, err)
 	cert := &gossh.Certificate{
-		CertType:    gossh.UserCert,
-		Key:         sshKey.PublicKey(),
-		ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-		ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+		CertType:        gossh.UserCert,
+		Key:             sshKey.PublicKey(),
+		ValidPrincipals: []string{"username"},
+		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
-	cert.SignCert(rand.Reader, caSigner)
+	require.NoError(t, cert.SignCert(rand.Reader, caSigner))
 
 	certKey, err := gossh.NewCertSigner(cert, sshKey)
 	require.NoError(t, err)
