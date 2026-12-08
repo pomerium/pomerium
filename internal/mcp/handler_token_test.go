@@ -99,7 +99,7 @@ func TestCreateTokenResponse(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify the access token can be decrypted and contains the session ID
-		decodedSessionID, err := srv.GetSessionIDFromAccessToken(resp.AccessToken)
+		decodedSessionID, _, err := srv.GetSessionAndVersionFromAccessToken(resp.AccessToken)
 		require.NoError(t, err)
 		assert.Equal(t, sessionID, decodedSessionID)
 	})
