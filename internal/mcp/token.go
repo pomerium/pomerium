@@ -103,13 +103,6 @@ func (srv *Handler) DecryptRefreshToken(refreshToken string, clientID string) (*
 	return opaquetoken.Open(opaquetoken.TypeRefresh, strings.TrimPrefix(refreshToken, refreshTokenPrefix), srv.cipher, clientID, time.Now())
 }
 
-// GetSessionIDFromAccessToken decrypts the access token and returns the
-// underlying session ID.
-func (srv *Handler) GetSessionIDFromAccessToken(accessToken string) (string, error) {
-	sessionID, _, err := srv.GetSessionAndVersionFromAccessToken(accessToken)
-	return sessionID, err
-}
-
 // GetSessionAndVersionFromAccessToken is
 // AccessTokens.GetSessionAndVersionFromAccessToken with the Handler's cipher.
 func (srv *Handler) GetSessionAndVersionFromAccessToken(accessToken string) (string, uint64, error) {
