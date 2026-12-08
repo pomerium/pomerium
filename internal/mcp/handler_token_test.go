@@ -693,8 +693,7 @@ func TestRefreshTokenGrant(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.Token(w, req)
 
-		// Should return internal server error
-		assert.Equal(t, http.StatusInternalServerError, w.Code, "should return 500 when storage fails")
+		assertServerError(t, w)
 
 		// The old token should still be valid (not revoked) since we failed before revoking it
 		oldRecord, err := storage.GetMCPRefreshToken(ctx, refreshTokenRecord.Id)
