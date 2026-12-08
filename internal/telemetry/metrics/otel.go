@@ -31,7 +31,6 @@ var httpServerAddressView = sdk_metric.NewView(
 func init() {
 	e, err := prometheus.New(
 		prometheus.WithNamespace("pomerium"),
-		prometheus.WithoutUnits(),
 		prometheus.WithoutScopeInfo(),
 	)
 	if err != nil {
