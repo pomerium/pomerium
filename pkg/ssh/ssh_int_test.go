@@ -133,16 +133,22 @@ func (s *SSHTestSuite) SetupSuite() {
 		})
 }
 
+// certPrincipal is the principal in user certificates issued by toCertKey. The
+// ssh_ca criterion checks it against the SSH login name (without the @route
+// suffix), so tests that rely on ssh_ca must log in as this user.
+const certPrincipal = "username"
+
 func (s *SSHTestSuite) toCertKey(pk gossh.Signer) gossh.Signer {
 	caSigner, err := gossh.NewSignerFromKey(s.ClientCAKey)
 	s.Require().NoError(err)
 	cert := &gossh.Certificate{
-		CertType:    gossh.UserCert,
-		Key:         pk.PublicKey(),
-		ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-		ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+		CertType:        gossh.UserCert,
+		Key:             pk.PublicKey(),
+		ValidPrincipals: []string{certPrincipal},
+		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
-	cert.SignCert(rand.Reader, caSigner)
+	s.Require().NoError(cert.SignCert(rand.Reader, caSigner))
 
 	certKey, err := gossh.NewCertSigner(cert, pk)
 	s.Require().NoError(err)
@@ -1180,7 +1186,7 @@ allow:
 			user := s.lookupUser(api.RouteUserEmail(1))
 			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			certKey := s.toCertKey(randomUserKey)
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
+			cc := s.newClientConfig(certPrincipal, api.RouteName(), user.Email)
 			cc.Auth = []gossh.AuthMethod{
 				gossh.PublicKeys(certKey),
 				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
@@ -1200,17 +1206,18 @@ allow:
 			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			wrongCaSigner := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			cert := &gossh.Certificate{
-				CertType:    gossh.UserCert,
-				Key:         randomUserKey.PublicKey(),
-				ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-				ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+				CertType:        gossh.UserCert,
+				Key:             randomUserKey.PublicKey(),
+				ValidPrincipals: []string{certPrincipal},
+				ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+				ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 			}
-			cert.SignCert(rand.Reader, wrongCaSigner)
+			s.Require().NoError(cert.SignCert(rand.Reader, wrongCaSigner))
 
 			certKey, err := gossh.NewCertSigner(cert, randomUserKey)
 			s.Require().NoError(err)
 
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
+			cc := s.newClientConfig(certPrincipal, api.RouteName(), user.Email)
 			cc.Auth = []gossh.AuthMethod{
 				gossh.PublicKeys(certKey),
 				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
