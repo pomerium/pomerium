@@ -2,11 +2,13 @@ package trace
 
 import (
 	"cmp"
+	"context"
 	"io"
 	"slices"
 	"testing"
 	"time"
 
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	oteltrace "go.opentelemetry.io/otel/trace"
 )
 
@@ -63,6 +65,13 @@ func (t *spanTracker) XInflightSpans() []oteltrace.SpanID {
 		return cmp.Compare(a.String(), b.String())
 	})
 	return ids
+}
+
+// XShutdown mirrors tracerProviderManager.ShutdownAll: wait for in-flight
+// spans while the provider still delivers OnEnd, then shut it down.
+func (t *spanTracker) XShutdown(ctx context.Context, tp *sdktrace.TracerProvider) error {
+	t.waitForInflightSpans()
+	return tp.Shutdown(ctx)
 }
 
 func SetDebugMessageWriterForTest(t testing.TB, w io.Writer) {

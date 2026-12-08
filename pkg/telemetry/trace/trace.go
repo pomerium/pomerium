@@ -86,8 +86,9 @@ func NewTracerProvider(ctx context.Context, serviceName string, opts ...sdktrace
 	if sys.options.DebugFlags.Check(TrackSpanCallers) {
 		options = append(options, sdktrace.WithSpanProcessor(&stackTraceProcessor{}))
 	}
+	var tracker *spanTracker
 	if sys.options.DebugFlags.Check(TrackSpanReferences) {
-		tracker := newSpanTracker(sys.observer, sys.options.DebugFlags)
+		tracker = newSpanTracker(sys.observer, sys.options.DebugFlags)
 		options = append(options, sdktrace.WithSpanProcessor(tracker))
 	}
 	options = append(append(options,
@@ -95,7 +96,7 @@ func NewTracerProvider(ctx context.Context, serviceName string, opts ...sdktrace
 		sdktrace.WithResource(r),
 	), opts...)
 	tp := sdktrace.NewTracerProvider(options...)
-	sys.tpm.Add(tp)
+	sys.tpm.Add(tp, tracker)
 	return tp
 }
 
@@ -191,11 +192,18 @@ func systemContextFromContext(ctx context.Context) *systemContext {
 type tracerProviderManager struct {
 	mu              sync.Mutex
 	tracerProviders []*sdktrace.TracerProvider
+	spanTrackers    []*spanTracker
 }
 
 func (tpm *tracerProviderManager) ShutdownAll(ctx context.Context) error {
 	tpm.mu.Lock()
 	defer tpm.mu.Unlock()
+	// Wait for in-flight spans before shutting down any provider: once a
+	// provider begins shutting down it stops delivering OnEnd to its span
+	// processors, so the trackers could no longer see spans complete.
+	for _, st := range tpm.spanTrackers {
+		st.waitForInflightSpans()
+	}
 	var errs []error
 	for _, tp := range tpm.tracerProviders {
 		errs = append(errs, tp.ForceFlush(ctx))
@@ -204,11 +212,15 @@ func (tpm *tracerProviderManager) ShutdownAll(ctx context.Context) error {
 		errs = append(errs, tp.Shutdown(ctx))
 	}
 	clear(tpm.tracerProviders)
+	clear(tpm.spanTrackers)
 	return errors.Join(errs...)
 }
 
-func (tpm *tracerProviderManager) Add(tp *sdktrace.TracerProvider) {
+func (tpm *tracerProviderManager) Add(tp *sdktrace.TracerProvider, st *spanTracker) {
 	tpm.mu.Lock()
 	defer tpm.mu.Unlock()
 	tpm.tracerProviders = append(tpm.tracerProviders, tp)
+	if st != nil {
+		tpm.spanTrackers = append(tpm.spanTrackers, st)
+	}
 }

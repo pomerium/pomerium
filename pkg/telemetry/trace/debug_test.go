@@ -202,7 +202,7 @@ func TestSpanTrackerWarnings(t *testing.T) {
 		tracer := tp.Tracer("test")
 		_, span1 := tracer.Start(t.Context(), "span 1")
 
-		assert.ErrorIs(t, tp.Shutdown(t.Context()), trace.ErrIncompleteSpans)
+		assert.ErrorIs(t, tracker.XShutdown(t.Context(), tp), trace.ErrIncompleteSpans)
 
 		assert.Equal(t, fmt.Sprintf(`
 ==================================================
@@ -234,7 +234,7 @@ Note: set TrackAllSpans flag for more info
 		time.AfterFunc(trace.ShutdownGracePeriod/2, func() {
 			span1.End()
 		})
-		assert.NoError(t, tp.Shutdown(t.Context()))
+		assert.NoError(t, tracker.XShutdown(t.Context(), tp))
 		assert.Regexp(t, fmt.Sprintf(`
 ==================================================
 Waiting up to %s for 1 in-flight spans to complete
@@ -256,7 +256,7 @@ All spans completed successfully in \d00ms
 		tracer := tp.Tracer("test")
 		_, span1 := tracer.Start(t.Context(), "span 1")
 
-		assert.ErrorIs(t, tp.Shutdown(t.Context()), trace.ErrIncompleteSpans)
+		assert.ErrorIs(t, tracker.XShutdown(t.Context(), tp), trace.ErrIncompleteSpans)
 
 		assert.Equal(t, fmt.Sprintf(`
 ==================================================
@@ -286,7 +286,7 @@ WARNING: spans not ended:
 		_, file, line, _ := runtime.Caller(0)
 		line--
 
-		assert.ErrorIs(t, tp.Shutdown(t.Context()), trace.ErrIncompleteSpans)
+		assert.ErrorIs(t, tracker.XShutdown(t.Context(), tp), trace.ErrIncompleteSpans)
 
 		assert.Equal(t, fmt.Sprintf(`
 ==================================================
@@ -320,7 +320,7 @@ WARNING: spans not ended:
 		_, file, line, _ := runtime.Caller(0)
 		line--
 
-		tp.Shutdown(t.Context())
+		tracker.XShutdown(t.Context(), tp)
 
 		assert.Equal(t,
 			fmt.Sprintf(`
