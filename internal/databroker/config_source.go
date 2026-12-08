@@ -438,7 +438,7 @@ func (s *versionedConfigSyncerHandler) ClearRecords(_ context.Context) {
 
 func (s *versionedConfigSyncerHandler) UpdateRecords(ctx context.Context, _ uint64, records []*databrokerpb.Record) {
 	versions := version.Components()
-	versions[""] = version.Version
+	versions[""] = version.ReleaseVersion()
 
 	s.src.mu.Lock()
 	for _, record := range records {

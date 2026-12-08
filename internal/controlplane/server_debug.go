@@ -473,7 +473,7 @@ func readVersionedConfigData(
 	}
 
 	versions := version.Components()
-	versions[""] = version.Version
+	versions[""] = version.ReleaseVersion()
 	return &versionedConfigData{
 		Configs:  cfgs,
 		versions: versions,

@@ -7,6 +7,8 @@ import (
 	"runtime/debug"
 	"strconv"
 	"time"
+
+	"golang.org/x/mod/module"
 )
 
 var (
@@ -78,6 +80,20 @@ func BuildTime() string {
 // FullVersion returns the same thing as Version.
 func FullVersion() string {
 	return Version
+}
+
+// ReleaseVersion returns the version of the release this build is based on:
+// Version for a tagged build, or the base tag of a pseudo-version (e.g.
+// v0.34.0 for v0.34.1-0.20261207193019-f4e8e07a53e4).
+func ReleaseVersion() string {
+	if !module.IsPseudoVersion(Version) {
+		return Version
+	}
+	base, err := module.PseudoVersionBase(Version)
+	if err != nil || base == "" {
+		return "v0.0.0"
+	}
+	return base
 }
 
 // UserAgent returns a user-agent string as specified in RFC 2616:14.43

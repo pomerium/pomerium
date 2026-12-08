@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 )
 
 func resetVars(t *testing.T) {
@@ -57,4 +59,41 @@ func TestUserAgent(t *testing.T) {
 	assert.Equal(t,
 		fmt.Sprintf("pomerium/v1.0.0 (+https://www.pomerium.com; f4e8e07a53e4; %s)", runtime.Version()),
 		UserAgent())
+}
+
+func TestReleaseVersion(t *testing.T) {
+	for _, tc := range []struct {
+		version string
+		expect  string
+	}{
+		{"v0.34.0", "v0.34.0"},
+		{"v0.34.0+dirty", "v0.34.0+dirty"},
+		{"v0.34.1-0.20261207193019-f4e8e07a53e4", "v0.34.0"},
+		{"v0.34.1-0.20261207193019-f4e8e07a53e4+dirty", "v0.34.0+dirty"},
+		{"v0.35.0-rc.1", "v0.35.0-rc.1"},
+		{"v0.32.5-rc.1.0.20260401014808-46f024028a04", "v0.32.5-rc.1"},
+		{"v0.0.0-20261207193019-f4e8e07a53e4", "v0.0.0"},
+		{"v0.0.0", "v0.0.0"},
+	} {
+		resetVars(t)
+		Version = tc.version
+		assert.Equal(t, tc.expect, ReleaseVersion(), "Version=%q", tc.version)
+	}
+}
+
+// A build after a release must not satisfy constraints for the next patch
+// release, which its pseudo-version would if compared directly.
+func TestReleaseVersionConstraints(t *testing.T) {
+	resetVars(t)
+	Version = "v0.34.1-0.20261207193019-f4e8e07a53e4"
+
+	isApplicable := func(c *configpb.VersionedConfig_Condition) bool {
+		cfg := &configpb.VersionedConfig{Conditions: []*configpb.VersionedConfig_Condition{c}}
+		return cfg.IsApplicable(map[string]string{"": ReleaseVersion()})
+	}
+
+	assert.True(t, isApplicable(&configpb.VersionedConfig_Condition{AtLeast: new("v0.34.0")}))
+	assert.False(t, isApplicable(&configpb.VersionedConfig_Condition{AtLeast: new("v0.34.1")}))
+	assert.True(t, isApplicable(&configpb.VersionedConfig_Condition{LessThan: new("v0.34.1")}))
+	assert.False(t, isApplicable(&configpb.VersionedConfig_Condition{LessThan: new("v0.34.0")}))
 }
