@@ -299,6 +299,26 @@ func TestStorage(t *testing.T) {
 		assert.Error(t, err)
 	})
 
+	t.Run("mcp client consent", func(t *testing.T) {
+		t.Parallel()
+
+		has := func(userID, routeID, clientID string) bool {
+			ok, err := storage.HasMCPClientConsent(ctx, userID, routeID, clientID)
+			require.NoError(t, err)
+			return ok
+		}
+
+		assert.False(t, has("consent-user", "consent-route", "consent-client"))
+		require.NoError(t, storage.PutMCPClientConsent(ctx, "consent-user", "consent-route", "consent-client"))
+		assert.True(t, has("consent-user", "consent-route", "consent-client"))
+
+		assert.False(t, has("other-user", "consent-route", "consent-client"))
+		assert.False(t, has("consent-user", "other-route", "consent-client"))
+		assert.False(t, has("consent-user", "consent-route", "other-client"))
+
+		assert.Error(t, storage.PutMCPClientConsent(ctx, "consent-user", "consent-route", ""))
+	})
+
 	t.Run("pending upstream auth", func(t *testing.T) {
 		t.Parallel()
 

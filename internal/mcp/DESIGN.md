@@ -144,6 +144,8 @@ sequenceDiagram
     Client->>Envoy: GET /.pomerium/mcp/authorize?...
     Envoy->>PomHTTP: Authorize request
 
+    Note over PomHTTP: No MCPClientConsent for user + route + client_id:<br/>serve the consent page; its POST stores the consent<br/>and redirects back to GET /authorize
+
     Note over PomHTTP: resolveAutoDiscoveryAuth()<br/>(defined in handler_connect.go,<br/>called from both Authorize and ConnectGet):<br/>1. Find PendingUpstreamAuth<br/>2. Link AuthReqID<br/>3. Build upstream auth URL
 
     PomHTTP->>Client: 302 Redirect to Upstream AS
@@ -817,7 +819,8 @@ All MCP-related HTTP endpoints served by Pomerium:
 | GET | `/.well-known/oauth-protected-resource` | Pomerium's PRM document |
 | GET | `/.well-known/oauth-authorization-server` | Pomerium's AS metadata |
 | POST | `/.pomerium/mcp/register` | RFC 7591 Dynamic Client Registration |
-| GET | `/.pomerium/mcp/authorize` | OAuth 2.1 authorization endpoint |
+| GET | `/.pomerium/mcp/authorize` | OAuth 2.1 authorization endpoint; serves a consent page until the user has approved the client on the route |
+| POST | `/.pomerium/mcp/authorize` | Consent page form: stores the approval, or returns `access_denied` to the client |
 | POST | `/.pomerium/mcp/token` | OAuth 2.1 token endpoint |
 | GET | `/.pomerium/mcp/client/oauth/callback` | Callback for upstream OAuth flow (all modes) |
 | GET | `/.pomerium/mcp/client/metadata.json` | CIMD document for upstream AS |

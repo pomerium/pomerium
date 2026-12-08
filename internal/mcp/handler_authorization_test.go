@@ -38,6 +38,8 @@ type authorizeTestStorage struct {
 	putUpstreamMCPTokenFunc        func(ctx context.Context, token *oauth21proto.UpstreamMCPToken) error
 	deleteUpstreamMCPTokenFunc     func(ctx context.Context, userID, routeID, upstreamServer string) error
 	getPendingUpstreamAuthFunc     func(ctx context.Context, userID, host string) (*oauth21proto.PendingUpstreamAuth, error)
+	getAuthorizationRequestFunc    func(ctx context.Context, id string) (*oauth21proto.AuthorizationRequest, error)
+	hasMCPClientConsentFunc        func(ctx context.Context, userID, routeID, clientID string) (bool, error)
 }
 
 func (s *authorizeTestStorage) CreateAuthorizationRequest(ctx context.Context, req *oauth21proto.AuthorizationRequest) (string, error) {
@@ -73,7 +75,10 @@ func (s *authorizeTestStorage) RegisterClient(context.Context, *rfc7591v1.Client
 	panic("unexpected call to RegisterClient")
 }
 
-func (s *authorizeTestStorage) GetAuthorizationRequest(context.Context, string) (*oauth21proto.AuthorizationRequest, error) {
+func (s *authorizeTestStorage) GetAuthorizationRequest(ctx context.Context, id string) (*oauth21proto.AuthorizationRequest, error) {
+	if s.getAuthorizationRequestFunc != nil {
+		return s.getAuthorizationRequestFunc(ctx, id)
+	}
 	panic("unexpected call to GetAuthorizationRequest")
 }
 
@@ -137,6 +142,19 @@ func (s *authorizeTestStorage) GetUpstreamOAuthClient(context.Context, string, s
 func (s *authorizeTestStorage) PutUpstreamOAuthClient(context.Context, *oauth21proto.UpstreamOAuthClient) error {
 	panic("unexpected call to PutUpstreamOAuthClient")
 }
+
+func (s *authorizeTestStorage) HasMCPClientConsent(ctx context.Context, userID, routeID, clientID string) (bool, error) {
+	if s.hasMCPClientConsentFunc != nil {
+		return s.hasMCPClientConsentFunc(ctx, userID, routeID, clientID)
+	}
+	panic("unexpected call to HasMCPClientConsent")
+}
+
+func (s *authorizeTestStorage) PutMCPClientConsent(context.Context, string, string, string) error {
+	panic("unexpected call to PutMCPClientConsent")
+}
+
+func consentGiven(context.Context, string, string, string) (bool, error) { return true, nil }
 
 // makeTestJWT creates a minimal JWT with sid and sub claims for testing.
 func makeTestJWT(t *testing.T, sessionID, userID string) string {
@@ -221,6 +239,7 @@ func TestAuthorize_GetUpstreamMCPToken_StorageError(t *testing.T) {
 		createAuthorizationRequestFunc: func(_ context.Context, _ *oauth21proto.AuthorizationRequest) (string, error) {
 			return "test-auth-req-id", nil
 		},
+		hasMCPClientConsentFunc: consentGiven,
 		getUpstreamMCPTokenFunc: func(_ context.Context, _, _, _ string) (*oauth21proto.UpstreamMCPToken, error) {
 			return nil, status.Error(codes.Internal, "storage down")
 		},
@@ -325,6 +344,7 @@ func TestAuthorize_GetUpstreamMCPToken_NotFoundFallsThrough(t *testing.T) {
 		createAuthorizationRequestFunc: func(_ context.Context, _ *oauth21proto.AuthorizationRequest) (string, error) {
 			return "test-auth-req-id", nil
 		},
+		hasMCPClientConsentFunc: consentGiven,
 		getUpstreamMCPTokenFunc: func(_ context.Context, _, _, _ string) (*oauth21proto.UpstreamMCPToken, error) {
 			// NotFound is expected — user doesn't have a cached token yet.
 			return nil, status.Error(codes.NotFound, "not found")
@@ -409,6 +429,7 @@ func TestAuthorize_ExpiredTokenWithRefreshToken_RefreshesSilently(t *testing.T) 
 		createAuthorizationRequestFunc: func(_ context.Context, _ *oauth21proto.AuthorizationRequest) (string, error) {
 			return "test-auth-req-id", nil
 		},
+		hasMCPClientConsentFunc: consentGiven,
 		getUpstreamMCPTokenFunc: func(_ context.Context, _, _, _ string) (*oauth21proto.UpstreamMCPToken, error) {
 			return &oauth21proto.UpstreamMCPToken{
 				UserId:         testUserID,
