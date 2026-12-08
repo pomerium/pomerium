@@ -137,12 +137,13 @@ func (s *SSHTestSuite) toCertKey(pk gossh.Signer) gossh.Signer {
 	caSigner, err := gossh.NewSignerFromKey(s.ClientCAKey)
 	s.Require().NoError(err)
 	cert := &gossh.Certificate{
-		CertType:    gossh.UserCert,
-		Key:         pk.PublicKey(),
-		ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-		ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+		CertType:        gossh.UserCert,
+		Key:             pk.PublicKey(),
+		ValidPrincipals: []string{"username"},
+		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
-	cert.SignCert(rand.Reader, caSigner)
+	s.Require().NoError(cert.SignCert(rand.Reader, caSigner))
 
 	certKey, err := gossh.NewCertSigner(cert, pk)
 	s.Require().NoError(err)
@@ -1200,12 +1201,13 @@ allow:
 			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			wrongCaSigner := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			cert := &gossh.Certificate{
-				CertType:    gossh.UserCert,
-				Key:         randomUserKey.PublicKey(),
-				ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-				ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+				CertType:        gossh.UserCert,
+				Key:             randomUserKey.PublicKey(),
+				ValidPrincipals: []string{"username"},
+				ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+				ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 			}
-			cert.SignCert(rand.Reader, wrongCaSigner)
+			s.Require().NoError(cert.SignCert(rand.Reader, wrongCaSigner))
 
 			certKey, err := gossh.NewCertSigner(cert, randomUserKey)
 			s.Require().NoError(err)

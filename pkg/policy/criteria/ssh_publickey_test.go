@@ -1,11 +1,16 @@
 package criteria
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/ssh"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
@@ -64,25 +69,43 @@ allow:
 func TestSSHUserCA(t *testing.T) {
 	t.Parallel()
 
-	user1key, _ := base64.StdEncoding.DecodeString(
-		"AAAAC3NzaC1lZDI1NTE5AAAAICRpwMbj13mXdSMzHJBiMLln0Wx0iCepff5N/W8vi0ta")
-	user1cert, _ := base64.StdEncoding.DecodeString(
-		"AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIKNKPd0B1q9Jx7h/" +
-			"tnFFBtbMybwlSmxGoE308BkWuJIrAAAAICRpwMbj13mXdSMzHJBiMLln0Wx0iCepff5N" +
-			"/W8vi0taAAAAAAAAAAAAAAABAAAABXVzZXIxAAAAAAAAAAAAAAAA//////////8AAAAA" +
-			"AAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1m" +
-			"b3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJt" +
-			"aXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAMwAAAAtzc2gtZWQy" +
-			"NTUxOQAAACBIntPLN0pEWLpPTktfLuUeKloK97ysMJRvf0f1FigxJQAAAFMAAAALc3No" +
-			"LWVkMjU1MTkAAABABkLudnDsTEw3aPbgqP5NvuAtZrqzknCadFMjIL+hXoFXFitJq+u9" +
-			"cAl9KIE+2ZQTf2ISbrQDh8Vw+5pivxGZBA==")
+	newSigner := func(t *testing.T) ssh.Signer {
+		t.Helper()
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		signer, err := ssh.NewSignerFromKey(priv)
+		require.NoError(t, err)
+		return signer
+	}
+	authorizedKey := func(pk ssh.PublicKey) string {
+		return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pk)))
+	}
+
+	caSigner := newSigner(t)
+	otherCA := newSigner(t)
+	userKey := newSigner(t)
+
+	newCert := func(t *testing.T, principals ...string) []byte {
+		t.Helper()
+		cert := &ssh.Certificate{
+			Key:             userKey.PublicKey(),
+			CertType:        ssh.UserCert,
+			KeyId:           "user1",
+			ValidPrincipals: principals,
+			ValidBefore:     ssh.CertTimeInfinity,
+		}
+		require.NoError(t, cert.SignCert(rand.Reader, caSigner))
+		return cert.Marshal()
+	}
+	user1cert := newCert(t, "user1")
 
 	t.Run("single ok", func(t *testing.T) {
-		res, err := evaluate(t, `
+		res, err := evaluate(t, fmt.Sprintf(`
 allow:
   and:
-    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEie08s3SkRYuk9OS18u5R4qWgr3vKwwlG9/R/UWKDEl ca_user_key'
-`, []*databroker.Record{}, Input{SSH: InputSSH{
+    - ssh_ca: '%s'
+`, authorizedKey(caSigner.PublicKey())), []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
@@ -90,11 +113,25 @@ allow:
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("single unauthorized", func(t *testing.T) {
-		res, err := evaluate(t, `
+		res, err := evaluate(t, fmt.Sprintf(`
 allow:
   and:
-    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
-`, []*databroker.Record{}, Input{SSH: InputSSH{
+    - ssh_ca: '%s'
+`, authorizedKey(otherCA.PublicKey())), []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
+			PublicKey: user1cert,
+		}})
+		require.NoError(t, err)
+		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{}}, res["deny"])
+	})
+	t.Run("wrong principal", func(t *testing.T) {
+		res, err := evaluate(t, fmt.Sprintf(`
+allow:
+  and:
+    - ssh_ca: '%s'
+`, authorizedKey(caSigner.PublicKey())), []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user2",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
@@ -102,25 +139,27 @@ allow:
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not a cert", func(t *testing.T) {
-		res, err := evaluate(t, `
+		res, err := evaluate(t, fmt.Sprintf(`
 allow:
   and:
-    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
-`, []*databroker.Record{}, Input{SSH: InputSSH{
-			PublicKey: user1key,
+    - ssh_ca: '%s'
+`, authorizedKey(caSigner.PublicKey())), []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
+			PublicKey: userKey.PublicKey().Marshal(),
 		}})
 		require.NoError(t, err)
 		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple ok", func(t *testing.T) {
-		res, err := evaluate(t, `
+		res, err := evaluate(t, fmt.Sprintf(`
 allow:
   and:
     - ssh_ca:
-        - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
-        - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEie08s3SkRYuk9OS18u5R4qWgr3vKwwlG9/R/UWKDEl ca_user_key'
-`, []*databroker.Record{}, Input{SSH: InputSSH{
+        - '%s'
+        - '%s'
+`, authorizedKey(otherCA.PublicKey()), authorizedKey(caSigner.PublicKey())), []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
