@@ -527,8 +527,7 @@ func (h *httpUpstream) DialWS(r testenv.Route, f func(conn *websocket.Conn) erro
 	conn, resp, err := d.DialContext(options.requestCtx, u.String(), nil)
 	if err != nil {
 		if resp != nil {
-			body, _ := io.ReadAll(resp.Body)
-			err = fmt.Errorf("%w: %s: %s", err, resp.Status, body)
+			resp.Body.Close()
 		}
 		return fmt.Errorf("DialContext: %w", err)
 	}
