@@ -168,10 +168,8 @@ func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL
 		if len(oidcBridge.RedirectURIs.Value) > 0 {
 			// OpenId Connect Core §3.1.2.1, registered redirect_uri validation.
 			if slices.Contains(oidcBridge.RedirectURIs.Value, info.RedirectURI) {
-				// return &info, nil
 				return &info, nil
 			}
-			// return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
 			return nil, fmt.Errorf("redirect_uri %s does not match allowed redirect_uris", info.RedirectURI)
 		}
 
@@ -181,7 +179,6 @@ func (c *ClientLookup) scan(routesToScan []*config.Policy, parsedClient *url.URL
 		}
 		if !redirectURIMatches(parsedClient, parsedRedirect) {
 			return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
-			// return nil, fmt.Errorf("redirect_uri %s does not match client_id %s", redirectURI, clientID)
 		}
 		return &info, nil
 	}
