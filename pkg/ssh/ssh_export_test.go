@@ -27,6 +27,11 @@ func (sm *StreamManager) UnexportedWaitForInitialSync(ctx context.Context) error
 	return sm.waitForInitialSync(ctx)
 }
 
+func (sm *StreamManager) SimulateInitialSyncDoneForTest() {
+	sm.onInitialSyncDoneSession()
+	sm.onInitialSyncDoneBinding()
+}
+
 func (i *InMemoryPolicyIndexer) UnexportedState() *inMemoryIndexerState { //revive:disable-line:unexported-return
 	return &i.state
 }

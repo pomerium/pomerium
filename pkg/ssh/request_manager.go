@@ -26,9 +26,10 @@ type AccessRequestReply struct {
 }
 
 type inflightAccessRequest struct {
-	created chan struct{}
-	reply   chan AccessRequestReply
-	replied bool
+	createdC chan struct{}
+	reply    chan AccessRequestReply
+	replied  bool
+	created  bool
 }
 
 func (r *inflightAccessRequest) Approve(metadata map[string]string) bool {
@@ -49,19 +50,35 @@ func (r *inflightAccessRequest) Deny(metadata map[string]string) bool {
 	return true
 }
 
+func (r *inflightAccessRequest) Cancel() {
+	r.NotifyCreated()
+	r.Deny(nil)
+}
+
+func (r *inflightAccessRequest) NotifyCreated() {
+	if r.created {
+		return
+	}
+	r.created = true
+	close(r.createdC)
+}
+
 type accessRequestCacheEntry struct {
 	Request *session.StreamAccessRequest
 	Local   bool // If true, the request is for a stream local to this instance
 }
 
 type accessRequestCache struct {
-	mu       sync.Mutex
-	requests map[string]accessRequestCacheEntry
+	mu                      sync.Mutex
+	pendingUpdateAfterClear bool
+	requests                map[string]accessRequestCacheEntry
+	staleRequests           map[string]accessRequestCacheEntry
 }
 
 func newAccessRequestCache() *accessRequestCache {
 	return &accessRequestCache{
-		requests: map[string]accessRequestCacheEntry{},
+		requests:      map[string]accessRequestCacheEntry{},
+		staleRequests: map[string]accessRequestCacheEntry{},
 	}
 }
 
@@ -90,6 +107,35 @@ func (c *accessRequestCache) Update(requestID string, request *session.StreamAcc
 	}
 }
 
+func (c *accessRequestCache) MarkAllRecordsStale() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.staleRequests = c.requests
+	c.requests = map[string]accessRequestCacheEntry{}
+	c.pendingUpdateAfterClear = true
+}
+
+func (c *accessRequestCache) PromoteStaleRecords(activeKeys []string) (deleted map[string]accessRequestCacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, key := range activeKeys {
+		if stale, ok := c.staleRequests[key]; ok {
+			c.requests[key] = stale
+			delete(c.staleRequests, key)
+		}
+	}
+	c.pendingUpdateAfterClear = false
+	deleted = c.staleRequests
+	c.staleRequests = map[string]accessRequestCacheEntry{}
+	return deleted
+}
+
+func (c *accessRequestCache) IsPendingUpdateAfterClear() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.pendingUpdateAfterClear
+}
+
 func (c *accessRequestCache) Delete(requestID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -101,12 +147,6 @@ func (c *accessRequestCache) Get(requestID string) (accessRequestCacheEntry, boo
 	defer c.mu.Unlock()
 	e, ok := c.requests[requestID]
 	return e, ok
-}
-
-func (c *accessRequestCache) Clear() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	clear(c.requests)
 }
 
 type StreamAccessRequestManager struct {
@@ -188,12 +228,12 @@ func (m *StreamAccessRequestManager) DoRequest(streamCtx context.Context, timeou
 		return AccessRequestReply{}, status.Errorf(codes.Internal, "duplicate access request for stream %d", streamID)
 	}
 
-	createdC := make(chan struct{}, 1)
+	createdC := make(chan struct{})
 	replyC := make(chan AccessRequestReply, 1)
 
 	m.localWaitingStreams[recordID] = &inflightAccessRequest{
-		created: createdC,
-		reply:   replyC,
+		createdC: createdC,
+		reply:    replyC,
 	}
 
 	m.localWaitingStreamsMu.Unlock()
@@ -279,15 +319,10 @@ func (m *StreamAccessRequestManager) ClearRecords(ctx context.Context) {
 		close(m.waitForInitialSync)
 		return
 	}
-
-	m.localWaitingStreamsMu.Lock()
-	for id, stream := range m.localWaitingStreams {
-		log.Ctx(ctx).Info().Str("id", id).Msg("stream access request denied (databroker sync reset)")
-		stream.Deny(nil)
-	}
-	m.localWaitingStreamsMu.Unlock()
-
-	m.requestCache.Clear()
+	// If the server version is simply being incremented, then UpdateRecords will
+	// be called immediately after this. Otherwise, clear the deleted records if
+	// UpdateRecords is never called.
+	m.requestCache.MarkAllRecordsStale()
 }
 
 // GetDataBrokerServiceClient implements [databrokerutil.SyncerHandler].
@@ -296,7 +331,30 @@ func (m *StreamAccessRequestManager) GetDataBrokerServiceClient() databroker.Dat
 }
 
 // UpdateRecords implements [databrokerutil.SyncerHandler].
-func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, _ uint64, records []*databroker.Record) {
+func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVersion uint64, records []*databroker.Record) {
+	if m.requestCache.IsPendingUpdateAfterClear() {
+		// promote all records in 'records' from stale back to active, and delete
+		// any that are missing
+		keys := make([]string, 0, len(records))
+		for _, r := range records {
+			keys = append(keys, r.Id)
+		}
+		log.Ctx(ctx).Info().Strs("request-ids", keys).Msg("retained records after clear")
+		deleted := m.requestCache.PromoteStaleRecords(keys)
+		for id, d := range deleted {
+			if d.Local {
+				m.localWaitingStreamsMu.Lock()
+				if req, ok := m.localWaitingStreams[id]; ok {
+					log.Ctx(ctx).Warn().
+						Str("request-id", id).
+						Msg("stream access request denied: stale record deleted while the stream is still active")
+					req.Cancel()
+				}
+				m.localWaitingStreamsMu.Unlock()
+			}
+		}
+	}
+
 	for _, record := range records {
 		var req session.StreamAccessRequest
 		if err := record.GetData().UnmarshalTo(&req); err != nil {
@@ -313,10 +371,9 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, _ uint64
 			if cached, ok := m.requestCache.Get(record.Id); ok {
 				if cached.Local {
 					m.localWaitingStreamsMu.Lock()
-					if stream, ok := m.localWaitingStreams[record.Id]; ok {
-						if stream.Deny(nil) {
-							lg.Warn().Msg("stream access request denied: record deleted while the stream is still active")
-						}
+					if req, ok := m.localWaitingStreams[record.Id]; ok {
+						lg.Warn().Msg("stream access request denied: record deleted while the stream is still active")
+						req.Cancel()
 					}
 					m.localWaitingStreamsMu.Unlock()
 				}
@@ -346,7 +403,8 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, _ uint64
 			if cached.Local {
 				m.localWaitingStreamsMu.Lock()
 
-				if req.State == session.StreamAccessRequest_APPROVED || req.State == session.StreamAccessRequest_DENIED {
+				switch req.State {
+				case session.StreamAccessRequest_APPROVED, session.StreamAccessRequest_DENIED:
 					// the request is approved or denied. check if the stream for this request is
 					// still waiting
 					if stream, ok := m.localWaitingStreams[record.Id]; ok {
@@ -367,6 +425,10 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, _ uint64
 							}
 						}
 					}
+				case session.StreamAccessRequest_PENDING:
+					lg.Info().Uint64("server-version", serverVersion).Msg("ssh: access request record updated due to server version change")
+				default:
+					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring StreamAccessRequest record with unknown state")
 				}
 
 				m.localWaitingStreamsMu.Unlock()
@@ -379,7 +441,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, _ uint64
 				if stream, ok := m.localWaitingStreams[record.Id]; ok {
 					// the record is for a local stream
 					m.requestCache.Add(record.Id, &req, true)
-					close(stream.created)
+					stream.NotifyCreated()
 				} else {
 					// the record is for a nonlocal stream
 					m.requestCache.Add(record.Id, &req, false)
