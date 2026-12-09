@@ -20,6 +20,7 @@ func Test_requireProxyProtocol(t *testing.T) {
 	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	t.Run("required", func(t *testing.T) {
 		li, err := b.buildMainListener(t.Context(), config.New(&config.Options{
+			SharedKey:        cryptutil.NewBase64Key(),
 			UseProxyProtocol: true,
 			InsecureServer:   true,
 		}), false, false)
@@ -35,6 +36,7 @@ func Test_requireProxyProtocol(t *testing.T) {
 	})
 	t.Run("not required", func(t *testing.T) {
 		li, err := b.buildMainListener(t.Context(), config.New(&config.Options{
+			SharedKey:        cryptutil.NewBase64Key(),
 			UseProxyProtocol: false,
 			InsecureServer:   true,
 		}), false, false)
