@@ -57,6 +57,10 @@ make test         # headless
 make test-headed  # watch the Keycloak sign-in in a real browser
 ```
 
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
+
 `make test` generates the mkcert leaf, exports `NODE_EXTRA_CA_CERTS` so the MCP
 client trusts Pomerium's TLS, then runs Playwright. The container stack is booted
 in global setup and stopped in global teardown.

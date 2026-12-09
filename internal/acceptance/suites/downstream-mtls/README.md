@@ -29,13 +29,17 @@ Prerequisites: **Docker and Node.js 22+**.
 From `internal/acceptance`:
 
 ```sh
-make deps-downstream-mtls          # npm ci + Chromium + refresh the pomerium image
+make deps-downstream-mtls          # npm ci + Chromium
 make test-downstream-mtls          # run the suite headless
 make test-downstream-mtls-headed   # run with a visible browser
 ```
 
 Or from this directory: `make deps` / `make test` / `make test-headed` /
 `make test-debug`, or directly `npx playwright test [--headed|--debug|--ui]`.
+
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
 
 The stack binds fixed host ports **8443** (Pomerium) and **8080** (Keycloak) -
 do not run it at the same time as the parent compose stack (`make up`) or the
@@ -52,7 +56,7 @@ from the browser on the host and from inside the containers alike.
 | (certs path) | `.certs/mtls` | Client-certificate fixture location used by the specs (currently fixed in code) |
 
 testcontainers only pulls images that are missing locally; `make deps`
-refreshes the rolling `pomerium:main` tag.
+refreshes a `POMERIUM_IMAGE` override.
 
 ## How it works
 

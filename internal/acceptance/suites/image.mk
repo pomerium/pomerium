@@ -10,6 +10,9 @@ export POMERIUM_IMAGE ?= $(POMERIUM_SOURCE_IMAGE)
 
 REPO_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../../..)
 
+# Keep `help` the default target of the including Makefile.
+.DEFAULT_GOAL := help
+
 .PHONY: image
 image:
 ifeq ($(POMERIUM_IMAGE),$(POMERIUM_SOURCE_IMAGE))
