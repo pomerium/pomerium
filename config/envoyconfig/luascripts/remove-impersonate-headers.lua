@@ -10,7 +10,7 @@ function envoy_on_request(request_handle)
     if remove_impersonate_headers then
         local to_remove = {}
         for k, v in pairs(headers) do
-            if starts_with(k, "impersonate-extra-") or k == "impersonate-group" or k == "impersonate-user" then
+            if starts_with(k, "impersonate-") then
                 table.insert(to_remove, k)
             end
         end
