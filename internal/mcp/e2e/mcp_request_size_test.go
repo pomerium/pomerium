@@ -20,14 +20,7 @@ import (
 // forwarded to the upstream, while one at the limit passes through intact, for
 // each HTTP version the downstream client may speak.
 func TestMCPOversizedToolCallFailsClosed(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		proto upstreams.Protocol
-	}{
-		{"http1", upstreams.DialHTTP1},
-		{"http2", upstreams.DialHTTP2},
-		{"http3", upstreams.DialHTTP3},
-	} {
+	for _, tc := range downstreamProtocols {
 		t.Run(tc.name, func(t *testing.T) {
 			testMCPOversizedToolCallFailsClosed(t, tc.proto)
 		})

@@ -1,11 +1,16 @@
 package evaluator
 
 import (
+	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"github.com/stretchr/testify/assert"
+
+	mcphandler "github.com/pomerium/pomerium/internal/mcp"
 )
 
 func TestRequestMCPFromCheckRequest(t *testing.T) {
@@ -23,6 +28,11 @@ func TestRequestMCPFromCheckRequest(t *testing.T) {
 		wantErr bool
 	}{
 		{"GET", http.MethodGet, "", false},
+		{"DELETE", http.MethodDelete, "", false},
+		{"OPTIONS", http.MethodOptions, "", false},
+		{"GET with body", http.MethodGet, toolCall, true},
+		{"DELETE with body", http.MethodDelete, toolCall, true},
+		{"OPTIONS with body", http.MethodOptions, toolCall, true},
 		{"request", http.MethodPost, toolsList, false},
 		{"response", http.MethodPost, `{"jsonrpc":"2.0","id":1,"result":{}}`, false},
 		{"notification", http.MethodPost, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, false},
@@ -113,4 +123,44 @@ func TestRequestMCPFromCheckRequestMemberNamesAreCaseSensitive(t *testing.T) {
 			assert.Equal(t, map[string]any{"message": "hi"}, mcpReq.ToolCall.Arguments)
 		}
 	})
+}
+
+func TestRequestMCPFromCheckRequestRejectsOtherMethods(t *testing.T) {
+	t.Parallel()
+
+	methods := []string{"", "HEAD", "PUT", "PATCH", "CONNECT", "TRACE", "PROPFIND", "POSTX", "P0ST"}
+	for _, m := range allowedMethods() {
+		for mask := 1; mask < 1<<len(m); mask++ {
+			b := []byte(m)
+			for i := range b {
+				if mask&(1<<i) != 0 {
+					b[i] += 'a' - 'A'
+				}
+			}
+			methods = append(methods, string(b))
+		}
+	}
+	for _, method := range methods {
+		for _, body := range []string{"", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hello"}}`} {
+			_, err := RequestMCPFromCheckRequest(mcpCheckRequest(method, nil, body))
+			assert.ErrorIs(t, err, ErrMCPMethodNotAllowed, "method %q", method)
+		}
+	}
+}
+
+func TestRequestMCPFromCheckRequestAcceptsAllowedMethods(t *testing.T) {
+	t.Parallel()
+
+	for _, method := range []string{
+		http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace,
+	} {
+		_, err := RequestMCPFromCheckRequest(mcpCheckRequest(method, nil, ""))
+		assert.Equal(t, slices.Contains(allowedMethods(), method), !errors.Is(err, ErrMCPMethodNotAllowed),
+			"%s must be accepted exactly when mcp.AllowedMethods lists it", method)
+	}
+}
+
+func allowedMethods() []string {
+	return strings.Split(mcphandler.AllowedMethods, ", ")
 }
