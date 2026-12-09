@@ -133,6 +133,34 @@ func Test_Validate(t *testing.T) {
 	}
 }
 
+func TestOptions_ValidateGRPCAddress(t *testing.T) {
+	t.Parallel()
+
+	newOptions := func(services, addr, grpcAddr string) *Options {
+		o := NewDefaultOptions()
+		o.SharedKey = cryptutil.NewBase64Key()
+		o.Services = services
+		o.Addr = addr
+		o.GRPCAddr = grpcAddr
+		return o
+	}
+
+	for _, services := range []string{"all", "proxy,authorize", "authenticate,databroker"} {
+		assert.ErrorContains(t, newOptions(services, ":8443", ":8443").Validate(), "grpc_address", services)
+	}
+
+	for _, tc := range []struct{ services, addr, grpcAddr string }{
+		{"all", ":8443", ":5443"},
+		{"all", ":443", ":443"},
+		{"proxy", ":80", ":80"},
+		{"authenticate", ":80", ":80"},
+		{"authorize", ":80", ":80"},
+		{"databroker", ":80", ":80"},
+	} {
+		assert.NoError(t, newOptions(tc.services, tc.addr, tc.grpcAddr).Validate(), tc)
+	}
+}
+
 func Test_bindEnvs(t *testing.T) {
 	o := new(Options)
 	o.viper = viper.New()
@@ -884,24 +912,6 @@ func TestOptions_UseStatelessAuthenticateFlow(t *testing.T) {
 		t.Setenv("DEBUG_FORCE_AUTHENTICATE_FLOW", "stateful")
 		assert.False(t, options.UseStatelessAuthenticateFlow())
 	})
-}
-
-func TestOptions_GetAllRouteableGRPCHosts(t *testing.T) {
-	opts := &Options{
-		AuthenticateURLString: "https://authenticate.example.com",
-		AuthorizeURLString:    "https://authorize.example.com",
-		DataBroker:            DataBrokerOptions{ServiceURL: "https://databroker.example.com"},
-		Services:              "all",
-	}
-	hosts, err := opts.GetAllRouteableGRPCHosts()
-	assert.NoError(t, err)
-
-	assert.Equal(t, []string{
-		"authorize.example.com",
-		"authorize.example.com:443",
-		"databroker.example.com",
-		"databroker.example.com:443",
-	}, hosts)
 }
 
 func TestOptions_GetAllRouteableHTTPHosts(t *testing.T) {

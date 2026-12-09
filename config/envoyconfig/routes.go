@@ -27,29 +27,6 @@ const (
 	httpCluster = "pomerium-control-plane-http"
 )
 
-func (b *Builder) buildGRPCRoutes() ([]*envoy_config_route_v3.Route, error) {
-	action := &envoy_config_route_v3.Route_Route{
-		Route: &envoy_config_route_v3.RouteAction{
-			ClusterSpecifier: &envoy_config_route_v3.RouteAction_Cluster{
-				Cluster: "pomerium-control-plane-grpc",
-			},
-		},
-	}
-	return []*envoy_config_route_v3.Route{{
-		Name: "pomerium-grpc",
-		Match: &envoy_config_route_v3.RouteMatch{
-			PathSpecifier: &envoy_config_route_v3.RouteMatch_Prefix{
-				Prefix: "/",
-			},
-			Grpc: &envoy_config_route_v3.RouteMatch_GrpcRouteMatchOptions{},
-		},
-		Action: action,
-		TypedPerFilterConfig: map[string]*anypb.Any{
-			PerFilterConfigExtAuthzName: PerFilterConfigExtAuthzDisabled(),
-		},
-	}}, nil
-}
-
 func (b *Builder) buildPomeriumHTTPRoutes(
 	options *config.Options,
 	host string,
