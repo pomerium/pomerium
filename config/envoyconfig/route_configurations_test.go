@@ -185,7 +185,7 @@ func TestBuilder_buildMainRouteConfigurationHasNoGRPCRoutes(t *testing.T) {
 	options.Addr = ":8443"
 	options.GRPCAddr = ":8443"
 	cfg := config.New(options)
-	b := New("connect", "grpc", "http", "debug", "metrics", filemgr.NewManager(), true)
+	b := New("connect", "grpc", "http", "debug", "metrics", filemgr.NewManager(), nil, true)
 	routeConfiguration, err := b.buildMainRouteConfiguration(t.Context(), cfg)
 	require.NoError(t, err)
 	for _, vh := range routeConfiguration.GetVirtualHosts() {
