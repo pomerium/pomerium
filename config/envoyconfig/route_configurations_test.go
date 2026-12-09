@@ -171,6 +171,24 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 	}`, routeConfiguration)
 }
 
+func TestBuilder_buildMainRouteConfigurationHasNoGRPCRoutes(t *testing.T) {
+	t.Parallel()
+
+	options := config.NewDefaultOptions()
+	options.SharedKey = cryptutil.NewBase64Key()
+	options.Addr = ":8443"
+	options.GRPCAddr = ":8443"
+	cfg := config.New(options)
+	b := New("connect", "grpc", "http", "debug", "metrics", filemgr.NewManager(), true)
+	routeConfiguration, err := b.buildMainRouteConfiguration(t.Context(), cfg)
+	require.NoError(t, err)
+	for _, vh := range routeConfiguration.GetVirtualHosts() {
+		for _, r := range vh.GetRoutes() {
+			assert.NotEqual(t, "pomerium-control-plane-grpc", r.GetRoute().GetCluster(), "virtual host %s, route %s", vh.GetName(), r.GetName())
+		}
+	}
+}
+
 func TestBuilder_buildSSHRouteConfiguration(t *testing.T) {
 	t.Parallel()
 
@@ -299,12 +317,9 @@ func Test_getAllDomains(t *testing.T) {
 
 	options := &config.Options{
 		Addr:                          "127.0.0.1:9000",
-		GRPCAddr:                      "127.0.0.1:9001",
 		Services:                      "all",
 		AuthenticateURLString:         "https://authenticate.example.com",
 		AuthenticateInternalURLString: "https://authenticate.int.example.com",
-		AuthorizeURLString:            "https://authorize.example.com:9001",
-		DataBroker:                    config.DataBrokerOptions{ServiceURL: "https://cache.example.com:9001"},
 		Policies: []config.Policy{
 			{From: "http://a.example.com"},
 			{From: "https://b.example.com"},
@@ -315,57 +330,23 @@ func Test_getAllDomains(t *testing.T) {
 		Key:  base64.StdEncoding.EncodeToString(keyPEM),
 	}
 	t.Run("routable", func(t *testing.T) {
-		t.Run("http", func(t *testing.T) {
-			actual, _, err := getAllRouteableHosts(options, "127.0.0.1:9000")
-			require.NoError(t, err)
-			expect := []string{
-				"a.example.com",
-				"a.example.com:80",
-				"authenticate.example.com",
-				"authenticate.example.com:443",
-				"authenticate.int.example.com",
-				"authenticate.int.example.com:443",
-				"b.example.com",
-				"b.example.com:443",
-				"c.example.com",
-				"c.example.com:443",
-				"d.unknown.example.com",
-				"d.unknown.example.com:443",
-			}
-			assert.Equal(t, expect, actual)
-		})
-		t.Run("grpc", func(t *testing.T) {
-			actual, _, err := getAllRouteableHosts(options, "127.0.0.1:9001")
-			require.NoError(t, err)
-			expect := []string{
-				"authorize.example.com:9001",
-				"cache.example.com:9001",
-			}
-			assert.Equal(t, expect, actual)
-		})
-		t.Run("both", func(t *testing.T) {
-			newOptions := *options
-			newOptions.GRPCAddr = newOptions.Addr
-			actual, _, err := getAllRouteableHosts(&newOptions, "127.0.0.1:9000")
-			require.NoError(t, err)
-			expect := []string{
-				"a.example.com",
-				"a.example.com:80",
-				"authenticate.example.com",
-				"authenticate.example.com:443",
-				"authenticate.int.example.com",
-				"authenticate.int.example.com:443",
-				"authorize.example.com:9001",
-				"b.example.com",
-				"b.example.com:443",
-				"c.example.com",
-				"c.example.com:443",
-				"cache.example.com:9001",
-				"d.unknown.example.com",
-				"d.unknown.example.com:443",
-			}
-			assert.Equal(t, expect, actual)
-		})
+		actual, _, err := getAllRouteableHosts(options)
+		require.NoError(t, err)
+		expect := []string{
+			"a.example.com",
+			"a.example.com:80",
+			"authenticate.example.com",
+			"authenticate.example.com:443",
+			"authenticate.int.example.com",
+			"authenticate.int.example.com:443",
+			"b.example.com",
+			"b.example.com:443",
+			"c.example.com",
+			"c.example.com:443",
+			"d.unknown.example.com",
+			"d.unknown.example.com:443",
+		}
+		assert.Equal(t, expect, actual)
 	})
 
 	t.Run("exclude default authenticate", func(t *testing.T) {
@@ -373,7 +354,7 @@ func Test_getAllDomains(t *testing.T) {
 		options.Policies = []config.Policy{
 			{From: "https://a.example.com"},
 		}
-		actual, _, err := getAllRouteableHosts(options, ":443")
+		actual, _, err := getAllRouteableHosts(options)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"a.example.com"}, actual)
 	})

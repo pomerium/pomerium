@@ -722,6 +722,12 @@ func (o *Options) Validate() error {
 		return fmt.Errorf("config : invalid health_check_addr : %w", err)
 	}
 
+	servesHTTP := IsAuthenticate(o.Services) || IsProxy(o.Services)
+	servesGRPC := IsAuthorize(o.Services) || IsDataBroker(o.Services)
+	if servesHTTP && servesGRPC && o.Addr == o.GetGRPCAddr() {
+		return fmt.Errorf("config: address and grpc_address are both %q: set grpc_address to a separate port", o.Addr)
+	}
+
 	// validate metrics basic auth
 	if o.MetricsBasicAuth != "" {
 		str, err := base64.StdEncoding.DecodeString(o.MetricsBasicAuth)
@@ -1322,51 +1328,6 @@ func (o *Options) GetCodecType() configpb.CodecType {
 		return configpb.CodecType_CODEC_TYPE_AUTO
 	}
 	return o.CodecType.Value
-}
-
-// GetAllRouteableGRPCHosts returns all the possible gRPC hosts handled by the Pomerium options.
-func (o *Options) GetAllRouteableGRPCHosts() ([]string, error) {
-	hosts := goset.NewTreeSet(cmp.Compare[string])
-
-	// authorize urls
-	if IsAll(o.Services) {
-		authorizeURLs, err := o.GetAuthorizeURLs()
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range authorizeURLs {
-			hosts.InsertSlice(urlutil.GetDomainsForURL(u, true))
-		}
-	} else if IsAuthorize(o.Services) {
-		authorizeURLs, err := o.GetInternalAuthorizeURLs()
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range authorizeURLs {
-			hosts.InsertSlice(urlutil.GetDomainsForURL(u, true))
-		}
-	}
-
-	// databroker urls
-	if IsAll(o.Services) {
-		dataBrokerURLs, err := o.GetDataBrokerURLs()
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range dataBrokerURLs {
-			hosts.InsertSlice(urlutil.GetDomainsForURL(u, true))
-		}
-	} else if IsDataBroker(o.Services) {
-		dataBrokerURLs, err := o.GetInternalDataBrokerURLs()
-		if err != nil {
-			return nil, err
-		}
-		for _, u := range dataBrokerURLs {
-			hosts.InsertSlice(urlutil.GetDomainsForURL(u, true))
-		}
-	}
-
-	return hosts.Slice(), nil
 }
 
 // GetAllRouteableHTTPHosts returns all the possible HTTP hosts handled by the Pomerium options.
