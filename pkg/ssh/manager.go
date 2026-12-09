@@ -220,7 +220,6 @@ func (sm *StreamManager) onInitialSyncDoneBinding() {
 	close(sm.waitForInitialSessionBindingSync)
 }
 
-// ClearRecords implements databroker.SyncerHandler.
 func (sm *StreamManager) deleteAllRecordsSession(ctx context.Context) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -270,7 +269,6 @@ func (sm *StreamManager) GetDataBrokerServiceClient() databroker.DataBrokerServi
 	return sm.auth.GetDataBrokerServiceClient()
 }
 
-// UpdateRecords implements databroker.SyncerHandler.
 func (sm *StreamManager) updateRecordsSession(ctx context.Context, _ uint64, records []*databroker.Record) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()

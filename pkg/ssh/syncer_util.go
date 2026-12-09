@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
@@ -20,6 +21,7 @@ type FailoverTolerantSyncerHandler interface {
 
 type FailoverTolerantSyncer struct {
 	parent                     FailoverTolerantSyncerHandler
+	id                         string
 	waitingForUpdateAfterClear bool
 	initialSyncDone            bool
 	clearTimeout               time.Duration
@@ -36,6 +38,7 @@ func NewFailoverTolerantSyncer(
 ) *databrokerutil.Syncer {
 	return databrokerutil.NewSyncer(ctx, id, &FailoverTolerantSyncer{
 		parent:       handler,
+		id:           id,
 		clearTimeout: defaultClearTimeout,
 	}, options...)
 }
@@ -43,12 +46,16 @@ func NewFailoverTolerantSyncer(
 // ClearRecords implements [databrokerutil.SyncerHandler].
 func (f *FailoverTolerantSyncer) ClearRecords(ctx context.Context) {
 	if !f.initialSyncDone {
+		log.Ctx(ctx).Debug().Str("id", f.id).Msg("initial sync done")
 		f.initialSyncDone = true
 		f.parent.OnInitialSyncDone()
 		return
 	}
+	log.Ctx(ctx).Debug().Str("id", f.id).Msg("received ClearRecords")
 	f.waitingForUpdateAfterClear = true
 	f.clearTimer = time.AfterFunc(f.clearTimeout, func() {
+		log.Ctx(ctx).Warn().Str("id", f.id).
+			Msg("syncer timed out waiting for update after clear, local state may be lost")
 		f.parent.DeleteAllRecords(ctx)
 	})
 }
@@ -67,7 +74,16 @@ func (f *FailoverTolerantSyncer) UpdateRecords(ctx context.Context, serverVersio
 			for _, r := range records {
 				keys[r.Id] = struct{}{}
 			}
+			log.Ctx(ctx).Debug().
+				Uint64("server-version", serverVersion).
+				Int("record-count", len(records)).
+				Str("id", f.id).Msg("processing failover")
 			f.parent.ProcessFailover(ctx, keys)
+		} else {
+			log.Ctx(ctx).Debug().
+				Uint64("server-version", serverVersion).
+				Int("record-count", len(records)).
+				Str("id", f.id).Msg("received update after timeout")
 		}
 	}
 	f.parent.UpdateRecords(ctx, serverVersion, records)

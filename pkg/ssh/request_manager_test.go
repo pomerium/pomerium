@@ -4,24 +4,31 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/retry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/netutil"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -49,6 +56,120 @@ func initDatabrokerServer(t *testing.T, server ...databrokerpb.DataBrokerService
 	})
 	client := databrokerpb.NewDataBrokerServiceClient(cc)
 	return client, wrapperGetter{client: client}
+}
+
+func newGRPCServer(
+	t testing.TB,
+	dialOpts ...grpc.DialOption,
+) (*grpc.Server, *grpc.ClientConn, func()) {
+	t.Helper()
+
+	li, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	s := grpc.NewServer()
+
+	start := func() {
+		go func() {
+			err := s.Serve(li)
+			if errors.Is(err, grpc.ErrServerStopped) {
+				err = nil
+			}
+			require.NoError(t, err)
+		}()
+		t.Cleanup(func() {
+			s.Stop()
+		})
+	}
+
+	cc, err := grpc.NewClient(li.Addr().String(),
+		append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, dialOpts...)...)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cc.Close()
+	})
+
+	return s, cc, start
+}
+
+func initClusteredDatabrokerServer(t *testing.T) (databrokerpb.DataBrokerServiceClient, databrokerpb.ClientGetter, func()) {
+	t.Helper()
+
+	srv1 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv2 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv3 := databroker.NewBackendServer(noop.NewTracerProvider())
+
+	grpcSrv1, cc1, start1 := newGRPCServer(t)
+	grpcSrv2, cc2, start2 := newGRPCServer(t)
+	grpcSrv3, cc3, start3 := newGRPCServer(t)
+
+	cfg := config.New(config.NewDefaultOptions())
+	ports, err := netutil.AllocatePorts(3)
+	require.NoError(t, err)
+
+	cfg.Options.DataBroker.ClusterNodes = config.DataBrokerClusterNodes{
+		{
+			ID:          "databroker-1",
+			GRPCAddress: "http://" + cc1.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[0])),
+		},
+		{
+			ID:          "databroker-2",
+			GRPCAddress: "http://" + cc2.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[1])),
+		},
+		{
+			ID:          "databroker-3",
+			GRPCAddress: "http://" + cc3.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[2])),
+		},
+	}
+	cfg.Options.DataBroker.StorageType = "file"
+
+	cfg1 := cfg.Clone()
+	cfg1.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-1")
+	cfg1.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg1.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[0]))
+	cfg1.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker1/data", t.TempDir())
+	cfg2 := cfg.Clone()
+	cfg2.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-2")
+	cfg2.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg2.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[1]))
+	cfg2.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker2/data", t.TempDir())
+	cfg3 := cfg.Clone()
+	cfg3.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-3")
+	cfg3.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg3.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[2]))
+	cfg3.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker3/data", t.TempDir())
+
+	clustered1 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv1, cfg1.Clone())
+	clustered2 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv2, cfg2.Clone())
+	clustered3 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv3, cfg3.Clone())
+
+	grpcSrv1.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered1)
+	grpcSrv2.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered2)
+	grpcSrv3.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered3)
+
+	start1()
+	start2()
+	start3()
+
+	client := databrokerpb.NewDataBrokerServiceClient(cc1)
+
+	currentLeader := 0
+	failover := func() {
+		currentLeader = (currentLeader + 1) % 3
+		newCfg1 := cfg1.Clone()
+		newCfg1.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		newCfg2 := cfg2.Clone()
+		newCfg2.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		newCfg3 := cfg3.Clone()
+		newCfg3.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		clustered1.OnConfigChange(t.Context(), newCfg1)
+		clustered2.OnConfigChange(t.Context(), newCfg2)
+		clustered3.OnConfigChange(t.Context(), newCfg3)
+	}
+	return client, wrapperGetter{client: client}, failover
 }
 
 func waitForRequestCreated(t *testing.T, client databrokerpb.DataBrokerServiceClient, streamID uint64) {
@@ -922,4 +1043,81 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 	waitForRequestCreated(t, client, 1)
 	_, err := mgr.DoRequest(ctx, 10*time.Second, newRequestParams(1))
 	assert.ErrorContains(t, err, "duplicate access request for stream 1")
+}
+
+func TestClusteredDatabrokerFailover(t *testing.T) {
+	log.SetLevel(zerolog.TraceLevel)
+	client, clientGetter, failover := initClusteredDatabrokerServer(t)
+
+	ctx, ca := context.WithCancel(t.Context())
+	defer ca()
+	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+
+	var waitDuration time.Duration
+	var gotApprovedReq, gotDeniedReq bool
+	iteration := 1
+	nextStreamID := uint64(1)
+	newStreamID := func() (next uint64) {
+		next = nextStreamID
+		nextStreamID++
+		return
+	}
+	for (!gotApprovedReq || !gotDeniedReq) && !t.Failed() {
+		t.Logf("iteration %d", iteration)
+
+		replyC := make(chan ssh.AccessRequestReply, 1)
+
+		info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+		require.NoError(t, err)
+
+		serverVersion := info.ServerVersion
+
+		streamId := newStreamID()
+		go func() {
+			defer close(replyC)
+			streamCtx, streamCa := context.WithCancel(t.Context())
+			defer streamCa()
+			reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamId))
+			assert.NoError(t, err)
+			replyC <- reply
+		}()
+
+		waitForRequestCreated(t, client, streamId)
+
+		if gotDeniedReq {
+			// to make it more likely to get an approved request, sleep for increasing
+			// durations to allow the followers to sync
+			waitDuration = max(5*time.Second, waitDuration+100*time.Millisecond)
+			time.Sleep(waitDuration)
+		}
+		failover()
+
+		updated := false
+		for range 50 {
+			info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+			if err != nil || info.ServerVersion == serverVersion {
+				time.Sleep(100 * time.Millisecond)
+				continue
+			}
+			updated = true
+		}
+		require.True(t, updated, "timed out waiting for server version to update")
+
+		approveRequest(t, client, streamId)
+
+		select {
+		case reply := <-replyC:
+			if reply.Approved {
+				gotApprovedReq = true
+				t.Logf("iteration %d: got approved request (wait duration: %s)", iteration, waitDuration)
+			} else {
+				gotDeniedReq = true
+				t.Logf("iteration %d: got denied request", iteration)
+			}
+			waitForRequestDeleted(t, client, streamId)
+			iteration++
+		case <-time.After(10 * time.Second):
+			t.Fatalf("iteration %d: timed out waiting for reply", iteration)
+		}
+	}
 }
