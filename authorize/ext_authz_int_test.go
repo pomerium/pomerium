@@ -1,12 +1,14 @@
 package authorize_test
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"github.com/stretchr/testify/assert"
@@ -38,12 +40,15 @@ func TestCheckRequiresExtAuthzToken(t *testing.T) {
 	env.Start()
 	snippets.WaitStartupComplete(env)
 
-	resp, err := up.Get(route)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	resp, err := up.Get(route, upstreams.Context(ctx))
 	require.NoError(t, err)
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
-	token := envoyconfig.ExtAuthzToken(env.SharedSecret())
+	token, err := envoyconfig.ExtAuthzToken(env.SharedSecret())
+	require.NoError(t, err)
 	upstreamHeaders := strings.ToLower(string(body))
 	require.Contains(t, upstreamHeaders, "x-static-secret: static-secret")
 	assert.NotContains(t, upstreamHeaders, envoyconfig.ExtAuthzTokenMetadataKey)

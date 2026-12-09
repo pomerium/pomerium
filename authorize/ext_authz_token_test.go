@@ -26,7 +26,9 @@ func TestExtAuthzTokenFollowsConfig(t *testing.T) {
 	token := func(sharedKey string) []byte {
 		key, err := base64.StdEncoding.DecodeString(sharedKey)
 		require.NoError(t, err)
-		return []byte(envoyconfig.ExtAuthzToken(key))
+		token, err := envoyconfig.ExtAuthzToken(key)
+		require.NoError(t, err)
+		return []byte(token)
 	}
 
 	key1, key2 := cryptutil.NewBase64Key(), cryptutil.NewBase64Key()

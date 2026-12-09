@@ -153,11 +153,15 @@ func (b *Builder) buildMainHTTPConnectionManagerFilter(
 	if err != nil {
 		return nil, err
 	}
+	token, err := ExtAuthzToken(sharedKey)
+	if err != nil {
+		return nil, err
+	}
 
 	filters := []*envoy_extensions_filters_network_http_connection_manager.HttpFilter{
 		LuaFilter(luascripts.RemoveImpersonateHeaders),
 		LuaFilter(luascripts.SetClientCertificateMetadata),
-		ExtAuthzFilter(getGrpcClientTimeout(cfg), ExtAuthzToken(sharedKey)),
+		ExtAuthzFilter(getGrpcClientTimeout(cfg), token),
 		CompositeFilter(cfg),
 		LuaFilter(luascripts.ExtAuthzSetCookie),
 		LuaFilter(luascripts.SetImpersonateHeaders),

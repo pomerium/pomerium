@@ -24,14 +24,15 @@ func (gate extAuthzTokenGate) Check(ctx context.Context, req *envoy_service_auth
 	return gate.authorize.Check(ctx, req)
 }
 
-// updateExtAuthzToken follows the config rather than the authorize state:
-// Envoy's token is built from cfg even when the state for cfg fails to build.
 func (a *Authorize) updateExtAuthzToken(cfg *config.Config) {
 	sharedKey, err := cfg.Options.GetSharedKey()
 	if err != nil {
-		// Envoy's config fails to build on the same error and keeps its token.
 		return
 	}
-	token := []byte(envoyconfig.ExtAuthzToken(sharedKey))
-	a.extAuthzToken.Store(&token)
+	token, err := envoyconfig.ExtAuthzToken(sharedKey)
+	if err != nil {
+		return
+	}
+	b := []byte(token)
+	a.extAuthzToken.Store(&b)
 }

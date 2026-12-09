@@ -1,6 +1,8 @@
 package envoyconfig
 
 import (
+	"crypto/hkdf"
+	"crypto/sha256"
 	"encoding/base64"
 
 	xds_core_v3 "github.com/cncf/xds/go/xds/core/v3"
@@ -27,7 +29,6 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/pomerium/pomerium/config"
-	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
@@ -35,8 +36,12 @@ import (
 const ExtAuthzTokenMetadataKey = "x-pomerium-ext-authz-token" //nolint:gosec // a metadata key, not a credential
 
 // ExtAuthzToken returns the token Envoy sends with every ext_authz Check call.
-func ExtAuthzToken(sharedKey []byte) string {
-	return base64.StdEncoding.EncodeToString(cryptutil.DeriveKey(sharedKey, "ext-authz-token"))
+func ExtAuthzToken(sharedKey []byte) (string, error) {
+	token, err := hkdf.Key(sha256.New, sharedKey, nil, "ext-authz-token", 32)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(token), nil
 }
 
 // ExtAuthzFilter creates an ext authz filter that sends token with every Check call.
