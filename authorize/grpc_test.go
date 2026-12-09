@@ -254,14 +254,17 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		showErrorDetails bool
+		method           string
 		headers          map[string]string
 		body             string
 		wantStatus       int
+		wantAllow        string
 		wantReason       string
 		wantLogError     string
 	}{
 		{
 			name:         "invalid",
+			method:       http.MethodPost,
 			headers:      map[string]string{"content-type": "text/<html>"},
 			body:         `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 			wantStatus:   http.StatusBadRequest,
@@ -271,6 +274,7 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 		{
 			name:             "invalid with error details",
 			showErrorDetails: true,
+			method:           http.MethodPost,
 			headers:          map[string]string{"content-type": "text/<html>"},
 			body:             `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 			wantStatus:       http.StatusBadRequest,
@@ -279,6 +283,7 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 		},
 		{
 			name:         "unsupported content-encoding",
+			method:       http.MethodPost,
 			headers:      map[string]string{"content-encoding": "gzip"},
 			body:         `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
 			wantStatus:   http.StatusUnsupportedMediaType,
@@ -287,10 +292,28 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 		},
 		{
 			name:         "too large",
+			method:       http.MethodPost,
 			body:         strings.Repeat(" ", int(maxRequestBytes)+1),
 			wantStatus:   http.StatusRequestEntityTooLarge,
 			wantReason:   http.StatusText(http.StatusRequestEntityTooLarge),
 			wantLogError: errMCPRequestBodyTooLarge.Error(),
+		},
+		{
+			name:         "method case variant",
+			method:       "post",
+			body:         `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hello"}}`,
+			wantStatus:   http.StatusMethodNotAllowed,
+			wantAllow:    mcp.AllowedMethods,
+			wantReason:   http.StatusText(http.StatusMethodNotAllowed),
+			wantLogError: `"post"`,
+		},
+		{
+			name:         "GET with body",
+			method:       http.MethodGet,
+			body:         `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"hello"}}`,
+			wantStatus:   http.StatusBadRequest,
+			wantReason:   http.StatusText(http.StatusBadRequest),
+			wantLogError: "GET",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,7 +349,7 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 					ContextExtensions: envoyconfig.MakeExtAuthzContextExtensions(false, routeID, 0),
 					Request: &envoy_service_auth_v3.AttributeContext_Request{
 						Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-							Method:  http.MethodPost,
+							Method:  tc.method,
 							Scheme:  "https",
 							Host:    "mcp.example.com",
 							Path:    "/mcp",
@@ -347,6 +370,8 @@ func TestCheckRejectsMCPRequest(t *testing.T) {
 				gotHeaders.Add(h.GetHeader().GetKey(), h.GetHeader().GetValue())
 			}
 			assert.Equal(t, "application/json", gotHeaders.Get("Content-Type"))
+			assert.Equal(t, tc.wantAllow, gotHeaders.Get("Allow"),
+				"a 405 response must list the allowed methods")
 			wantCORSHeaders := make(http.Header)
 			mcp.SetCORSHeaders(wantCORSHeaders)
 			for k, v := range wantCORSHeaders {
