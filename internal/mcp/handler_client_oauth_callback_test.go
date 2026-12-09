@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/internal/httputil"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -57,6 +58,13 @@ func newTokenServer(t *testing.T, responseFunc func(w http.ResponseWriter, formV
 	}))
 	t.Cleanup(server.Close)
 	return server, &capturedForm
+}
+
+func newCallbackRequest(t *testing.T, target string) *http.Request {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "test-session-id", "test-user-id"))
+	return r
 }
 
 func successfulTokenResponse(w http.ResponseWriter, _ url.Values) {
@@ -120,7 +128,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		require.NoError(t, storage.PutPendingUpstreamAuth(ctx, pending))
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
@@ -129,6 +137,69 @@ func TestClientOAuthCallback(t *testing.T) {
 		// Verify cleanup
 		_, err := storage.GetPendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost)
 		assert.Error(t, err, "pending state should be cleaned up")
+	})
+
+	t.Run("another user gets the unknown state response and consumes the state", func(t *testing.T) {
+		storage := setupTestDatabroker(ctx, t)
+		srv := &Handler{storage: storage}
+
+		authReqID, err := storage.CreateAuthorizationRequest(ctx, &oauth21proto.AuthorizationRequest{
+			ClientId:    InternalConnectClientID,
+			RedirectUri: new("https://mcp-client.example.com/connected"),
+			SessionId:   "test-session-id",
+			UserId:      "test-user-id",
+		})
+		require.NoError(t, err)
+		pending := newTestPendingAuth("https://unused.example.com/token")
+		pending.AuthReqId = authReqID
+		require.NoError(t, storage.PutPendingUpstreamAuth(ctx, pending))
+
+		w := httptest.NewRecorder()
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
+		r.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "other-session-id", "other-user-id"))
+		srv.ClientOAuthCallback(w, r)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Equal(t, "Invalid or expired state\n", w.Body.String())
+		_, err = storage.GetPendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost)
+		assert.Error(t, err, "pending state was kept")
+		_, err = storage.GetAuthorizationRequest(ctx, authReqID)
+		assert.Error(t, err, "authorization request was kept")
+		_, err = storage.GetUpstreamMCPToken(ctx, pending.UserId, pending.RouteId, pending.UpstreamServer)
+		assert.Error(t, err)
+	})
+
+	t.Run("empty sub returns 500 and keeps pending state", func(t *testing.T) {
+		storage := setupTestDatabroker(ctx, t)
+		srv := &Handler{storage: storage}
+
+		pending := newTestPendingAuth("https://unused.example.com/token")
+		require.NoError(t, storage.PutPendingUpstreamAuth(ctx, pending))
+
+		w := httptest.NewRecorder()
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
+		r.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "test-session-id", ""))
+		srv.ClientOAuthCallback(w, r)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		_, err := storage.GetPendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost)
+		assert.NoError(t, err)
+	})
+
+	t.Run("missing JWT assertion returns 400 and keeps pending state", func(t *testing.T) {
+		storage := setupTestDatabroker(ctx, t)
+		srv := &Handler{storage: storage}
+
+		pending := newTestPendingAuth("https://unused.example.com/token")
+		require.NoError(t, storage.PutPendingUpstreamAuth(ctx, pending))
+
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		srv.ClientOAuthCallback(w, r)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		_, err := storage.GetPendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost)
+		assert.NoError(t, err)
 	})
 
 	t.Run("token exchange failure invalid_grant returns 502 and cleans up", func(t *testing.T) {
@@ -148,7 +219,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		assert.Equal(t, http.StatusBadGateway, w.Code)
@@ -175,7 +246,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		assert.Equal(t, http.StatusBadGateway, w.Code)
@@ -198,7 +269,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=the-auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=the-auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		require.Equal(t, http.StatusFound, w.Code)
@@ -228,7 +299,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		require.Equal(t, http.StatusFound, w.Code)
@@ -250,7 +321,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		require.Equal(t, http.StatusFound, w.Code)
@@ -273,7 +344,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		require.Equal(t, http.StatusFound, w.Code)
@@ -295,7 +366,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		assert.Equal(t, http.StatusFound, w.Code)
@@ -368,7 +439,7 @@ func TestClientOAuthCallback(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w, r)
 
 		// AuthorizationResponse should issue a redirect with a Pomerium auth code
@@ -406,13 +477,13 @@ func TestClientOAuthCallback(t *testing.T) {
 
 		// First call succeeds
 		w1 := httptest.NewRecorder()
-		r1 := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r1 := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w1, r1)
 		require.Equal(t, http.StatusFound, w1.Code)
 
 		// Second call with same state fails — state was consumed
 		w2 := httptest.NewRecorder()
-		r2 := httptest.NewRequest(http.MethodGet, "/callback?code=auth-code&state=test-state-id", nil)
+		r2 := newCallbackRequest(t, "/callback?code=auth-code&state=test-state-id")
 		srv.ClientOAuthCallback(w2, r2)
 		assert.Equal(t, http.StatusBadRequest, w2.Code)
 	})
@@ -429,11 +500,7 @@ func TestClientOAuthCallback(t *testing.T) {
 			httpClient: tokenServer.Client(),
 		}
 
-		req := httptest.NewRequest(
-			http.MethodGet,
-			fmt.Sprintf("/oauth_callback?code=code123&state=test-state-id&iss=%s", pending.AuthorizationServerIssuer),
-			nil,
-		)
+		req := newCallbackRequest(t, fmt.Sprintf("/oauth_callback?code=code123&state=test-state-id&iss=%s", pending.AuthorizationServerIssuer))
 		rr := httptest.NewRecorder()
 		srv.ClientOAuthCallback(rr, req)
 
@@ -454,13 +521,32 @@ func TestClientOAuthCallback(t *testing.T) {
 			httpClient: tokenServer.Client(),
 		}
 
-		req := httptest.NewRequest(http.MethodGet,
-			"/oauth_callback?code=code123&state=test-state-id&iss=https://malicious.example.com", nil)
+		req := newCallbackRequest(t, "/oauth_callback?code=code123&state=test-state-id&iss=https://malicious.example.com")
 		rr := httptest.NewRecorder()
 		srv.ClientOAuthCallback(rr, req)
 
 		require.Equal(t, http.StatusBadRequest, rr.Code,
 			"mismatched iss with a known issuer must be rejected (RFC 9207 MUST)")
+	})
+
+	t.Run("issuer mismatch is rejected when the AS does not advertise iss support", func(t *testing.T) {
+		storage := setupTestDatabroker(ctx, t)
+		tokenServer, _ := newTokenServer(t, successfulTokenResponse)
+		pending := newTestPendingAuth(tokenServer.URL)
+		require.NoError(t, storage.PutPendingUpstreamAuth(ctx, pending))
+
+		srv := &Handler{
+			storage:    storage,
+			httpClient: tokenServer.Client(),
+		}
+
+		req := newCallbackRequest(t, "/oauth_callback?code=code123&state=test-state-id&iss=https://malicious.example.com")
+		rr := httptest.NewRecorder()
+		srv.ClientOAuthCallback(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		_, err := storage.GetUpstreamMCPToken(ctx, pending.UserId, pending.RouteId, pending.UpstreamServer)
+		assert.Error(t, err)
 	})
 
 	t.Run("absent issuer from remote should be rejected", func(t *testing.T) {
@@ -477,8 +563,7 @@ func TestClientOAuthCallback(t *testing.T) {
 			httpClient: tokenServer.Client(),
 		}
 
-		req := httptest.NewRequest(http.MethodGet,
-			"/oauth_callback?code=code123&state=test-state-id", nil)
+		req := newCallbackRequest(t, "/oauth_callback?code=code123&state=test-state-id")
 		rr := httptest.NewRecorder()
 		srv.ClientOAuthCallback(rr, req)
 

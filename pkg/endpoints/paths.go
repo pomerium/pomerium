@@ -23,6 +23,7 @@ const (
 	PathPomeriumJWT                 = "/.pomerium/jwt"
 	PathPomeriumMCP                 = "/.pomerium/mcp"
 	PathPomeriumMCPAuthorize        = "/.pomerium/mcp/authorize"
+	PathPomeriumMCPClientCallback   = "/.pomerium/mcp/client/oauth/callback"
 	PathPomeriumMCPConnect          = "/.pomerium/mcp/connect"
 	PathPomeriumMCPRoutes           = "/.pomerium/mcp/routes"
 	PathPomeriumRoutes              = "/.pomerium/routes"
