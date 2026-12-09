@@ -5,7 +5,7 @@ E2E tests for Pomerium's per-route [upstream TLS settings](https://www.pomerium.
 configured via the route `tls_*` options (`tls_custom_ca` / `tls_custom_ca_file`,
 `tls_client_cert` / `tls_client_key` (+ `_file`), `tls_server_name`,
 `tls_upstream_server_name`, `tls_skip_verify`, `tls_upstream_allow_renegotiation`).
-Exercised against the **official published Pomerium Docker image** with a real
+Exercised against the **Pomerium Docker image built from the current source** with a real
 Keycloak IdP and real, per-run OpenSSL certificate material.
 
 The suite is **Playwright-native**, following the same architecture as the
@@ -16,7 +16,7 @@ entrypoint, and a Playwright global setup boots the whole container stack via
 |                | `internal/acceptance` (parent) | downstream-mtls | this suite |
 |----------------|--------------------------------|-----------------|------------|
 | Orchestration  | docker-compose                 | testcontainers  | testcontainers |
-| Pomerium       | built from source              | official image  | official image (`pomerium/pomerium:main`) |
+| Pomerium       | built from source              | official image  | built from source (override with `POMERIUM_IMAGE`) |
 | TLS boundary   | downstream (browser → Pomerium) | downstream `downstream_mtls` | **upstream** (Pomerium → service) `tls_*` |
 
 Everything is injected into containers as **volume mounts**: the Pomerium
@@ -32,13 +32,17 @@ Prerequisites: **Docker and Node.js 22+**.
 From `internal/acceptance`:
 
 ```sh
-make deps-upstream-tls          # npm ci + Chromium + refresh the pomerium image
+make deps-upstream-tls          # npm ci + Chromium
 make test-upstream-tls          # run the suite headless
 make test-upstream-tls-headed   # run with a visible browser
 ```
 
 Or from this directory: `make deps` / `make test` / `make test-headed` /
 `make test-debug`, or directly `npx playwright test [--headed|--debug|--ui]`.
+
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
 
 The stack binds fixed host ports **8443** (Pomerium) and **8080** (Keycloak) —
 do not run it at the same time as the parent compose stack (`make up`) or the
@@ -53,13 +57,13 @@ aliases double as each route's default SNI / verification name.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `POMERIUM_IMAGE` | `pomerium/pomerium:main` | Image under test (`:latest`, `git-<sha>`, … for bisecting) |
+| `POMERIUM_IMAGE` | built from source | Image under test; set it (`pomerium/pomerium:main`, `git-<sha>`, …) to skip the build |
 | `NODE_IMAGE` | pinned `node:22-alpine` (digest) | Base image for the echo upstreams (`server.js` is bind-mounted) |
 | `VERIFY_IMAGE` | pinned `pomerium/verify` (digest) | Plain-HTTP control upstream |
 | `UPSTREAM_TLS_E2E_LOGS` | unset | Stream container + cert-gen logs to the console |
 
 testcontainers only pulls images that are missing locally; `make deps`
-refreshes the rolling `pomerium:main` tag.
+refreshes a `POMERIUM_IMAGE` override.
 
 ## How it works
 
