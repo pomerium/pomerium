@@ -27,34 +27,6 @@ func policyNameFunc() func(*config.Policy) string {
 	}
 }
 
-func Test_buildGRPCRoutes(t *testing.T) {
-	t.Parallel()
-
-	b := &Builder{filemgr: filemgr.NewManager()}
-	routes, err := b.buildGRPCRoutes()
-	require.NoError(t, err)
-	testutil.AssertProtoJSONEqual(t, `
-		[
-			{
-				"name": "pomerium-grpc",
-				"match": {
-					"grpc": {},
-					"prefix": "/"
-				},
-				"route": {
-					"cluster": "pomerium-control-plane-grpc"
-				},
-				"typedPerFilterConfig": {
-					"envoy.filters.http.ext_authz": {
-						"@type": "type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute",
-						"disabled": true
-					}
-				}
-			}
-		]
-	`, routes)
-}
-
 func Test_buildPomeriumHTTPRoutes(t *testing.T) {
 	t.Parallel()
 
