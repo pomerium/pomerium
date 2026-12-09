@@ -2,7 +2,10 @@ package ssh
 
 import (
 	"context"
+	"slices"
 	"time"
+
+	lru "github.com/hashicorp/golang-lru/v2"
 
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
@@ -20,12 +23,13 @@ type FailoverTolerantSyncerHandler interface {
 }
 
 type FailoverTolerantSyncer struct {
-	parent                     FailoverTolerantSyncerHandler
-	id                         string
-	waitingForUpdateAfterClear bool
-	initialSyncDone            bool
-	clearTimeout               time.Duration
-	clearTimer                 *time.Timer
+	parent                       FailoverTolerantSyncerHandler
+	id                           string
+	waitingForUpdateAfterClear   bool
+	initialSyncDone              bool
+	clearTimeout                 time.Duration
+	clearTimer                   *time.Timer
+	latestObservedRecordVersions *lru.Cache[string, uint64]
 }
 
 var _ databrokerutil.SyncerHandler = (*FailoverTolerantSyncer)(nil)
@@ -36,10 +40,12 @@ func NewFailoverTolerantSyncer(
 	handler FailoverTolerantSyncerHandler,
 	options ...databrokerutil.SyncerOption,
 ) *databrokerutil.Syncer {
+	cache, _ := lru.New[string, uint64](256)
 	return databrokerutil.NewSyncer(ctx, id, &FailoverTolerantSyncer{
-		parent:       handler,
-		id:           id,
-		clearTimeout: defaultClearTimeout,
+		parent:                       handler,
+		id:                           id,
+		clearTimeout:                 defaultClearTimeout,
+		latestObservedRecordVersions: cache,
 	}, options...)
 }
 
@@ -67,6 +73,20 @@ func (f *FailoverTolerantSyncer) GetDataBrokerServiceClient() databroker.DataBro
 
 // UpdateRecords implements [databrokerutil.SyncerHandler].
 func (f *FailoverTolerantSyncer) UpdateRecords(ctx context.Context, serverVersion uint64, records []*databroker.Record) {
+	records = slices.DeleteFunc(records, func(r *databroker.Record) bool {
+		if last, ok := f.latestObservedRecordVersions.Get(r.Id); ok && r.Version <= last {
+			log.Ctx(ctx).Warn().
+				Str("type", r.Type).
+				Str("record-id", r.Id).
+				Uint64("record-version", r.Version).
+				Uint64("prev-observed-version", last).
+				Uint64("server-version", serverVersion).
+				Msg("ignoring stale record update")
+			return true
+		}
+		f.latestObservedRecordVersions.Add(r.Id, r.Version)
+		return false
+	})
 	if f.waitingForUpdateAfterClear {
 		f.waitingForUpdateAfterClear = false
 		if f.clearTimer.Stop() {

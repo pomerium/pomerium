@@ -2,6 +2,8 @@ package ssh
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/envoyproxy/go-control-plane/pkg/cache/v3"
 
@@ -34,6 +36,16 @@ func (sm *StreamManager) SimulateInitialSyncDoneForTest() {
 
 func (i *InMemoryPolicyIndexer) UnexportedState() *inMemoryIndexerState { //revive:disable-line:unexported-return
 	return &i.state
+}
+
+func (m *StreamAccessRequestManager) RequestCacheSizeForTest() int {
+	return m.requestCache.Size()
+}
+
+func (m *StreamAccessRequestManager) RequestKeysForTest() []string {
+	m.requestCache.mu.Lock()
+	defer m.requestCache.mu.Unlock()
+	return slices.Collect(maps.Keys(m.requestCache.requests))
 }
 
 var UnexportedSessionIDFromFingerprint = sessionIDFromFingerprint

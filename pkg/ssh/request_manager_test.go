@@ -1053,71 +1053,83 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 	defer ca()
 	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
 
-	var waitDuration time.Duration
-	var gotApprovedReq, gotDeniedReq bool
-	iteration := 1
+	// Run this a few times to make sure it can maintain consistent state and that
+	// no records are leaked in the cache
 	nextStreamID := uint64(1)
 	newStreamID := func() (next uint64) {
 		next = nextStreamID
 		nextStreamID++
 		return
 	}
-	for (!gotApprovedReq || !gotDeniedReq) && !t.Failed() {
-		t.Logf("iteration %d", iteration)
+	for i := 0; i < 3 && !t.Failed(); i++ {
+		var waitDuration time.Duration
+		var gotApprovedReq, gotDeniedReq bool
+		iteration := 1
 
-		replyC := make(chan ssh.AccessRequestReply, 1)
+		for (!gotApprovedReq || !gotDeniedReq) && !t.Failed() {
+			t.Logf("iteration %d", iteration)
 
-		info, err := client.ServerInfo(ctx, &emptypb.Empty{})
-		require.NoError(t, err)
+			replyC := make(chan ssh.AccessRequestReply, 1)
 
-		serverVersion := info.ServerVersion
-
-		streamId := newStreamID()
-		go func() {
-			defer close(replyC)
-			streamCtx, streamCa := context.WithCancel(t.Context())
-			defer streamCa()
-			reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamId))
-			assert.NoError(t, err)
-			replyC <- reply
-		}()
-
-		waitForRequestCreated(t, client, streamId)
-
-		if gotDeniedReq {
-			// to make it more likely to get an approved request, sleep for increasing
-			// durations to allow the followers to sync
-			waitDuration = max(5*time.Second, waitDuration+100*time.Millisecond)
-			time.Sleep(waitDuration)
-		}
-		failover()
-
-		updated := false
-		for range 50 {
 			info, err := client.ServerInfo(ctx, &emptypb.Empty{})
-			if err != nil || info.ServerVersion == serverVersion {
-				time.Sleep(100 * time.Millisecond)
-				continue
+			require.NoError(t, err)
+
+			serverVersion := info.ServerVersion
+
+			streamId := newStreamID()
+			go func() {
+				defer close(replyC)
+				streamCtx, streamCa := context.WithCancel(t.Context())
+				defer streamCa()
+				reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamId))
+				assert.NoError(t, err)
+				replyC <- reply
+			}()
+
+			waitForRequestCreated(t, client, streamId)
+
+			if gotDeniedReq {
+				// to make it more likely to get an approved request, sleep for
+				// increasing durations to allow the followers to sync
+				waitDuration = min(4*time.Second, waitDuration+500*time.Millisecond)
+				time.Sleep(waitDuration)
 			}
-			updated = true
+			failover()
+
+			updated := false
+			for range 50 {
+				info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+				if err != nil || info.ServerVersion == serverVersion {
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				updated = true
+			}
+			require.True(t, updated, "timed out waiting for server version to update")
+
+			approveRequest(t, client, streamId)
+
+			select {
+			case reply := <-replyC:
+				if reply.Approved {
+					gotApprovedReq = true
+					t.Logf("iteration %d: got approved request (wait duration: %s)", iteration, waitDuration)
+				} else {
+					gotDeniedReq = true
+					t.Logf("iteration %d: got denied request", iteration)
+				}
+				<-replyC
+				waitForRequestDeleted(t, client, streamId)
+				iteration++
+			case <-time.After(10 * time.Second):
+				t.Fatalf("iteration %d: timed out waiting for reply", iteration)
+			}
 		}
-		require.True(t, updated, "timed out waiting for server version to update")
 
-		approveRequest(t, client, streamId)
-
-		select {
-		case reply := <-replyC:
-			if reply.Approved {
-				gotApprovedReq = true
-				t.Logf("iteration %d: got approved request (wait duration: %s)", iteration, waitDuration)
-			} else {
-				gotDeniedReq = true
-				t.Logf("iteration %d: got denied request", iteration)
-			}
-			waitForRequestDeleted(t, client, streamId)
-			iteration++
-		case <-time.After(10 * time.Second):
-			t.Fatalf("iteration %d: timed out waiting for reply", iteration)
+		// wait for the request to be deleted from the cache (this should happen
+		// quickly, but it is not always immediate)
+		if !assert.Eventually(t, func() bool { return mgr.RequestCacheSizeForTest() == 0 }, 1*time.Second, 25*time.Millisecond) {
+			t.Errorf("note: stale request keys: %v", mgr.RequestKeysForTest())
 		}
 	}
 }
