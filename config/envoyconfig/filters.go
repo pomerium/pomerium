@@ -1,6 +1,10 @@
 package envoyconfig
 
 import (
+	"crypto/hkdf"
+	"crypto/sha256"
+	"encoding/base64"
+
 	xds_core_v3 "github.com/cncf/xds/go/xds/core/v3"
 	v3 "github.com/cncf/xds/go/xds/type/matcher/v3"
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
@@ -26,8 +30,20 @@ import (
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
-// ExtAuthzFilter creates an ext authz filter.
-func ExtAuthzFilter(grpcClientTimeout *durationpb.Duration) *envoy_extensions_filters_network_http_connection_manager.HttpFilter {
+// ExtAuthzTokenMetadataKey is the gRPC metadata key that carries ExtAuthzToken.
+const ExtAuthzTokenMetadataKey = "x-pomerium-ext-authz-token" //nolint:gosec // a metadata key, not a credential
+
+// ExtAuthzToken returns the token Envoy sends with every ext_authz Check call.
+func ExtAuthzToken(sharedKey []byte) (string, error) {
+	token, err := hkdf.Key(sha256.New, sharedKey, nil, "ext-authz-token", 32)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(token), nil
+}
+
+// ExtAuthzFilter creates an ext authz filter that sends token with every Check call.
+func ExtAuthzFilter(grpcClientTimeout *durationpb.Duration, token string) *envoy_extensions_filters_network_http_connection_manager.HttpFilter {
 	return &envoy_extensions_filters_network_http_connection_manager.HttpFilter{
 		Name: "envoy.filters.http.ext_authz",
 		ConfigType: &envoy_extensions_filters_network_http_connection_manager.HttpFilter_TypedConfig{
@@ -42,6 +58,9 @@ func ExtAuthzFilter(grpcClientTimeout *durationpb.Duration) *envoy_extensions_fi
 							EnvoyGrpc: &envoy_config_core_v3.GrpcService_EnvoyGrpc{
 								ClusterName: "pomerium-authorize",
 							},
+						},
+						InitialMetadata: []*envoy_config_core_v3.HeaderValue{
+							{Key: ExtAuthzTokenMetadataKey, Value: token},
 						},
 					},
 				},
