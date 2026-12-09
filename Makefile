@@ -150,12 +150,17 @@ test: get-envoy ## Runs the go tests.
 # behind a per-test RUN_<TestName> env var and has its own sub-target so they
 # never share a process; test-e2e chains them.
 .PHONY: test-e2e
-test-e2e: test-e2e-k3s ## Runs all e2e tests, each isolated in its own process.
+test-e2e: test-e2e-k3s test-e2e-k3s-kubernetes ## Runs all e2e tests, each isolated in its own process.
 
 .PHONY: test-e2e-k3s
 test-e2e-k3s: get-envoy ## Runs the k3s external-JWT e2e test (requires Docker).
 	@echo "==> $@"
 	RUN_TestExternalJWTBearer_K3s=1 $(GO) tool gotestsum --packages="./authorize/..." -- -timeout=15m -run '^TestExternalJWTBearer_K3s$$'
+
+.PHONY: test-e2e-k3s-kubernetes
+test-e2e-k3s-kubernetes: get-envoy ## Runs the k3s Kubernetes impersonation e2e test (requires Docker).
+	@echo "==> $@"
+	RUN_TestKubernetesImpersonation_K3s=1 $(GO) tool gotestsum --packages="./authorize/..." -- -timeout=15m -run '^TestKubernetesImpersonation_K3s$$'
 
 .PHONY: cover
 cover: get-envoy ## Runs go test with coverage

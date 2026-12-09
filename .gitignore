@@ -112,3 +112,4 @@ gha-creds-*.json
 *.pcapng
 
 !pkg/cryptutil/testdata/*
+junit.xml

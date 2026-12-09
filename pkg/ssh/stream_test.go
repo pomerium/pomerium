@@ -1448,7 +1448,7 @@ Available Commands:
 		`  whoami      Show details for the current session
 
 Flags:
-  -h, --help   help for pomerium
+  -h, --help[=true|false]   help for pomerium
 
 Use "pomerium [command] --help" for more information about a command.
 `, "\n", "\r\n"), channelData.String())
@@ -1530,7 +1530,7 @@ Available Commands:
   whoami      Show details for the current session
 
 Flags:
-  -h, --help   help for pomerium
+  -h, --help[=true|false]   help for pomerium
 
 Use "pomerium [command] --help" for more information about a command.
 `[1:], channelData.String())
@@ -1573,7 +1573,7 @@ Available Commands:
   whoami      Show details for the current session
 
 Flags:
-  -h, --help   help for pomerium
+  -h, --help[=true|false]   help for pomerium
 
 Use "pomerium [command] --help" for more information about a command.
 `[1:], channelData.String())
@@ -1702,7 +1702,7 @@ Available Commands:
   whoami      Show details for the current session
 
 Flags:
-  -h, --help   help for pomerium
+  -h, --help[=true|false]   help for pomerium
 
 Use "pomerium [command] --help" for more information about a command.
 `[1:], "\n", "\r\n"), channelData.String())

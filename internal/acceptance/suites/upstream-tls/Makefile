@@ -1,33 +1,36 @@
 # Container-based Pomerium upstream TLS/mTLS e2e suite.
 # testcontainers + real Keycloak + a first-party Node TLS/mTLS echo upstream,
-# against the official pomerium/pomerium container.
+# against a pomerium container built from the current source.
 
-.PHONY: help deps test test-headed test-debug clean
+.PHONY: help deps image test test-headed test-debug clean
 
-export POMERIUM_IMAGE ?= pomerium/pomerium:main
+include ../image.mk
 
 help:
 	@echo "Pomerium upstream TLS/mTLS e2e targets:"
-	@echo "  make deps         - npm ci + install Playwright Chromium + refresh $(POMERIUM_IMAGE)"
+	@echo "  make deps         - npm ci + install Playwright Chromium"
+	@echo "  make image        - build the pomerium image from the current source"
 	@echo "  make test         - run the suite headless (boots & tears down containers)"
 	@echo "  make test-headed  - run with a visible browser"
 	@echo "  make test-debug   - run with the Playwright inspector"
 	@echo "  make clean        - remove generated certs, configs and test artifacts"
 
 # testcontainers only pulls images that are missing locally, so `deps` also
-# refreshes the rolling pomerium tag.
+# refreshes a POMERIUM_IMAGE override.
 deps:
 	cd .. && npm ci
 	npx playwright install chromium
+ifneq ($(POMERIUM_IMAGE),$(POMERIUM_SOURCE_IMAGE))
 	docker pull $(POMERIUM_IMAGE)
+endif
 
-test:
+test: image
 	npx playwright test
 
-test-headed:
+test-headed: image
 	npx playwright test --headed
 
-test-debug:
+test-debug: image
 	npx playwright test --debug
 
 clean:
