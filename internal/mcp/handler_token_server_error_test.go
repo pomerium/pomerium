@@ -150,6 +150,7 @@ func TestTokenAuthorizationCodeServerErrors(t *testing.T) {
 				SessionId:           testSession.Id,
 				CodeChallenge:       new(computeS256Challenge(codeVerifier)),
 				CodeChallengeMethod: new("S256"),
+				Host:                "mcp.example.com",
 			})
 			require.NoError(t, err)
 			authCode, err := opaquetoken.Seal(opaquetoken.TypeAuthorization, authReqID, time.Now().Add(time.Hour), clientID, testCipher, 0)

@@ -41,9 +41,9 @@ type Store struct {
 }
 
 type MCPAccessTokenProvider interface {
-	// GetAccessTokenForSession returns an access token for the given session ID and expiration time,
+	// GetCrossHostAccessToken returns an access token for the given session ID and expiration time,
 	// that may be used by the MCP client to interact with the MCP servers fronted by Pomerium.
-	GetAccessTokenForSession(sessionID string, expiresAt time.Time) (string, error)
+	GetCrossHostAccessToken(sessionID string, expiresAt time.Time) (string, error)
 }
 
 // New creates a new Store.
