@@ -3,6 +3,8 @@ package raft
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
+	"time"
 
 	"github.com/hashicorp/raft"
 
@@ -10,6 +12,10 @@ import (
 )
 
 var ErrNoClusterID = errors.New("no cluster id defined")
+
+// DebugUseFasterTimeouts shortens raft timeouts so leader election and
+// failover happen faster. It is only intended for tests.
+var DebugUseFasterTimeouts atomic.Bool
 
 // A Node is a raft node.
 type Node interface {
@@ -29,6 +35,11 @@ func NewNode(streamLayer StreamLayer, options config.DataBrokerOptions) (Node, e
 	conf := raft.DefaultConfig()
 	conf.LocalID = raft.ServerID(nodeID)
 	conf.Logger = newLogger("raft-node")
+	if DebugUseFasterTimeouts.Load() {
+		conf.HeartbeatTimeout = 200 * time.Millisecond
+		conf.ElectionTimeout = 200 * time.Millisecond
+		conf.LeaderLeaseTimeout = 100 * time.Millisecond
+	}
 
 	fsm := NewFSM()
 	logs := NewLogStore()

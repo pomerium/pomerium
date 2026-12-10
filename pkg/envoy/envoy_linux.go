@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"sync"
 	"syscall"
 	"time"
 
@@ -18,11 +17,6 @@ import (
 )
 
 const baseIDName = "pomerium-envoy-base-id"
-
-var restartEpoch struct {
-	sync.Mutex
-	value int
-}
 
 var sysProcAttr = &syscall.SysProcAttr{
 	Setpgid:   true,
@@ -76,30 +70,28 @@ func (srv *Server) prepareRunEnvoyCommand(ctx context.Context, sharedArgs []stri
 	args = make([]string, len(sharedArgs))
 	copy(args, sharedArgs)
 
-	restartEpoch.Lock()
-	if baseID, ok := readBaseID(); ok {
+	if baseID, ok := srv.readBaseID(); ok {
 		args = append(args,
 			"--base-id", strconv.Itoa(baseID),
-			"--restart-epoch", strconv.Itoa(restartEpoch.value),
+			"--restart-epoch", strconv.Itoa(srv.restartEpoch),
 			"--drain-time-s", "60",
 			"--parent-shutdown-time-s", "120",
 			"--drain-strategy", "immediate",
 		)
-		restartEpoch.value++
+		srv.restartEpoch++
 	} else {
 		args = append(args,
 			"--use-dynamic-base-id",
-			"--base-id-path", filepath.Join(os.TempDir(), baseIDName),
+			"--base-id-path", filepath.Join(srv.wd, baseIDName),
 		)
-		restartEpoch.value = 1
+		srv.restartEpoch = 1
 	}
-	restartEpoch.Unlock()
 
 	return srv.envoyPath, args
 }
 
-func readBaseID() (int, bool) {
-	bs, err := os.ReadFile(filepath.Join(os.TempDir(), baseIDName))
+func (srv *Server) readBaseID() (int, bool) {
+	bs, err := os.ReadFile(filepath.Join(srv.wd, baseIDName))
 	if err != nil {
 		return 0, false
 	}

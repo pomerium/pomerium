@@ -748,13 +748,21 @@ func (srv *clusteredFollowerServer) syncLatestStep(
 	return nil
 }
 
+// DebugUseFasterFollowerBatching shortens the maximum time a follower waits
+// before storing a batch of records synced from the leader. It is only
+// intended for tests.
+var DebugUseFasterFollowerBatching atomic.Bool
+
 func (srv *clusteredFollowerServer) batchStep(
 	ctx context.Context,
 	in <-chan clusteredFollowerServerBatchStepPayload,
 	out chan<- clusteredFollowerServerPutStepPayload,
 ) error {
 	const batchSize = 64
-	const maxWait = time.Second
+	maxWait := time.Second
+	if DebugUseFasterFollowerBatching.Load() {
+		maxWait = 10 * time.Millisecond
+	}
 
 	// start a ticker so we don't wait too long between batches
 	ticker := time.NewTicker(maxWait)

@@ -48,7 +48,7 @@ const (
 // A Server is a pomerium proxy implemented via envoy.
 type Server struct {
 	ServerOptions
-	wd        string
+	wd        string // per-server working directory, holds the config file and base id
 	cmd       *exec.Cmd
 	cmdExited chan struct{}
 	closing   stdatomic.Bool
@@ -61,6 +61,7 @@ type Server struct {
 	monitorProcessCancel context.CancelFunc
 
 	mu                                sync.Mutex
+	restartEpoch                      int // guarded by mu, used for hot restarts on linux
 	shutdownC                         chan error
 	dynamicExtensionHealthProbeCancel context.CancelFunc
 
@@ -125,9 +126,16 @@ func NewServer(
 		return nil, fmt.Errorf("extracting envoy: %w", err)
 	}
 
+	// use a separate working directory for each server, so that multiple
+	// servers in the same process don't share config files
+	wd, err := os.MkdirTemp(path.Dir(envoyPath), "server-")
+	if err != nil {
+		return nil, fmt.Errorf("envoy: failed to create working directory: %w", err)
+	}
+
 	srv := &Server{
 		ServerOptions:        options,
-		wd:                   path.Dir(envoyPath),
+		wd:                   wd,
 		builder:              builder,
 		grpcPort:             src.GetConfig().GRPCPort,
 		httpPort:             src.GetConfig().HTTPPort,
