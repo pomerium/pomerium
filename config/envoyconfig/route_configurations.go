@@ -123,7 +123,7 @@ func buildSSHRouteConfiguration(cfg *config.Config) (*envoy_generic_proxy_v3.Rou
 			return nil, err
 		}
 		fromHost := fromURL.Hostname()
-		if len(policy.To) > 1 {
+		if len(policy.To) != 1 {
 			return nil, fmt.Errorf("only one 'to' entry allowed for ssh routes")
 		}
 		to := policy.To[0].URL

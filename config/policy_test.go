@@ -63,6 +63,12 @@ func Test_PolicyValidate(t *testing.T) {
 		{"https+unix To URLs", Policy{From: "https://example.com", To: mustParseWeightedURLs(t, "https+unix:///var/run/docker.sock")}, false},
 		{"mix of unix and non-unix To URLs", Policy{From: "https://example.com", To: mustParseWeightedURLs(t, "unix:///var/run/docker.sock", "https://example.com")}, true},
 		{"too many depends_on hosts", Policy{From: "https://httpbin.corp.example", To: mustParseWeightedURLs(t, "https://httpbin.corp.notatld"), DependsOn: []string{"a", "b", "c", "d", "e", "f"}}, true},
+		{"good ssh", Policy{From: "ssh://foo", To: mustParseWeightedURLs(t, "ssh://bar:22")}, false},
+		{"ssh to url without port", Policy{From: "ssh://foo", To: mustParseWeightedURLs(t, "ssh://bar")}, false},
+		{"port in ssh from url", Policy{From: "ssh://foo:22", To: mustParseWeightedURLs(t, "ssh://bar:22")}, true},
+		{"ssh unauthenticated access", Policy{From: "ssh://foo:22", To: mustParseWeightedURLs(t, "ssh://bar:22"), AllowPublicUnauthenticatedAccess: true}, true},
+		{"ssh multiple to urls", Policy{From: "ssh://foo", To: mustParseWeightedURLs(t, "ssh://bar:22", "ssh://baz:22")}, true},
+		{"ssh invalid to scheme", Policy{From: "ssh://foo", To: mustParseWeightedURLs(t, "https://bar:22")}, true},
 	}
 
 	for _, tt := range tests {

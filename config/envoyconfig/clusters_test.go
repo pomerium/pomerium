@@ -1413,3 +1413,30 @@ func TestSshConnectionBufferLimits(t *testing.T) {
 		assert.Equal(t, sshConnectionBufferLimit, cluster.PerConnectionBufferLimitBytes.GetValue())
 	}
 }
+
+func TestSshDefaultToUrlPort(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.New(config.NewDefaultOptions())
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+
+	// default port
+	{
+		cluster, err := b.buildPolicyCluster(t.Context(), cfg, &config.Policy{
+			From: "ssh://route1",
+			To:   mustParseWeightedURLs(t, "ssh://dest1"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, uint32(22), cluster.LoadAssignment.Endpoints[0].LbEndpoints[0].GetEndpoint().Address.GetSocketAddress().GetPortValue())
+	}
+
+	// explicitly specified port
+	{
+		cluster, err := b.buildPolicyCluster(t.Context(), cfg, &config.Policy{
+			From: "ssh://route1",
+			To:   mustParseWeightedURLs(t, "ssh://dest1:2345"),
+		})
+		require.NoError(t, err)
+		assert.Equal(t, uint32(2345), cluster.LoadAssignment.Endpoints[0].LbEndpoints[0].GetEndpoint().Address.GetSocketAddress().GetPortValue())
+	}
+}

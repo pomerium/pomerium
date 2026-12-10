@@ -829,8 +829,20 @@ func (p *Policy) Validate() error {
 		}
 	}
 
-	if p.IsSSH() && p.AllowPublicUnauthenticatedAccess {
-		return fmt.Errorf("config: allow_public_unauthenticated_access cannot be used with ssh routes")
+	if p.IsSSH() {
+		if p.AllowPublicUnauthenticatedAccess {
+			return fmt.Errorf("config: invalid route %q: allow_public_unauthenticated_access cannot be used with ssh routes", p.From)
+		}
+		if source.Port() != "" {
+			return fmt.Errorf("config: invalid route %q: port should be omitted in 'from' address for ssh routes", p.From)
+		}
+		if len(p.To) != 1 {
+			return fmt.Errorf("config: invalid route %q: only one 'to' entry allowed for ssh routes", p.From)
+		}
+		to := p.To[0].URL
+		if to.Scheme != "ssh" {
+			return fmt.Errorf("config: invalid route %q: 'to' route url must have ssh scheme", p.From)
+		}
 	}
 	return nil
 }
