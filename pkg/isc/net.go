@@ -8,8 +8,35 @@ import (
 	"net"
 )
 
+type managerConn struct {
+	mgr *Manager
+	net.Conn
+}
+
+func (c managerConn) Close() error {
+	c.mgr.removeConnection(c.Conn)
+	return c.Conn.Close()
+}
+
+type managerListener struct {
+	mgr *Manager
+	net.Listener
+}
+
+func (l managerListener) Close() error {
+	l.mgr.removeListener(l.Listener)
+	return l.Listener.Close()
+}
+
 // Dial establishes a connection from one service to another.
 func (mgr *Manager) Dial(ctx context.Context, from, to, addr string) (net.Conn, error) {
+	mgr.closeMu.RLock()
+	defer mgr.closeMu.RUnlock()
+
+	if mgr.closed {
+		return nil, fmt.Errorf("isc: error dialing, manager closed")
+	}
+
 	cfg, err := mgr.clientTLSConfig(from, to)
 	if err != nil {
 		return nil, err
@@ -20,11 +47,19 @@ func (mgr *Manager) Dial(ctx context.Context, from, to, addr string) (net.Conn, 
 	if err != nil {
 		return nil, fmt.Errorf("isc: error dialing %s from %s at %s: %w", to, from, addr, err)
 	}
-	return conn, nil
+	mgr.addConnection(conn)
+	return managerConn{mgr: mgr, Conn: conn}, nil
 }
 
 // Listen starts a listener for a service.
 func (mgr *Manager) Listen(ctx context.Context, service, addr string) (net.Listener, error) {
+	mgr.closeMu.RLock()
+	defer mgr.closeMu.RUnlock()
+
+	if mgr.closed {
+		return nil, fmt.Errorf("isc: error listening, manager closed")
+	}
+
 	cfg, err := mgr.serverTLSConfig(service)
 	if err != nil {
 		return nil, err
@@ -35,7 +70,9 @@ func (mgr *Manager) Listen(ctx context.Context, service, addr string) (net.Liste
 	if err != nil {
 		return nil, fmt.Errorf("isc: error listening for %s on %s: %w", service, addr, err)
 	}
-	return tls.NewListener(li, cfg), nil
+	li = tls.NewListener(li, cfg)
+	mgr.addListener(li)
+	return managerListener{mgr: mgr, Listener: li}, nil
 }
 
 func (mgr *Manager) clientTLSConfig(from, to string) (*tls.Config, error) {

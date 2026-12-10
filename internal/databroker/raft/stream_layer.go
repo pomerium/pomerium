@@ -3,8 +3,6 @@ package raft
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"net"
 	"sync"
@@ -18,10 +16,8 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/telemetry"
-	"github.com/pomerium/pomerium/pkg/derivecert"
+	"github.com/pomerium/pomerium/pkg/isc"
 )
-
-const certificateServerName = "pomerium-databroker-raft"
 
 // errors
 var (
@@ -32,8 +28,7 @@ var (
 // A StreamLayer implements the raft stream layer and supports dynamic config
 // updates.
 //
-// The stream layer is implemented using TLS connections with certificates
-// derived from the shared key.
+// The stream layer is implemented using isc.Manager.
 type StreamLayer interface {
 	raft.StreamLayer
 	OnConfigChange(context.Context, *config.Config)
@@ -47,10 +42,8 @@ type streamLayer struct {
 	close     context.CancelFunc
 	sharedKey []byte
 	bindAddr  null.String
+	manager   *isc.Manager
 	listener  net.Listener
-	dialer    interface {
-		DialContext(ctx context.Context, network string, addr string) (net.Conn, error)
-	}
 }
 
 // NewStreamLayer creates a new StreamLayer.
@@ -98,13 +91,17 @@ func (l *streamLayer) Close() error {
 		err = l.listener.Close()
 		l.listener = nil
 	}
+	if l.manager != nil {
+		_ = l.manager.Close()
+		l.manager = nil
+	}
 
 	return err
 }
 
 func (l *streamLayer) Dial(addr raft.ServerAddress, timeout time.Duration) (net.Conn, error) {
 	l.mu.RLock()
-	d := l.dialer
+	d := l.manager
 	l.mu.RUnlock()
 
 	if d == nil {
@@ -114,7 +111,7 @@ func (l *streamLayer) Dial(addr raft.ServerAddress, timeout time.Duration) (net.
 	ctx, clearTimeout := context.WithTimeout(l.closeCtx, timeout)
 	defer clearTimeout()
 
-	return d.DialContext(ctx, "tcp", string(addr))
+	return d.Dial(ctx, "raft", "raft", string(addr))
 }
 
 func (l *streamLayer) OnConfigChange(ctx context.Context, cfg *config.Config) {
@@ -151,58 +148,20 @@ func (l *streamLayer) updateLocked(ctx context.Context) {
 	ctx, op := l.telemetry.Start(ctx, "Update")
 	defer op.Complete()
 
-	ca, err := derivecert.NewCA(l.sharedKey)
+	if l.listener != nil {
+		_ = l.listener.Close()
+		l.listener = nil
+	}
+	if l.manager != nil {
+		_ = l.manager.Close()
+		l.manager = nil
+	}
+
+	l.manager = isc.NewManager(isc.WithPreSharedKey(l.sharedKey))
+	var err error
+	l.listener, err = l.manager.Listen(ctx, "raft", l.bindAddr.String)
 	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to create certificate authority")
+		log.Ctx(ctx).Error().Err(err).Msg("failed to start listener")
 		return
-	}
-
-	caPEM, err := ca.PEM()
-	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to encode certificate authority")
-		return
-	}
-
-	caTLS, err := caPEM.TLS()
-	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to convert certificate authority")
-		return
-	}
-
-	certPEM, err := ca.NewServerCert([]string{certificateServerName}, func(c *x509.Certificate) {
-		c.ExtKeyUsage = append(c.ExtKeyUsage, x509.ExtKeyUsageClientAuth)
-	})
-	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to generate certificate")
-		return
-	}
-
-	certTLS, err := certPEM.TLS()
-	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to convert certificate")
-		return
-	}
-
-	tlsConfig := &tls.Config{
-		GetCertificate: func(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
-			return &certTLS, nil
-		},
-		GetClientCertificate: func(_ *tls.CertificateRequestInfo) (*tls.Certificate, error) {
-			return &certTLS, nil
-		},
-		RootCAs:    x509.NewCertPool(),
-		ServerName: certificateServerName,
-		MinVersion: tls.VersionTLS13,
-	}
-	tlsConfig.RootCAs.AddCert(caTLS.Leaf)
-
-	l.listener, err = tls.Listen("tcp", l.bindAddr.String, tlsConfig)
-	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("failed to start tls listener")
-		return
-	}
-
-	l.dialer = &tls.Dialer{
-		Config: tlsConfig,
 	}
 }
