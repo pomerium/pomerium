@@ -351,6 +351,7 @@ var internalPathsNeedingLogin = set.From([]string{
 	endpoints.PathPomeriumRoutes,
 	endpoints.PathPomeriumAPIRoutes,
 	endpoints.PathPomeriumMCPAuthorize,
+	endpoints.PathPomeriumMCPClientCallback,
 	endpoints.PathPomeriumMCPConnect,
 	endpoints.PathPomeriumMCPRoutes,
 })
