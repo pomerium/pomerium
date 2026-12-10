@@ -64,6 +64,54 @@
       "extensions": [],
       "messages": [
         {
+          "name": "Component",
+          "longName": "Component",
+          "fullName": "health.Component",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "service_id",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "component",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "cond",
+              "description": "",
+              "label": "",
+              "type": "HealthConditionV2",
+              "longType": "HealthConditionV2",
+              "fullType": "health.HealthConditionV2",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
           "name": "ComponentStatus",
           "longName": "ComponentStatus",
           "fullName": "health.ComponentStatus",
@@ -108,6 +156,42 @@
               "isoneof": true,
               "oneofdecl": "_err",
               "defaultValue": ""
+            },
+            {
+              "name": "initialized",
+              "description": "",
+              "label": "",
+              "type": "Condition",
+              "longType": "Condition",
+              "fullType": "health.Condition",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "ready",
+              "description": "",
+              "label": "",
+              "type": "Condition",
+              "longType": "Condition",
+              "fullType": "health.Condition",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "healthy",
+              "description": "",
+              "label": "",
+              "type": "Condition",
+              "longType": "Condition",
+              "fullType": "health.Condition",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
             }
           ]
         },
@@ -135,6 +219,126 @@
             },
             {
               "name": "value",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "Condition",
+          "longName": "Condition",
+          "fullName": "health.Condition",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": true,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "ok",
+              "description": "",
+              "label": "",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "reason",
+              "description": "",
+              "label": "optional",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_reason",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "HealthConditionV2",
+          "longName": "HealthConditionV2",
+          "fullName": "health.HealthConditionV2",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "initialized",
+              "description": "",
+              "label": "",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "initializing_reason",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "ready",
+              "description": "",
+              "label": "",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "ready_reason",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "healthy",
+              "description": "",
+              "label": "",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "healthy_reason",
               "description": "",
               "label": "",
               "type": "string",
@@ -244,10 +448,115 @@
           ]
         },
         {
+          "name": "HealthMessageV2",
+          "longName": "HealthMessageV2",
+          "fullName": "health.HealthMessageV2",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": true,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "init",
+              "description": "",
+              "label": "",
+              "type": "InitMessage",
+              "longType": "InitMessage",
+              "fullType": "health.InitMessage",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "message",
+              "defaultValue": ""
+            },
+            {
+              "name": "update",
+              "description": "",
+              "label": "",
+              "type": "StatusUpdate",
+              "longType": "StatusUpdate",
+              "fullType": "health.StatusUpdate",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "message",
+              "defaultValue": ""
+            },
+            {
+              "name": "term",
+              "description": "",
+              "label": "",
+              "type": "TerminatingMessage",
+              "longType": "TerminatingMessage",
+              "fullType": "health.TerminatingMessage",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "message",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
           "name": "HealthStreamRequest",
           "longName": "HealthStreamRequest",
           "fullName": "health.HealthStreamRequest",
           "description": "",
+          "hasExtensions": false,
+          "hasFields": false,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": []
+        },
+        {
+          "name": "HealthStreamRequestV2",
+          "longName": "HealthStreamRequestV2",
+          "fullName": "health.HealthStreamRequestV2",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": false,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": []
+        },
+        {
+          "name": "InitMessage",
+          "longName": "InitMessage",
+          "fullName": "health.InitMessage",
+          "description": "Sent before sending a status update. Client implementations can\nchoose how to interpret this message.",
+          "hasExtensions": false,
+          "hasFields": false,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": []
+        },
+        {
+          "name": "StatusUpdate",
+          "longName": "StatusUpdate",
+          "fullName": "health.StatusUpdate",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "statuses",
+              "description": "",
+              "label": "repeated",
+              "type": "Component",
+              "longType": "Component",
+              "fullType": "health.Component",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "TerminatingMessage",
+          "longName": "TerminatingMessage",
+          "fullName": "health.TerminatingMessage",
+          "description": "Sent when Pomerium is shuttding down. Client implementations can\nchoose how to interpret this message.",
           "hasExtensions": false,
           "hasFields": false,
           "hasOneofs": false,
@@ -272,6 +581,26 @@
               "responseType": "HealthMessage",
               "responseLongType": "HealthMessage",
               "responseFullType": "health.HealthMessage",
+              "responseStreaming": true
+            }
+          ]
+        },
+        {
+          "name": "HealthNotifierV2",
+          "longName": "HealthNotifierV2",
+          "fullName": "health.HealthNotifierV2",
+          "description": "",
+          "methods": [
+            {
+              "name": "SyncHealthV2",
+              "description": "",
+              "requestType": "HealthStreamRequestV2",
+              "requestLongType": "HealthStreamRequestV2",
+              "requestFullType": "health.HealthStreamRequestV2",
+              "requestStreaming": false,
+              "responseType": "HealthMessageV2",
+              "responseLongType": "HealthMessageV2",
+              "responseFullType": "health.HealthMessageV2",
               "responseStreaming": true
             }
           ]
