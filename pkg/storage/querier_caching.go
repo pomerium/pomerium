@@ -7,6 +7,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 type cachingQuerier struct {
@@ -81,4 +82,20 @@ func (q *cachingQuerier) query(ctx context.Context, in *databroker.QueryRequest,
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (q *cachingQuerier) Initialized(ctx context.Context) (bool, healthv2.Info) {
+	return q.q.Initialized(ctx)
+}
+
+func (q *cachingQuerier) Ready(ctx context.Context) (bool, healthv2.Info) {
+	return q.q.Ready(ctx)
+}
+
+func (q *cachingQuerier) Healthy(ctx context.Context) (bool, healthv2.Info) {
+	return q.q.Healthy(ctx)
+}
+
+func (q *cachingQuerier) OnShutdown(ctx context.Context, shutdownErr error) {
+	q.q.OnShutdown(ctx, shutdownErr)
 }
