@@ -174,7 +174,7 @@ func (s *StreamHandlerSuite) SetupTest() {
 		s.cfg,
 	)
 	// intentionally don't call m.Run() - simulate initial sync completing
-	s.mgr.ClearRecords(context.Background())
+	s.mgr.SimulateInitialSyncDoneForTest()
 }
 
 func (s *StreamHandlerSuite) TearDownTest() {

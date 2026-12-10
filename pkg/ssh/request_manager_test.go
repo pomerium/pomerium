@@ -4,24 +4,34 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
+	"net"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/volatiletech/null/v9"
 	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
 	"github.com/pomerium/pomerium/internal/retry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/netutil"
+	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -49,6 +59,120 @@ func initDatabrokerServer(t *testing.T, server ...databrokerpb.DataBrokerService
 	})
 	client := databrokerpb.NewDataBrokerServiceClient(cc)
 	return client, wrapperGetter{client: client}
+}
+
+func newGRPCServer(
+	t testing.TB,
+	dialOpts ...grpc.DialOption,
+) (*grpc.Server, *grpc.ClientConn, func()) {
+	t.Helper()
+
+	li, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	s := grpc.NewServer()
+
+	start := func() {
+		go func() {
+			err := s.Serve(li)
+			if errors.Is(err, grpc.ErrServerStopped) {
+				err = nil
+			}
+			require.NoError(t, err)
+		}()
+		t.Cleanup(func() {
+			s.Stop()
+		})
+	}
+
+	cc, err := grpc.NewClient(li.Addr().String(),
+		append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, dialOpts...)...)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cc.Close()
+	})
+
+	return s, cc, start
+}
+
+func initClusteredDatabrokerServer(t *testing.T) (databrokerpb.DataBrokerServiceClient, databrokerpb.ClientGetter, func()) {
+	t.Helper()
+
+	srv1 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv2 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv3 := databroker.NewBackendServer(noop.NewTracerProvider())
+
+	grpcSrv1, cc1, start1 := newGRPCServer(t)
+	grpcSrv2, cc2, start2 := newGRPCServer(t)
+	grpcSrv3, cc3, start3 := newGRPCServer(t)
+
+	cfg := config.New(config.NewDefaultOptions())
+	ports, err := netutil.AllocatePorts(3)
+	require.NoError(t, err)
+
+	cfg.Options.DataBroker.ClusterNodes = config.DataBrokerClusterNodes{
+		{
+			ID:          "databroker-1",
+			GRPCAddress: "http://" + cc1.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[0])),
+		},
+		{
+			ID:          "databroker-2",
+			GRPCAddress: "http://" + cc2.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[1])),
+		},
+		{
+			ID:          "databroker-3",
+			GRPCAddress: "http://" + cc3.Target(),
+			RaftAddress: null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[2])),
+		},
+	}
+	cfg.Options.DataBroker.StorageType = "file"
+
+	cfg1 := cfg.Clone()
+	cfg1.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-1")
+	cfg1.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg1.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[0]))
+	cfg1.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker1/data", t.TempDir())
+	cfg2 := cfg.Clone()
+	cfg2.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-2")
+	cfg2.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg2.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[1]))
+	cfg2.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker2/data", t.TempDir())
+	cfg3 := cfg.Clone()
+	cfg3.Options.DataBroker.ClusterNodeID = null.StringFrom("databroker-3")
+	cfg3.Options.DataBroker.ClusterLeaderID = null.StringFrom("databroker-1")
+	cfg3.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[2]))
+	cfg3.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker3/data", t.TempDir())
+
+	clustered1 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv1, cfg1.Clone())
+	clustered2 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv2, cfg2.Clone())
+	clustered3 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv3, cfg3.Clone())
+
+	grpcSrv1.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered1)
+	grpcSrv2.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered2)
+	grpcSrv3.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered3)
+
+	start1()
+	start2()
+	start3()
+
+	client := databrokerpb.NewDataBrokerServiceClient(cc1)
+
+	currentLeader := 0
+	failover := func() {
+		currentLeader = (currentLeader + 1) % 3
+		newCfg1 := cfg1.Clone()
+		newCfg1.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		newCfg2 := cfg2.Clone()
+		newCfg2.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		newCfg3 := cfg3.Clone()
+		newCfg3.Options.DataBroker.ClusterLeaderID = null.StringFrom(fmt.Sprintf("databroker-%d", currentLeader+1))
+		clustered1.OnConfigChange(t.Context(), newCfg1)
+		clustered2.OnConfigChange(t.Context(), newCfg2)
+		clustered3.OnConfigChange(t.Context(), newCfg3)
+	}
+	return client, wrapperGetter{client: client}, failover
 }
 
 func waitForRequestCreated(t *testing.T, client databrokerpb.DataBrokerServiceClient, streamID uint64) {
@@ -922,4 +1046,262 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 	waitForRequestCreated(t, client, 1)
 	_, err := mgr.DoRequest(ctx, 10*time.Second, newRequestParams(1))
 	assert.ErrorContains(t, err, "duplicate access request for stream 1")
+}
+
+func TestClusteredDatabrokerFailover(t *testing.T) {
+	client, clientGetter, failover := initClusteredDatabrokerServer(t)
+
+	ctx, ca := context.WithCancel(t.Context())
+	defer ca()
+	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+
+	// Run this a few times to make sure it can maintain consistent state and that
+	// no records are leaked in the cache
+	nextStreamID := uint64(1)
+	newStreamID := func() (next uint64) {
+		next = nextStreamID
+		nextStreamID++
+		return
+	}
+	for i := 0; i < 3 && !t.Failed(); i++ {
+		var waitDuration time.Duration
+		var gotApprovedReq, gotDeniedReq bool
+		iteration := 1
+
+		for (!gotApprovedReq || !gotDeniedReq) && !t.Failed() {
+			t.Logf("iteration %d", iteration)
+
+			replyC := make(chan ssh.AccessRequestReply, 1)
+
+			info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+			require.NoError(t, err)
+
+			serverVersion := info.ServerVersion
+
+			streamID := newStreamID()
+			go func() {
+				defer close(replyC)
+				streamCtx, streamCa := context.WithCancel(t.Context())
+				defer streamCa()
+				reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamID))
+				assert.NoError(t, err)
+				replyC <- reply
+			}()
+
+			waitForRequestCreated(t, client, streamID)
+
+			if gotDeniedReq {
+				// to make it more likely to get an approved request, sleep for
+				// increasing durations to allow the followers to sync
+				waitDuration = min(4*time.Second, waitDuration+500*time.Millisecond)
+				time.Sleep(waitDuration)
+			}
+			failover()
+
+			updated := false
+			for range 50 {
+				info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+				if err != nil || info.ServerVersion == serverVersion {
+					time.Sleep(100 * time.Millisecond)
+					continue
+				}
+				updated = true
+			}
+			require.True(t, updated, "timed out waiting for server version to update")
+
+			approveRequest(t, client, streamID)
+
+			select {
+			case reply := <-replyC:
+				if reply.Approved {
+					gotApprovedReq = true
+					t.Logf("iteration %d: got approved request (wait duration: %s)", iteration, waitDuration)
+				} else {
+					gotDeniedReq = true
+					t.Logf("iteration %d: got denied request", iteration)
+				}
+				<-replyC
+				waitForRequestDeleted(t, client, streamID)
+				iteration++
+			case <-time.After(10 * time.Second):
+				t.Fatalf("iteration %d: timed out waiting for reply", iteration)
+			}
+		}
+
+		// wait for the request to be deleted from the cache (this should happen
+		// quickly, but it is not always immediate)
+		if !assert.Eventually(t, func() bool { return mgr.RequestCacheSizeForTest() == 0 }, 1*time.Second, 25*time.Millisecond) {
+			t.Errorf("note: stale request keys: %v", mgr.RequestKeysForTest())
+		}
+	}
+}
+
+func TestDeleteAllRecords(t *testing.T) {
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	replyC := make(chan ssh.AccessRequestReply, 3)
+	for i := range 3 {
+		go func() {
+			reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(uint64(i)))
+			assert.NoError(t, err)
+			replyC <- reply
+		}()
+	}
+
+	waitForRequestCreated(t, client, 0)
+	waitForRequestCreated(t, client, 1)
+	waitForRequestCreated(t, client, 2)
+
+	mgr.DeleteAllRecords(t.Context())
+	for i := range 3 {
+		select {
+		case reply := <-replyC:
+			assert.False(t, reply.Approved)
+		case <-time.After(5 * time.Second):
+			t.Errorf("timed out waiting for request %d to be canceled", i)
+		}
+	}
+}
+
+func TestRecentlySeenRequestIDs(t *testing.T) {
+	t.Parallel()
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	approved := make(chan bool, 1)
+	go func() {
+		reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
+		assert.NoError(t, err)
+		approved <- reply.Approved
+	}()
+	waitForRequestCreated(t, client, 1)
+	denyRequest(t, client, 1)
+	require.False(t, <-approved)
+	waitForRequestDeleted(t, client, 1)
+
+	_, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
+	assert.ErrorContains(t, err, "duplicate access request for stream 1")
+
+	// New Pending record updates for recently seen stream ids should be ignored,
+	// and if such a request is then approved/denied, the request should be
+	// canceled instead. This can happen if data loss occurs and older versions
+	// of a record are synced.
+
+	waitForRequestDeleted(t, client, 1)
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:   "1",
+				Data: marshalAny(&session.StreamAccessRequest{
+					Params:    newRequestParams(1),
+					CreatedAt: timestamppb.Now(),
+					ExpiresAt: timestamppb.New(time.Now().Add(1 * time.Minute)),
+					State:     session.StreamAccessRequest_PENDING,
+				}),
+			},
+		},
+	})
+	assert.NoError(t, err)
+
+	waitForRequestCreated(t, client, 1)
+	approveRequest(t, client, 1)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type:      protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:        "1",
+				DeletedAt: timestamppb.Now(),
+			},
+		},
+	})
+	assert.NoError(t, err)
+	waitForRequestDeleted(t, client, 1)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:   "1",
+				Data: marshalAny(&session.StreamAccessRequest{
+					Params:    newRequestParams(1),
+					CreatedAt: timestamppb.Now(),
+					ExpiresAt: timestamppb.New(time.Now().Add(1 * time.Minute)),
+					State:     session.StreamAccessRequest_APPROVED,
+				}),
+			},
+		},
+	})
+	assert.NoError(t, err)
+
+	waitForRequestCreated(t, client, 1)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCanceledRequests(t *testing.T) {
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	var wg sync.WaitGroup
+	for i := range 100 {
+		wg.Go(func() {
+			ctx, ca := context.WithCancel(t.Context())
+			go func() {
+				time.Sleep(time.Duration(rand.IntN(10)) * time.Millisecond)
+				ca()
+			}()
+			_, err := mgr.DoRequest(ctx, 10*time.Second, newRequestParams(uint64(i)))
+			assert.Error(t, err)
+		})
+	}
+	wg.Wait()
+	if !assert.Eventually(t, func() bool {
+		return mgr.RequestCacheSizeForTest() == 0
+	}, 10*time.Second, 100*time.Millisecond) {
+		runtime.Breakpoint()
+	}
+
+	assert.Eventually(t, func() bool {
+		remaining := []string{}
+		stream, err := client.SyncLatest(t.Context(), &databrokerpb.SyncLatestRequest{
+			Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+		})
+		if err != nil {
+			return false
+		}
+		for {
+			res, err := stream.Recv()
+			switch {
+			case errors.Is(err, io.EOF):
+				if len(remaining) > 0 {
+					t.Logf("remaining records not deleted: %v", remaining)
+				}
+				return len(remaining) == 0
+			case err != nil:
+				return false
+			}
+
+			switch res := res.GetResponse().(type) {
+			case *databrokerpb.SyncLatestResponse_Versions:
+			case *databrokerpb.SyncLatestResponse_Record:
+				if res.Record.DeletedAt == nil {
+					remaining = append(remaining, res.Record.Id)
+				}
+			}
+		}
+	}, 10*time.Second, 1*time.Second)
 }
