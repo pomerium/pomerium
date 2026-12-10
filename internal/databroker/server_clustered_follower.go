@@ -570,7 +570,7 @@ func (srv *clusteredFollowerServer) sync(ctx context.Context, b backoff.BackOff,
 	//   - put the batched records and checkpoint
 	// 	 - put the options
 	ch1 := make(chan clusteredFollowerServerBatchStepPayload, 1)
-	ch2 := make(chan clusteredFollowerServerPutStepPayload, 1)
+	ch2 := make(chan clusteredFollowerServerPutStepPayload)
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error { defer close(ch1); return srv.syncStep(egCtx, b, ch1, wait) })
 	eg.Go(func() error { defer close(ch2); return srv.batchStep(egCtx, ch1, ch2) })
@@ -596,7 +596,7 @@ func (srv *clusteredFollowerServer) syncLatest(ctx context.Context, b backoff.Ba
 	//   - put the batched records and checkpoint
 	// 	 - put the options
 	ch1 := make(chan clusteredFollowerServerBatchStepPayload, 1)
-	ch2 := make(chan clusteredFollowerServerPutStepPayload, 1)
+	ch2 := make(chan clusteredFollowerServerPutStepPayload)
 	eg, egCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error { defer close(ch1); return srv.syncLatestStep(egCtx, b, ch1) })
 	eg.Go(func() error { defer close(ch2); return srv.batchStep(egCtx, ch1, ch2) })
@@ -753,75 +753,66 @@ func (srv *clusteredFollowerServer) batchStep(
 	in <-chan clusteredFollowerServerBatchStepPayload,
 	out chan<- clusteredFollowerServerPutStepPayload,
 ) error {
-	const batchSize = 64
-	const maxWait = time.Second
+	var batch clusteredFollowerServerPutStepPayload
+	canReceive := true
+	canSend := false
+	onReceive := func(payload clusteredFollowerServerBatchStepPayload, ok bool) {
+		if !ok {
+			canReceive = false
+			return
+		}
 
-	// start a ticker so we don't wait too long between batches
-	ticker := time.NewTicker(maxWait)
-	defer ticker.Stop()
-	// pre-allocate the batch
-	batch := clusteredFollowerServerPutStepPayload{
-		records: make([]*databrokerpb.Record, 0, batchSize),
+		// for the checkpoint we can just overwrite the current value,
+		// so still allow receiving
+		if payload.checkpoint != nil {
+			batch.checkpoint = payload.checkpoint
+			canSend = true
+		}
+
+		// for records we append to the list until there's a batch of 64, and then we wait
+		if payload.record != nil {
+			batch.records = append(batch.records, payload.record)
+			canReceive, canSend = len(batch.records) < 64, true
+		}
+
+		// for options we need to send immediately and pause further reads
+		if payload.options != nil {
+			batch.options = payload.options
+			canReceive, canSend = false, true
+		}
 	}
-	// send sends the batch to the out channel and reset it
-	send := func() error {
-		// don't send an empty batch
-		if batch.checkpoint == nil && len(batch.records) == 0 {
-			return nil
-		}
-
-		// send the batch
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case out <- batch:
-		}
-
-		// reset the batch
+	onSend := func() {
 		batch.checkpoint = nil
-		batch.records = make([]*databrokerpb.Record, 0, batchSize)
-		return nil
+		batch.records = nil
+		batch.options = nil
+		canReceive, canSend = true, false
 	}
 	for {
-		select {
-		case <-ctx.Done():
-			return context.Cause(ctx)
-		case payload, ok := <-in:
-			// if the channel was closed, send the last batch and return
-			if !ok {
-				return send()
+		if canReceive && canSend {
+			select {
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case payload, ok := <-in:
+				onReceive(payload, ok)
+			case out <- batch:
+				onSend()
 			}
-
-			if payload.options != nil {
-				select {
-				case <-ctx.Done():
-					return context.Cause(ctx)
-				case out <- clusteredFollowerServerPutStepPayload{
-					checkpoint: nil,
-					records:    nil,
-					options:    payload.options,
-				}:
-				}
+		} else if canReceive {
+			select {
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case payload, ok := <-in:
+				onReceive(payload, ok)
 			}
-
-			if payload.record != nil {
-				batch.records = append(batch.records, payload.record)
+		} else if canSend {
+			select {
+			case <-ctx.Done():
+				return context.Cause(ctx)
+			case out <- batch:
+				onSend()
 			}
-			if payload.checkpoint != nil {
-				batch.checkpoint = payload.checkpoint
-			}
-
-			// if we've hit the batch size, send the batch
-			if len(batch.records) == batchSize {
-				if err := send(); err != nil {
-					return err
-				}
-			}
-		case <-ticker.C:
-			// send the batch as we've waited too long
-			if err := send(); err != nil {
-				return err
-			}
+		} else {
+			return nil
 		}
 	}
 }
