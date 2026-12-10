@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc/codes"
@@ -153,7 +154,8 @@ type StreamAccessRequestManager struct {
 	client databroker.ClientGetter
 	done   chan struct{}
 
-	requestCache *accessRequestCache
+	requestCache           *accessRequestCache
+	recentlySeenRequestIds *lru.Cache[string, struct{}]
 
 	localWaitingStreamsMu sync.Mutex
 	localWaitingStreams   map[string]*inflightAccessRequest
@@ -165,13 +167,15 @@ type StreamAccessRequestManager struct {
 var streamAccessRequestTypeURL = protoutil.GetTypeURL(&session.StreamAccessRequest{})
 
 func NewStreamAccessRequestManager(ctx context.Context, client databroker.ClientGetter) *StreamAccessRequestManager {
+	cache, _ := lru.New[string, struct{}](256)
 	m := &StreamAccessRequestManager{
-		client:              client,
-		localWaitingStreams: map[string]*inflightAccessRequest{},
-		done:                make(chan struct{}),
-		startTime:           time.Now(),
-		requestCache:        newAccessRequestCache(),
-		waitForInitialSync:  make(chan struct{}),
+		client:                 client,
+		localWaitingStreams:    map[string]*inflightAccessRequest{},
+		done:                   make(chan struct{}),
+		startTime:              time.Now(),
+		requestCache:           newAccessRequestCache(),
+		recentlySeenRequestIds: cache,
+		waitForInitialSync:     make(chan struct{}),
 	}
 
 	eg, ctxca := errgroup.WithContext(ctx)
@@ -448,6 +452,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 
 		if cached, ok := m.requestCache.Get(record.Id); ok {
 			// existing local record
+			m.recentlySeenRequestIds.Add(record.Id, struct{}{})
 			m.requestCache.Update(record.Id, &req)
 
 			if cached.Local {
@@ -496,6 +501,11 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 		} else {
 			// new record
 			if req.State == session.StreamAccessRequest_PENDING {
+				if found, _ := m.recentlySeenRequestIds.ContainsOrAdd(record.Id, struct{}{}); found {
+					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring update for stale access request record")
+					continue
+				}
+
 				m.localWaitingStreamsMu.Lock()
 
 				if stream, ok := m.localWaitingStreams[record.Id]; ok {
