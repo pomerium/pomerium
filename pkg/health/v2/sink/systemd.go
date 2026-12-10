@@ -41,7 +41,7 @@ type SystemdOptions struct {
 // life of the sink.
 type Systemd struct {
 	SystemdOptions
-	progress pollProgress
+	progress ProgressPoller
 	conn     io.WriteCloser
 	log      zerolog.Logger
 
@@ -60,7 +60,7 @@ var _ healthv2.HealthSink = (*Systemd)(nil)
 
 func NewSystemd(
 	sdNotifySock io.WriteCloser,
-	progress pollProgress,
+	progress ProgressPoller,
 	opts SystemdOptions,
 ) *Systemd {
 	return &Systemd{
@@ -76,6 +76,8 @@ func NewSystemd(
 // Run sends WATCHDOG=1 while the last poll is within WatchdogInterval/2.
 func (s *Systemd) Run() {
 	go s.processSnapshots()
+	// watchdogInterval returns 0 when the watchdog is disabled.
+	// https://www.freedesktop.org/software/systemd/man/latest/sd_watchdog_enabled.html#Environment
 	if s.WatchdogInterval > 0 {
 		go s.runWatchdog()
 	}

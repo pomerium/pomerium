@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/automaxprocs/maxprocs"
 	"golang.org/x/sync/errgroup"
@@ -31,6 +32,8 @@ import (
 	"github.com/pomerium/pomerium/pkg/envoy"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
 	"github.com/pomerium/pomerium/pkg/health"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
+	"github.com/pomerium/pomerium/pkg/health/v2/sink"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 	"github.com/pomerium/pomerium/proxy"
 )
@@ -42,6 +45,7 @@ type Options struct {
 	authorizeServerOptions     []authorize.Option
 	authenticateServiceOptions []authenticate.Option
 	controlPlaneServerOptions  []controlplane.Option
+	healthMgr                  *healthv2.Manager
 }
 
 type Option func(*Options)
@@ -88,6 +92,13 @@ func WithControlPlaneServerOptions(opts ...controlplane.Option) Option {
 	}
 }
 
+// WithHealthManager specifies an override for the default health manager
+func WithHealthManager(mgr *healthv2.Manager) Option {
+	return func(o *Options) {
+		o.healthMgr = mgr
+	}
+}
+
 // Run runs the main pomerium application.
 func Run(ctx context.Context, src config.Source, opts ...Option) error {
 	p := New(opts...)
@@ -115,6 +126,9 @@ type Pomerium struct {
 func New(opts ...Option) *Pomerium {
 	options := Options{}
 	options.apply(opts...)
+	if options.healthMgr == nil {
+		options.healthMgr, _ = healthv2.NewManager(30*time.Second, time.Minute)
+	}
 
 	return &Pomerium{
 		Options:       options,
@@ -187,7 +201,20 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	analyticsReporter.UpdateConfig(cfg)
 
 	// setup the control plane
-	cpOpts := append([]controlplane.Option{controlplane.WithStartTime(startTime)}, p.controlPlaneServerOptions...)
+	healthEvaluators := []healthv2.ServiceEvaluator{}
+	healthHTTP := sink.NewHTTP()
+	healthGRPC := newHealthGRPCSink(src)
+	healthMetrics, err := sink.NewMetrics(otel.Meter("health"), startTime)
+	if err != nil {
+		return fmt.Errorf("setting up health metrics: %w", err)
+	}
+	healthSinks := []healthv2.HealthSink{healthMetrics, healthHTTP, healthGRPC}
+	if sdNotify, ok := setupSdNotify(ctx, p.healthMgr, src.GetConfig()); ok {
+		healthSinks = append(healthSinks, sdNotify)
+	} else {
+		log.Ctx(ctx).Info().Msg("sd_notify notifications disabled, no socket available")
+	}
+	cpOpts := append([]controlplane.Option{controlplane.WithHealthSinks(healthHTTP, healthGRPC)}, p.controlPlaneServerOptions...)
 	controlPlane, err := controlplane.NewServer(
 		ctx,
 		cfg,
@@ -199,6 +226,8 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	if err != nil {
 		return fmt.Errorf("error creating control plane: %w", err)
 	}
+	healthEvaluators = append(healthEvaluators, controlPlane.HealthEvaluators()...)
+
 	src.OnConfigChange(ctx,
 		func(ctx context.Context, cfg *config.Config) {
 			if err := controlPlane.OnConfigChange(ctx, cfg); err != nil {
@@ -225,6 +254,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	if err != nil {
 		return fmt.Errorf("error creating envoy server: %w", err)
 	}
+	healthEvaluators = append(healthEvaluators, p.envoyServer.HealthEvaluators()...)
 	context.AfterFunc(ctx, func() {
 		p.envoyServer.Close()
 	})
@@ -233,9 +263,11 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	controlPlaneChecks := []health.Check{}
 	if config.IsAuthenticate(src.GetConfig().Options.Services) {
 		controlPlaneChecks = append(controlPlaneChecks, health.AuthenticateService)
-		if err := setupAuthenticate(ctx, src, controlPlane, p.authenticateServiceOptions...); err != nil {
+		authenticateSvc, err := setupAuthenticate(ctx, src, controlPlane, p.authenticateServiceOptions...)
+		if err != nil {
 			return err
 		}
+		healthEvaluators = append(healthEvaluators, authenticateSvc)
 	}
 	var authorizeServer *authorize.Authorize
 	if config.IsAuthorize(src.GetConfig().Options.Services) {
@@ -243,6 +275,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return err
 		}
+		healthEvaluators = append(healthEvaluators, authorizeServer.HealthEvaluators()...)
 	}
 	var dataBrokerServer *databroker_service.DataBroker
 	if config.IsDataBroker(src.GetConfig().Options.Services) {
@@ -250,6 +283,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return fmt.Errorf("setting up databroker: %w", err)
 		}
+		healthEvaluators = append(healthEvaluators, dataBrokerServer.HealthEvaluators()...)
 	}
 
 	if err = setupRegistryReporter(ctx, tracerProvider, src); err != nil {
@@ -263,9 +297,10 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		if err != nil {
 			return fmt.Errorf("error setting up proxy: %w", err)
 		}
+		healthEvaluators = append(healthEvaluators, proxyServer)
 	}
 
-	controlPlane.RegisterAdditionalExpectedChecks(ctx, cfg, p.envoyServer)
+	p.startHealthManager(ctx, healthEvaluators, healthSinks)
 
 	// run everything
 	p.errGroup, ctx = errgroup.WithContext(ctx)
@@ -338,21 +373,21 @@ func (p *Pomerium) Wait() error {
 	return errors.Join(errW, errS)
 }
 
-func setupAuthenticate(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authenticate.Option) error {
+func setupAuthenticate(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authenticate.Option) (*authenticate.Authenticate, error) {
 	svc, err := authenticate.New(ctx, src.GetConfig(), opts...)
 	if err != nil {
-		return fmt.Errorf("error creating authenticate service: %w", err)
+		return nil, fmt.Errorf("error creating authenticate service: %w", err)
 	}
 	err = controlPlane.EnableAuthenticate(ctx, svc)
 	if err != nil {
-		return fmt.Errorf("error adding authenticate service to control plane: %w", err)
+		return nil, fmt.Errorf("error adding authenticate service to control plane: %w", err)
 	}
 
 	src.OnConfigChange(ctx, svc.OnConfigChange)
 	svc.OnConfigChange(ctx, src.GetConfig())
 	log.Ctx(ctx).Info().Msg("enabled authenticate service")
 
-	return nil
+	return svc, nil
 }
 
 func setupAuthorize(ctx context.Context, src config.Source, controlPlane *controlplane.Server, opts ...authorize.Option) (*authorize.Authorize, error) {
