@@ -161,7 +161,7 @@ func (sm *StreamManager) getPortForwardManagerForStream(streamID uint64) *portfo
 }
 
 // OnDeltaStreamClosed implements delta.Callbacks.
-func (sm *StreamManager) OnDeltaStreamClosed(int64, *corev3.Node) {
+func (sm *StreamManager) OnDeltaStreamClosed(context.Context, int64, *corev3.Node) {
 }
 
 // OnDeltaStreamOpen implements delta.Callbacks.
@@ -170,7 +170,7 @@ func (sm *StreamManager) OnDeltaStreamOpen(context.Context, int64, string) error
 }
 
 // OnStreamDeltaRequest implements delta.Callbacks.
-func (sm *StreamManager) OnStreamDeltaRequest(_ int64, req *discoveryv3.DeltaDiscoveryRequest) error {
+func (sm *StreamManager) OnStreamDeltaRequest(_ context.Context, _ int64, req *discoveryv3.DeltaDiscoveryRequest) error {
 	if len(req.ResourceNamesSubscribe) == 0 {
 		return nil
 	}
@@ -189,7 +189,7 @@ func (sm *StreamManager) OnStreamDeltaRequest(_ int64, req *discoveryv3.DeltaDis
 }
 
 // OnStreamDeltaResponse implements delta.Callbacks.
-func (sm *StreamManager) OnStreamDeltaResponse(int64, *discoveryv3.DeltaDiscoveryRequest, *discoveryv3.DeltaDiscoveryResponse) {
+func (sm *StreamManager) OnStreamDeltaResponse(context.Context, int64, *discoveryv3.DeltaDiscoveryRequest, *discoveryv3.DeltaDiscoveryResponse) {
 }
 
 // DeltaEndpoints implements endpointv3.EndpointDiscoveryServiceServer.
