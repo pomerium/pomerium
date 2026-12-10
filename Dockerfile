@@ -32,7 +32,7 @@ RUN if [ "${POMERIUM_OFFICIAL_BUILD}" = "1" ]; then \
       cp LICENSE /LICENSE; \
     fi
 
-FROM gcr.io/distroless/base-nossl-debian13:debug@sha256:4a1b47e4dc79d5331f6b9265f8933a96351fb6341441902acf8dc8a9a6d25630
+FROM gcr.io/distroless/base-nossl-debian13:debug@sha256:d0b92a0ed3f5cd6430fbf5405097b6973a043af058a30ff18461d8977022d14d
 ENV AUTOCERT_DIR=/data/autocert
 WORKDIR /pomerium
 COPY --from=build /go/src/github.com/pomerium/pomerium/bin/* /bin/
