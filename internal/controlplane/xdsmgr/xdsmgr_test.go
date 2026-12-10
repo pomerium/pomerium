@@ -2,9 +2,9 @@ package xdsmgr
 
 import (
 	"context"
+	"encoding/hex"
 	"fmt"
 	"maps"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,19 +21,29 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	"hegel.dev/go/hegel"
 
+	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/config/envoyconfig"
+	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
 	"github.com/pomerium/pomerium/internal/testutil"
-	"github.com/pomerium/pomerium/pkg/health"
+	"github.com/pomerium/pomerium/pkg/cryptutil"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
 // testStream drives a manager over a gRPC stream as envoy would.
 type testStream struct {
-	t      testing.TB
-	ctx    context.Context
-	mgr    *Manager
-	client envoy_service_discovery_v3.AggregatedDiscoveryServiceClient
-	stream envoy_service_discovery_v3.AggregatedDiscoveryService_DeltaAggregatedResourcesClient
-	queued chan int
+	t        testing.TB
+	ctx      context.Context
+	mgr      *Manager
+	client   envoy_service_discovery_v3.AggregatedDiscoveryServiceClient
+	stream   envoy_service_discovery_v3.AggregatedDiscoveryService_DeltaAggregatedResourcesClient
+	queued   chan int
+	received chan received
+}
+
+type received struct {
+	res *envoy_service_discovery_v3.DeltaDiscoveryResponse
+	err error
 }
 
 // newTestStream serves the manager and opens a stream to it, with a deadline.
@@ -65,7 +75,35 @@ func openTestStream(
 	mgr.onResponsesQueued = func(n int) { queued <- n }
 	stream, err := client.DeltaAggregatedResources(ctx)
 	require.NoError(t, err)
-	return &testStream{t: t, ctx: ctx, mgr: mgr, client: client, stream: stream, queued: queued}
+	s := &testStream{t: t, ctx: ctx, mgr: mgr, client: client, stream: stream, queued: queued, received: make(chan received, 16)}
+	go s.receive()
+	return s
+}
+
+// receive reads the stream continuously so that the manager is never blocked
+// on flow control while the test waits for onResponsesQueued.
+func (s *testStream) receive() {
+	for {
+		res, err := s.stream.Recv()
+		select {
+		case <-s.ctx.Done():
+			return
+		case s.received <- received{res: res, err: err}:
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *testStream) recv() (*envoy_service_discovery_v3.DeltaDiscoveryResponse, error) {
+	s.t.Helper()
+	select {
+	case <-s.ctx.Done():
+		return nil, context.Cause(s.ctx)
+	case r := <-s.received:
+		return r.res, r.err
+	}
 }
 
 // settle returns the responses the manager queued in reaction to the last
@@ -80,7 +118,7 @@ func (s *testStream) settle() []*envoy_service_discovery_v3.DeltaDiscoveryRespon
 	}
 	responses := make([]*envoy_service_discovery_v3.DeltaDiscoveryResponse, 0, n)
 	for range n {
-		res, err := s.stream.Recv()
+		res, err := s.recv()
 		require.NoError(s.t, err)
 		responses = append(responses, res)
 	}
@@ -122,35 +160,6 @@ func resourceRefs(responses ...*envoy_service_discovery_v3.DeltaDiscoveryRespons
 		}
 	}
 	return refs
-}
-
-// recordingHealthProvider records whether each check was last reported
-// running.
-type recordingHealthProvider struct {
-	mu     sync.Mutex
-	checks map[health.Check]bool
-}
-
-func newRecordingHealthProvider() *recordingHealthProvider {
-	return &recordingHealthProvider{checks: map[health.Check]bool{}}
-}
-
-func (p *recordingHealthProvider) ReportStatus(check health.Check, status health.Status, _ ...health.Attr) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.checks[check] = status == health.StatusRunning
-}
-
-func (p *recordingHealthProvider) ReportError(check health.Check, _ error, _ ...health.Attr) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.checks[check] = false
-}
-
-func (p *recordingHealthProvider) running(check health.Check) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.checks[check]
 }
 
 func TestManager(t *testing.T) {
@@ -235,31 +244,31 @@ func TestManager_LateACKOfRevertedUpdate(t *testing.T) {
 		"r2 was never re-sent after envoy applied its removal")
 }
 
-// TestManager_ACKOfLastResponseReportsRunning covers an update that changes
-// nothing for a type. The manager sends no response for it, so the last
-// response for the type is the only one envoy can acknowledge. Acknowledging
-// it must report the type as running.
-func TestManager_ACKOfLastResponseReportsRunning(t *testing.T) {
+// TestManager_ACKOfLastResponseSyncs covers an update that changes nothing
+// for a type. The manager sends no response for it, so the last response for
+// the type is the only one envoy can acknowledge. Acknowledging it must sync
+// the type.
+func TestManager_ACKOfLastResponseSyncs(t *testing.T) {
 	t.Parallel()
 
 	resources := map[string][]*envoy_service_discovery_v3.Resource{
 		listenerTypeURL: {{Name: "r1", Version: "1"}},
 	}
-	provider := newRecordingHealthProvider()
 	mgr := NewManager(resources)
-	mgr.health = provider
 	s := newTestStream(t, mgr)
 
 	responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
 	require.Len(t, responses, 1)
-	assert.False(t, provider.running(health.XDSListener))
+	_, info := mgr.Ready(t.Context())
+	assert.Equal(t, "pending", info.Details["listener"])
 
 	// an update that changes nothing for the type sends no response
 	require.Empty(t, s.update(resources), "an unchanged type should not be re-sent")
 
 	s.ack(listenerTypeURL, responses[0].GetNonce())
-	assert.True(t, provider.running(health.XDSListener),
-		"acknowledging the last response for the type should report it running")
+	_, info = mgr.Ready(t.Context())
+	assert.Equal(t, "synced", info.Details["listener"],
+		"acknowledging the last response for the type should sync it")
 }
 
 func TestBuildDiscoveryResponsesForConsistentUpdates(t *testing.T) {
@@ -448,4 +457,307 @@ func (m *xdsModel) InvariantEnvoyHoldsLatest(_ hegel.TestCase) {
 			m.ht.Fatalf("envoy holds %v of %s, the manager serves %v", m.envoy[typeURL], typeURL, m.latest[typeURL])
 		}
 	}
+}
+
+func TestXDSHealthChecks(t *testing.T) {
+	t.Parallel()
+
+	resources := map[string][]*envoy_service_discovery_v3.Resource{
+		listenerTypeURL: {{Name: "r1", Version: "1"}},
+	}
+
+	t.Run("idle", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+
+		healthy, info := mgr.Healthy(t.Context())
+		assert.False(t, healthy)
+		assert.Equal(t, "no active stream", info.Reason)
+	})
+
+	t.Run("start", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Equal(t, healthv2.Info{
+			Reason:  "waiting for ACK: cluster, listener, route",
+			Details: map[string]string{"cluster": "pending", "listener": "pending", "route": "pending"},
+		}, info)
+	})
+
+	t.Run("ack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+
+		s.ack(listenerTypeURL, responses[0].GetNonce())
+
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Equal(t, healthv2.Info{
+			Reason:  "waiting for ACK: cluster, route",
+			Details: map[string]string{"cluster": "pending", "listener": "synced", "route": "pending"},
+		}, info)
+	})
+
+	t.Run("nack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+
+		s.nack(listenerTypeURL, responses[0].GetNonce(), "invalid listener")
+
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Equal(t, healthv2.Info{
+			Reason:  "waiting for ACK: cluster, route; listener NACK: invalid listener",
+			Details: map[string]string{"cluster": "pending", "listener": "pending", "route": "pending"},
+		}, info)
+	})
+
+	t.Run("nack_then_ack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+		s.nack(listenerTypeURL, responses[0].GetNonce(), "invalid listener")
+
+		responses = s.update(map[string][]*envoy_service_discovery_v3.Resource{
+			listenerTypeURL: {{Name: "r1", Version: "2"}},
+		})
+		require.Len(t, responses, 1)
+		s.ack(listenerTypeURL, responses[0].GetNonce())
+
+		_, info := mgr.Ready(t.Context())
+		assert.Equal(t, healthv2.Info{
+			Reason:  "waiting for ACK: cluster, route",
+			Details: map[string]string{"cluster": "pending", "listener": "synced", "route": "pending"},
+		}, info)
+	})
+
+	t.Run("close", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+
+		require.NoError(t, s.stream.CloseSend())
+		_, err := s.recv()
+		require.Error(t, err)
+
+		healthy, info := mgr.Healthy(t.Context())
+		assert.False(t, healthy)
+		assert.Contains(t, info.Reason, "stream ended")
+	})
+
+	t.Run("shutdown", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+		s.ack(listenerTypeURL, responses[0].GetNonce())
+		readyBefore, readyInfoBefore := mgr.Ready(t.Context())
+		healthy, _ := mgr.Healthy(t.Context())
+		require.True(t, healthy)
+
+		mgr.OnShutdown(t.Context(), nil)
+		healthy, _ = mgr.Healthy(t.Context())
+		assert.False(t, healthy, "an open stream should be unhealthy after shutdown")
+
+		require.NoError(t, s.stream.CloseSend())
+		_, err := s.recv()
+		require.Error(t, err)
+
+		healthy, info := mgr.Healthy(t.Context())
+		assert.True(t, healthy, "a closed stream should be healthy after shutdown")
+		assert.Equal(t, "stream ended: EOF", info.Reason)
+		ready, readyInfo := mgr.Ready(t.Context())
+		assert.Equal(t, readyBefore, ready, "shutdown should not change readiness")
+		assert.Equal(t, readyInfoBefore, readyInfo, "shutdown should not change readiness")
+	})
+
+	t.Run("reconnect", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resources)
+		s := newTestStream(t, mgr)
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+		s.ack(listenerTypeURL, responses[0].GetNonce())
+		require.NoError(t, s.stream.CloseSend())
+		_, err := s.recv()
+		require.Error(t, err)
+
+		s = openTestStream(s.ctx, t, mgr, s.client)
+		s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Equal(t, map[string]string{"cluster": "pending", "listener": "pending", "route": "pending"}, info.Details)
+		healthy, _ := mgr.Healthy(t.Context())
+		assert.True(t, healthy)
+	})
+}
+
+func TestXDSHealthChecksDefaults(t *testing.T) {
+	t.Parallel()
+
+	defaults := config.New(config.NewDefaultOptions())
+	defaults.GRPCPort = "10001"
+	defaults.HTTPPort = "10002"
+	defaults.OutboundPort = "10003"
+	defaults.MetricsPort = "10004"
+	withPolicies := defaults.Clone()
+	for i := range 200 {
+		to, err := config.ParseWeightedUrls(fmt.Sprintf("https://app-%d.internal", i))
+		require.NoError(t, err)
+		withPolicies.Options.Policies = append(withPolicies.Options.Policies, config.Policy{
+			From: fmt.Sprintf("https://app-%d.example.com", i),
+			To:   to,
+		})
+	}
+
+	b := envoyconfig.New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	resourcesByConfig := map[*config.Config]map[string][]*envoy_service_discovery_v3.Resource{}
+	var routeConfigurationNames []string
+	for _, cfg := range []*config.Config{defaults, withPolicies} {
+		resources := map[string][]*envoy_service_discovery_v3.Resource{}
+		clusters, err := b.BuildClusters(t.Context(), cfg)
+		require.NoError(t, err)
+		for _, c := range clusters {
+			resources[clusterTypeURL] = append(resources[clusterTypeURL], &envoy_service_discovery_v3.Resource{
+				Name: c.Name, Version: hex.EncodeToString(cryptutil.HashProto(c)), Resource: protoutil.NewAny(c),
+			})
+		}
+		listeners, err := b.BuildListeners(t.Context(), cfg, false)
+		require.NoError(t, err)
+		for _, l := range listeners {
+			resources[listenerTypeURL] = append(resources[listenerTypeURL], &envoy_service_discovery_v3.Resource{
+				Name: l.Name, Version: hex.EncodeToString(cryptutil.HashProto(l)), Resource: protoutil.NewAny(l),
+			})
+		}
+		routeConfigurations, err := b.BuildRouteConfigurations(t.Context(), cfg)
+		require.NoError(t, err)
+		for _, rc := range routeConfigurations {
+			routeConfigurationNames = append(routeConfigurationNames, rc.Name)
+			resources[routeConfigurationTypeURL] = append(resources[routeConfigurationTypeURL], &envoy_service_discovery_v3.Resource{
+				Name: rc.Name, Version: hex.EncodeToString(cryptutil.HashProto(rc.Config)), Resource: protoutil.NewAny(rc.Config),
+			})
+		}
+		resourcesByConfig[cfg] = resources
+	}
+	require.Greater(t, len(resourcesByConfig[withPolicies][clusterTypeURL]), len(resourcesByConfig[defaults][clusterTypeURL]))
+
+	subscribe := []*envoy_service_discovery_v3.DeltaDiscoveryRequest{
+		{TypeUrl: clusterTypeURL},
+		{TypeUrl: listenerTypeURL},
+		{TypeUrl: routeConfigurationTypeURL, ResourceNamesSubscribe: routeConfigurationNames},
+	}
+	syncAll := func(t *testing.T, s *testStream) {
+		t.Helper()
+		for _, req := range subscribe {
+			responses := s.send(req)
+			require.Len(t, responses, 1)
+			s.ack(req.GetTypeUrl(), responses[0].GetNonce())
+		}
+		ready, info := s.mgr.Ready(t.Context())
+		require.True(t, ready, info.Reason)
+	}
+
+	t.Run("ready", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resourcesByConfig[withPolicies])
+		syncAll(t, newTestStream(t, mgr))
+	})
+
+	t.Run("update", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resourcesByConfig[defaults])
+		s := newTestStream(t, mgr)
+		syncAll(t, s)
+
+		responses := s.update(resourcesByConfig[withPolicies])
+		require.NotEmpty(t, responses)
+		ready, _ := mgr.Ready(t.Context())
+		assert.True(t, ready, "an unacknowledged config change should not affect readiness")
+
+		for _, res := range responses {
+			s.ack(res.GetTypeUrl(), res.GetNonce())
+		}
+		ready, _ = mgr.Ready(t.Context())
+		assert.True(t, ready, "an acknowledged config change should not affect readiness")
+	})
+
+	t.Run("update_nack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resourcesByConfig[defaults])
+		s := newTestStream(t, mgr)
+		syncAll(t, s)
+
+		responses := s.update(resourcesByConfig[withPolicies])
+		require.NotEmpty(t, responses)
+		for _, res := range responses {
+			s.nack(res.GetTypeUrl(), res.GetNonce(), "rejected")
+		}
+
+		ready, info := mgr.Ready(t.Context())
+		assert.True(t, ready, "a rejected config change should not affect readiness")
+		for _, res := range responses {
+			assert.Equal(t, "rejected", info.Details[typeName(res.GetTypeUrl())+".nack"], res.GetTypeUrl())
+		}
+	})
+
+	t.Run("earlier_ack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resourcesByConfig[withPolicies])
+		s := newTestStream(t, mgr)
+		var initial []*envoy_service_discovery_v3.DeltaDiscoveryResponse
+		for _, req := range subscribe {
+			responses := s.send(req)
+			require.Len(t, responses, 1)
+			initial = append(initial, responses...)
+		}
+		latest := s.update(resourcesByConfig[defaults])
+		require.NotEmpty(t, latest)
+
+		for _, res := range initial {
+			s.ack(res.GetTypeUrl(), res.GetNonce())
+		}
+		ready, _ := mgr.Ready(t.Context())
+		assert.False(t, ready, "superseded resources should not be ready")
+
+		for _, res := range latest {
+			s.ack(res.GetTypeUrl(), res.GetNonce())
+		}
+		ready, info := mgr.Ready(t.Context())
+		assert.True(t, ready, info.Reason)
+	})
+
+	t.Run("nack", func(t *testing.T) {
+		t.Parallel()
+		mgr := NewManager(resourcesByConfig[withPolicies])
+		s := newTestStream(t, mgr)
+
+		responses := s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: clusterTypeURL})
+		require.Len(t, responses, 1)
+		s.ack(clusterTypeURL, responses[0].GetNonce())
+		responses = s.send(&envoy_service_discovery_v3.DeltaDiscoveryRequest{TypeUrl: listenerTypeURL})
+		require.Len(t, responses, 1)
+		s.nack(listenerTypeURL, responses[0].GetNonce(), "invalid listener")
+
+		ready, info := mgr.Ready(t.Context())
+		assert.False(t, ready)
+		assert.Contains(t, info.Reason, "listener NACK: invalid listener")
+		healthy, _ := mgr.Healthy(t.Context())
+		assert.True(t, healthy)
+	})
 }
