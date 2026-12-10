@@ -41,7 +41,7 @@ func (q *versionGatedQuerier) Query(_ context.Context, req *databroker.QueryRequ
 }
 
 func bearerReq(token string) *http.Request {
-	hreq := &http.Request{Header: http.Header{}, URL: &url.URL{Path: "/"}}
+	hreq := &http.Request{Header: http.Header{}, Host: "mcp.example.com", URL: &url.URL{Path: "/"}}
 	hreq.Header.Set("Authorization", "Bearer "+token)
 	return hreq
 }
@@ -71,14 +71,14 @@ func TestGetMCPSession_VersionHintForcesAuthoritativeRead(t *testing.T) {
 
 	// Token without the version hint (version 0): the lagging cache reports the
 	// session as missing — the original bug.
-	tokenNoVersion, err := h.GetAccessTokenForSession(sessionID, time.Now().Add(time.Hour))
+	tokenNoVersion, err := h.GetCrossHostAccessToken(sessionID, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 	_, err = a.getMCPSession(ctx, bearerReq(tokenNoVersion))
 	require.Error(t, err, "without a version hint the lagging cache should report the session as not found")
 
 	// Token carrying the issuance version: getMCPSession replays it as the
 	// minimum-version hint, so the read observes the session.
-	tokenWithVersion, err := h.GetAccessTokenForSessionWithVersion(sessionID, version, time.Now().Add(time.Hour))
+	tokenWithVersion, err := h.GetHostBoundAccessToken(sessionID, version, time.Now().Add(time.Hour), "mcp.example.com")
 	require.NoError(t, err)
 	s, err := a.getMCPSession(ctx, bearerReq(tokenWithVersion))
 	require.NoError(t, err)

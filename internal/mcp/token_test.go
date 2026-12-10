@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -24,26 +25,66 @@ func TestAccessTokenPrefix(t *testing.T) {
 	expires := time.Now().Add(time.Hour)
 
 	t.Run("prefixed", func(t *testing.T) {
-		tok, err := srv.GetAccessTokenForSessionWithVersion("session-1", 42, expires)
+		tok, err := srv.GetHostBoundAccessToken("session-1", 42, expires, "mcp.example.com")
 		require.NoError(t, err)
 		require.True(t, strings.HasPrefix(tok, "pom_mat_"), "got %q", tok)
 
-		id, version, err := srv.GetSessionAndVersionFromAccessToken(tok)
+		id, version, err := srv.GetSessionAndVersionFromAccessToken(tok, "mcp.example.com")
 		require.NoError(t, err)
 		assert.Equal(t, "session-1", id)
 		assert.Equal(t, uint64(42), version)
 	})
 
 	t.Run("bare", func(t *testing.T) {
-		bare, err := opaquetoken.Seal(opaquetoken.TypeAccess, "session-2", expires, "", srv.cipher, 7)
+		bare, err := opaquetoken.Seal(opaquetoken.TypeAccess, "session-2", expires, "mcp.example.com", srv.cipher, 7)
 		require.NoError(t, err)
 		require.False(t, strings.HasPrefix(bare, accessTokenPrefix))
 
-		id, version, err := srv.GetSessionAndVersionFromAccessToken(bare)
+		id, version, err := srv.GetSessionAndVersionFromAccessToken(bare, "mcp.example.com")
 		require.NoError(t, err)
 		assert.Equal(t, "session-2", id)
 		assert.Equal(t, uint64(7), version)
 	})
+}
+
+func TestAccessTokenHost(t *testing.T) {
+	srv := newTokenTestHandler(t)
+	expires := time.Now().Add(time.Hour)
+
+	bound, err := srv.GetHostBoundAccessToken("session-1", 0, expires, "MCP.example.com:443")
+	require.NoError(t, err)
+	crossHost, err := srv.GetCrossHostAccessToken("session-1", expires)
+	require.NoError(t, err)
+	unbound, err := opaquetoken.Seal(opaquetoken.TypeAccess, "session-1", expires, "", srv.cipher, 0)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		token    string
+		host     string
+		accepted bool
+	}{
+		{name: "bound on its host", token: bound, host: "mcp.example.com", accepted: true},
+		{name: "bound on its host with the default port", token: bound, host: "mcp.example.com:443", accepted: true},
+		{name: "bound on another host", token: bound, host: "other.example.com"},
+		{name: "bound on another port", token: bound, host: "mcp.example.com:8443"},
+		{name: "cross-host", token: crossHost, host: "other.example.com", accepted: true},
+		{name: "unbound", token: unbound, host: "mcp.example.com"},
+		{name: "unbound without a host", token: unbound, host: ""},
+		{name: "unbound with only the default port", token: unbound, host: ":443"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := srv.GetSessionAndVersionFromAccessToken(tc.token, tc.host)
+			assert.Equal(t, tc.accepted, err == nil, err)
+		})
+	}
+
+	for _, host := range []string{"", ":443"} {
+		t.Run(fmt.Sprintf("issued for host %q", host), func(t *testing.T) {
+			_, err := srv.GetHostBoundAccessToken("session-1", 0, expires, host)
+			assert.Error(t, err)
+		})
+	}
 }
 
 func TestRefreshTokenPrefix(t *testing.T) {

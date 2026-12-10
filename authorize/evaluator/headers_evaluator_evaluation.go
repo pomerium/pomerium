@@ -110,7 +110,7 @@ func (e *headersEvaluatorEvaluation) fillMCPHeaders(_ context.Context) error {
 	}
 
 	if e.request.Policy.IsMCPClient() {
-		accessToken, err := p.GetAccessTokenForSession(e.request.Session.ID, time.Now().Add(5*time.Minute))
+		accessToken, err := p.GetCrossHostAccessToken(e.request.Session.ID, time.Now().Add(5*time.Minute))
 		if err != nil {
 			return fmt.Errorf("authorize/header-evaluator: error getting MCP access token: %w", err)
 		}

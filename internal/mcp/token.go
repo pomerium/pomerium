@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -38,20 +39,36 @@ func CheckPKCE(
 	return nil
 }
 
-// GetAccessTokenForSession returns an access token for a given session and expiration time.
-func (srv *Handler) GetAccessTokenForSession(sessionID string, sessionExpiresAt time.Time) (string, error) {
-	return srv.GetAccessTokenForSessionWithVersion(sessionID, 0, sessionExpiresAt)
+// GetCrossHostAccessToken returns an access token, valid on every host, for
+// the upstream of an MCP client route.
+func (srv *Handler) GetCrossHostAccessToken(sessionID string, sessionExpiresAt time.Time) (string, error) {
+	return srv.seal(opaquetoken.TypeCrossHostAccess, sessionID, 0, sessionExpiresAt, "")
 }
 
-// GetAccessTokenForSessionWithVersion returns an access token that also carries
-// the session's databroker record version, so the authorize service can read
-// the session with a read-your-writes (minimum-version) guarantee.
-func (srv *Handler) GetAccessTokenForSessionWithVersion(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time) (string, error) {
-	token, err := opaquetoken.Seal(opaquetoken.TypeAccess, sessionID, sessionExpiresAt, "", srv.cipher, sessionRecordVersion)
+// GetHostBoundAccessToken returns an access token, valid only on host, that
+// carries the session's record version.
+func (srv *Handler) GetHostBoundAccessToken(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time, host string) (string, error) {
+	host, err := tokenHost(host)
+	if err != nil {
+		return "", err
+	}
+	return srv.seal(opaquetoken.TypeAccess, sessionID, sessionRecordVersion, sessionExpiresAt, host)
+}
+
+func (srv *Handler) seal(typ opaquetoken.Type, sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time, ad string) (string, error) {
+	token, err := opaquetoken.Seal(typ, sessionID, sessionExpiresAt, ad, srv.cipher, sessionRecordVersion)
 	if err != nil {
 		return "", err
 	}
 	return accessTokenPrefix + token, nil
+}
+
+func tokenHost(host string) (string, error) {
+	host = strings.ToLower(canonicalHost("https", host))
+	if host == "" {
+		return "", errors.New("empty host")
+	}
+	return host, nil
 }
 
 // CreateRefreshToken creates a refresh token for a given session and client.
@@ -68,21 +85,28 @@ func (srv *Handler) DecryptRefreshToken(refreshToken string, clientID string) (*
 	return opaquetoken.Open(opaquetoken.TypeRefresh, strings.TrimPrefix(refreshToken, refreshTokenPrefix), srv.cipher, clientID, time.Now())
 }
 
-// GetSessionIDFromAccessToken decrypts the access token and returns the
-// underlying session ID.
-func (srv *Handler) GetSessionIDFromAccessToken(accessToken string) (string, error) {
-	sessionID, _, err := srv.GetSessionAndVersionFromAccessToken(accessToken)
+// GetSessionIDFromAccessToken returns the session ID of an access token
+// presented on host.
+func (srv *Handler) GetSessionIDFromAccessToken(accessToken, host string) (string, error) {
+	sessionID, _, err := srv.GetSessionAndVersionFromAccessToken(accessToken, host)
 	return sessionID, err
 }
 
-// GetSessionAndVersionFromAccessToken decrypts the access token and returns the
-// underlying session ID together with the databroker record version recorded at
-// issuance time (zero if none).
-func (srv *Handler) GetSessionAndVersionFromAccessToken(accessToken string) (string, uint64, error) {
-	payload, err := opaquetoken.Open(opaquetoken.TypeAccess, strings.TrimPrefix(accessToken, accessTokenPrefix), srv.cipher, "", time.Now())
+// GetSessionAndVersionFromAccessToken returns the session ID and record version
+// (zero if none) of an access token presented on host.
+func (srv *Handler) GetSessionAndVersionFromAccessToken(accessToken, host string) (string, uint64, error) {
+	host, err := tokenHost(host)
 	if err != nil {
 		return "", 0, err
 	}
-
+	token, now := strings.TrimPrefix(accessToken, accessTokenPrefix), time.Now()
+	payload, err := opaquetoken.Open(opaquetoken.TypeAccess, token, srv.cipher, host, now)
+	if err != nil {
+		var crossHostErr error
+		payload, crossHostErr = opaquetoken.Open(opaquetoken.TypeCrossHostAccess, token, srv.cipher, "", now)
+		if crossHostErr != nil {
+			return "", 0, errors.Join(err, crossHostErr)
+		}
+	}
 	return payload.GetId(), payload.GetRecordVersion(), nil
 }

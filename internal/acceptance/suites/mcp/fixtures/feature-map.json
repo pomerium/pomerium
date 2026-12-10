@@ -16,7 +16,8 @@
           "Single-use Codes",
           "Loopback Redirect"
         ],
-        "spec-tools.spec.ts": ["tools/list", "Structured Output", "mcp_tool Policy"]
+        "spec-tools.spec.ts": ["tools/list", "Structured Output", "mcp_tool Policy"],
+        "spec-token-host-binding.spec.ts": ["Access Token Host Binding"]
       }
     }
   }

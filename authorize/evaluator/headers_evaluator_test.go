@@ -933,7 +933,7 @@ type mockMCPAccessTokenProvider struct {
 	sessionTokenError error
 }
 
-func (m *mockMCPAccessTokenProvider) GetAccessTokenForSession(_ string, _ time.Time) (string, error) {
+func (m *mockMCPAccessTokenProvider) GetCrossHostAccessToken(_ string, _ time.Time) (string, error) {
 	if m.sessionTokenError != nil {
 		return "", m.sessionTokenError
 	}
