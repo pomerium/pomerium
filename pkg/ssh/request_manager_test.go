@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"net"
+	"runtime"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +31,7 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/netutil"
+	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -1175,20 +1180,128 @@ func TestRecentlySeenRequestIDs(t *testing.T) {
 	require.False(t, <-approved)
 	waitForRequestDeleted(t, client, 1)
 
+	_, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
+	assert.ErrorContains(t, err, "duplicate access request for stream 1")
+
 	// New Pending record updates for recently seen stream ids should be ignored,
 	// and if such a request is then approved/denied, the request should be
 	// canceled instead. This can happen if data loss occurs and older versions
 	// of a record are synced.
 
-	go func() {
-		start := time.Now()
-		reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
-		assert.NoError(t, err)
-		// DoRequest should return almost immediately
-		assert.True(t, time.Since(start).Seconds() < 1, "request took longer than expected")
-		approved <- reply.Approved
-	}()
+	waitForRequestDeleted(t, client, 1)
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:   "1",
+				Data: marshalAny(&session.StreamAccessRequest{
+					Params:    newRequestParams(1),
+					CreatedAt: timestamppb.Now(),
+					ExpiresAt: timestamppb.New(time.Now().Add(1 * time.Minute)),
+					State:     session.StreamAccessRequest_PENDING,
+				}),
+			},
+		},
+	})
+	assert.NoError(t, err)
+
 	waitForRequestCreated(t, client, 1)
 	approveRequest(t, client, 1)
-	require.False(t, <-approved)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type:      protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:        "1",
+				DeletedAt: timestamppb.Now(),
+			},
+		},
+	})
+	assert.NoError(t, err)
+	waitForRequestDeleted(t, client, 1)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err = client.Put(context.Background(), &databrokerpb.PutRequest{
+		Records: []*databrokerpb.Record{
+			{
+				Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+				Id:   "1",
+				Data: marshalAny(&session.StreamAccessRequest{
+					Params:    newRequestParams(1),
+					CreatedAt: timestamppb.Now(),
+					ExpiresAt: timestamppb.New(time.Now().Add(1 * time.Minute)),
+					State:     session.StreamAccessRequest_APPROVED,
+				}),
+			},
+		},
+	})
+	assert.NoError(t, err)
+
+	waitForRequestCreated(t, client, 1)
+	for range 5 {
+		assert.Equal(t, 0, mgr.RequestCacheSizeForTest())
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCanceledRequests(t *testing.T) {
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	var wg sync.WaitGroup
+	for i := range 100 {
+		wg.Go(func() {
+			ctx, ca := context.WithCancel(t.Context())
+			go func() {
+				time.Sleep(time.Duration(rand.IntN(10)) * time.Millisecond)
+				ca()
+			}()
+			_, err := mgr.DoRequest(ctx, 10*time.Second, newRequestParams(uint64(i)))
+			assert.Error(t, err)
+		})
+	}
+	wg.Wait()
+	if !assert.Eventually(t, func() bool {
+		return mgr.RequestCacheSizeForTest() == 0
+	}, 10*time.Second, 100*time.Millisecond) {
+		runtime.Breakpoint()
+	}
+
+	assert.Eventually(t, func() bool {
+		remaining := []string{}
+		stream, err := client.SyncLatest(t.Context(), &databrokerpb.SyncLatestRequest{
+			Type: protoutil.GetTypeURLFor[session.StreamAccessRequest](),
+		})
+		if err != nil {
+			return false
+		}
+		for {
+			res, err := stream.Recv()
+			switch {
+			case errors.Is(err, io.EOF):
+				if len(remaining) > 0 {
+					t.Logf("remaining records not deleted: %v", remaining)
+				}
+				return len(remaining) == 0
+			case err != nil:
+				return false
+			}
+
+			switch res := res.GetResponse().(type) {
+			case *databrokerpb.SyncLatestResponse_Versions:
+			case *databrokerpb.SyncLatestResponse_Record:
+				if res.Record.DeletedAt == nil {
+					remaining = append(remaining, res.Record.Id)
+				}
+			}
+		}
+	}, 10*time.Second, 1*time.Second)
 }
