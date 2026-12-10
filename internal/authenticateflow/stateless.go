@@ -31,6 +31,7 @@ import (
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/hpke"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
@@ -58,6 +59,7 @@ type Stateless struct {
 	options *config.Options
 
 	dataBrokerClient databroker.DataBrokerServiceClient
+	healthEvaluator  healthv2.Evaluator
 
 	getIdentityProvider func(ctx context.Context, tracerProvider oteltrace.TracerProvider, options *config.Options, idpID string) (identity.Authenticator, error)
 	profileTrimFn       func(*identitypb.Profile)
@@ -137,6 +139,7 @@ func NewStateless(
 	}
 
 	s.dataBrokerClient = databroker.NewDataBrokerServiceClient(dataBrokerConn)
+	s.healthEvaluator = healthv2.NewGrpcCCEvaluator(dataBrokerConn)
 
 	return s, nil
 }
@@ -500,4 +503,8 @@ func getRedirectURIFromValues(values url.Values) (*url.URL, error) {
 		return nil, httputil.NewError(http.StatusBadRequest, fmt.Errorf("invalid %s: %w", urlutil.QueryRedirectURI, err))
 	}
 	return redirectURI, nil
+}
+
+func (s *Stateless) HealthEvaluator() healthv2.Evaluator {
+	return s.healthEvaluator
 }
