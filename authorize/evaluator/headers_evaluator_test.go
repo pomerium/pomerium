@@ -58,35 +58,52 @@ func BenchmarkHeadersEvaluator(b *testing.B) {
 		newDirectoryGroupRecord(directory.Group{ID: "g4", Name: "GROUP4"}),
 	}...))
 
-	s := store.New()
-	s.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("email", "groups", "user", "CUSTOM_KEY"))
-	s.UpdateSigningKey(privateJWK)
+	for _, bc := range []struct {
+		name          string
+		passIdentity  bool
+		requestHeader map[string]string
+	}{
+		{name: "signed", passIdentity: true, requestHeader: map[string]string{
+			"X-Custom-Header":         "CUSTOM_VALUE",
+			"X-ID-Token":              "${pomerium.id_token}",
+			"X-Access-Token":          "${pomerium.access_token}",
+			"Client-Cert-Fingerprint": "${pomerium.client_cert_fingerprint}",
+			"Authorization":           "Bearer ${pomerium.jwt}",
+		}},
+		{name: "unused", passIdentity: false, requestHeader: map[string]string{
+			"X-Custom-Header":         "CUSTOM_VALUE",
+			"X-ID-Token":              "${pomerium.id_token}",
+			"X-Access-Token":          "${pomerium.access_token}",
+			"Client-Cert-Fingerprint": "${pomerium.client_cert_fingerprint}",
+		}},
+	} {
+		b.Run(bc.name, func(b *testing.B) {
+			s := store.New()
+			s.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("email", "groups", "user", "CUSTOM_KEY"))
+			s.UpdateSigningKey(privateJWK)
 
-	e := NewHeadersEvaluator(s)
+			e := NewHeadersEvaluator(s)
 
-	req := &Request{
-		HTTP: RequestHTTP{
-			Method:   "GET",
-			Hostname: "from.example.com",
-		},
-		Policy: &config.Policy{
-			SetRequestHeaders: map[string]string{
-				"X-Custom-Header":         "CUSTOM_VALUE",
-				"X-ID-Token":              "${pomerium.id_token}",
-				"X-Access-Token":          "${pomerium.access_token}",
-				"Client-Cert-Fingerprint": "${pomerium.client_cert_fingerprint}",
-				"Authorization":           "Bearer ${pomerium.jwt}",
-			},
-		},
-		Session: RequestSession{
-			ID: "s1",
-		},
-	}
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		res, err := e.Evaluate(ctx, req, rego.EvalTime(iat))
-		require.NoError(b, err)
-		_ = res
+			req := &Request{
+				HTTP: RequestHTTP{
+					Method:   "GET",
+					Hostname: "from.example.com",
+				},
+				Policy: &config.Policy{
+					SetRequestHeaders: bc.requestHeader,
+				},
+				Session: RequestSession{
+					ID: "s1",
+				},
+				PassIdentityHeaders: bc.passIdentity,
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				res, err := e.Evaluate(ctx, req, rego.EvalTime(iat))
+				require.NoError(b, err)
+				_ = res
+			}
+		})
 	}
 }
 
@@ -107,7 +124,9 @@ func TestHeadersEvaluator(t *testing.T) {
 		store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user", "CUSTOM_KEY"))
 		store.UpdateSigningKey(privateJWK)
 		e := NewHeadersEvaluator(store)
-		return e.Evaluate(ctx, input, rego.EvalTime(iat))
+		req := *input
+		req.PassIdentityHeaders = true
+		return e.Evaluate(ctx, &req, rego.EvalTime(iat))
 	}
 
 	t.Run("jwt", func(t *testing.T) {
@@ -524,7 +543,9 @@ func TestHeadersEvaluator(t *testing.T) {
 			store.UpdateSigningKey(privateJWK)
 			store.UpdateMCPAccessTokenProvider(mockProvider)
 			e := NewHeadersEvaluator(store)
-			return e.Evaluate(ctx, input, rego.EvalTime(iat))
+			req := *input
+			req.PassIdentityHeaders = true
+			return e.Evaluate(ctx, &req, rego.EvalTime(iat))
 		}
 
 		t.Run("mcp client", func(t *testing.T) {
@@ -704,6 +725,67 @@ func TestHeadersEvaluator(t *testing.T) {
 	})
 }
 
+func TestHeadersEvaluator_JWTAssertionHeaderWhenUsed(t *testing.T) {
+	t.Parallel()
+
+	privateJWK, _ := newJWK(t)
+
+	for _, tc := range []struct {
+		name                string
+		passIdentityHeaders bool
+		internal            bool
+		setJWTHeader        bool
+		callerHeader        bool
+		wantAssertion       bool
+		wantRemoved         bool
+	}{
+		{name: "disabled", wantAssertion: false},
+		{name: "pass_identity_headers on", passIdentityHeaders: true, wantAssertion: true},
+		{name: "internal request", internal: true, wantAssertion: true},
+		{name: "set_request_headers uses the JWT", setJWTHeader: true, wantAssertion: false},
+		{name: "caller header, disabled", callerHeader: true, wantAssertion: false, wantRemoved: true},
+		{name: "caller header, pass_identity_headers on", passIdentityHeaders: true, callerHeader: true, wantAssertion: true, wantRemoved: false},
+		{name: "caller header, internal request", internal: true, callerHeader: true, wantAssertion: true, wantRemoved: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx := storage.WithQuerier(t.Context(), storage.NewStaticQuerier(
+				&session.Session{Id: "s1", UserId: "u1"},
+			))
+			s := store.New()
+			s.UpdateSigningKey(privateJWK)
+
+			policy := &config.Policy{}
+			if tc.setJWTHeader {
+				policy.SetRequestHeaders = map[string]string{"X-JWT": "${pomerium.jwt}"}
+			}
+			httpReq := RequestHTTP{Hostname: "from.example.com"}
+			if tc.callerHeader {
+				httpReq.Headers = map[string]string{"X-Pomerium-Jwt-Assertion": "caller.supplied.value"}
+			}
+			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
+				HTTP:                httpReq,
+				Policy:              policy,
+				Session:             RequestSession{ID: "s1"},
+				IsInternal:          tc.internal,
+				PassIdentityHeaders: tc.passIdentityHeaders,
+			})
+			require.NoError(t, err)
+
+			_, hasAssertion := output.Headers["X-Pomerium-Jwt-Assertion"]
+			assert.Equal(t, tc.wantAssertion, hasAssertion)
+			assert.Equal(t, tc.wantRemoved, slices.Contains(output.HeadersToRemove, "X-Pomerium-Jwt-Assertion"))
+			if hasAssertion {
+				assert.NotEqual(t, "caller.supplied.value", output.Headers.Get("X-Pomerium-Jwt-Assertion"))
+			}
+			if tc.setJWTHeader {
+				assert.Len(t, strings.Split(output.Headers.Get("X-JWT"), "."), 3)
+			}
+		})
+	}
+}
+
 func TestHeadersEvaluator_JWTIssuerFormat(t *testing.T) {
 	t.Parallel()
 
@@ -715,7 +797,9 @@ func TestHeadersEvaluator_JWTIssuerFormat(t *testing.T) {
 	eval := func(_ *testing.T, input *Request) (*HeadersResponse, error) {
 		ctx := t.Context()
 		e := NewHeadersEvaluator(store)
-		return e.Evaluate(ctx, input)
+		req := *input
+		req.PassIdentityHeaders = true
+		return e.Evaluate(ctx, &req)
 	}
 
 	hostname := "route.example.com"
@@ -920,9 +1004,10 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 				&user.User{Id: "u1", Email: "u1@example.com"},
 			))
 			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
-				IsInternal:        tc.internal,
-				Policy:            &tc.policy,
-				BearerTokenFormat: tc.format,
+				IsInternal:          tc.internal,
+				PassIdentityHeaders: true,
+				Policy:              &tc.policy,
+				BearerTokenFormat:   tc.format,
 				HTTP: RequestHTTP{
 					Headers: tc.headers,
 				},
@@ -999,7 +1084,7 @@ func TestHeadersEvaluator_JWTGroupsFilter(t *testing.T) {
 			store := store.New()
 			store.UpdateSigningKey(privateJWK)
 			store.UpdateJWTGroupsFilter(config.NewJWTGroupsFilter(c.globalFilter))
-			req := &Request{Session: RequestSession{ID: c.sessionID}}
+			req := &Request{Session: RequestSession{ID: c.sessionID}, PassIdentityHeaders: true}
 			if c.routeFilter != nil {
 				req.Policy = &config.Policy{
 					JWTGroupsFilter: config.NewJWTGroupsFilter(c.routeFilter),
