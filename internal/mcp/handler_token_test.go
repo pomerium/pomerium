@@ -57,6 +57,7 @@ func TestCreateTokenResponse(t *testing.T) {
 			IssuedAt:  timestamppb.Now(),
 			ExpiresAt: timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 			Scopes:    scopes,
+			Host:      "mcp.example.com",
 		}
 	}
 
@@ -99,7 +100,7 @@ func TestCreateTokenResponse(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify the access token can be decrypted and contains the session ID
-		decodedSessionID, err := srv.GetSessionIDFromAccessToken(resp.AccessToken)
+		decodedSessionID, err := srv.GetSessionIDFromAccessToken(resp.AccessToken, "mcp.example.com")
 		require.NoError(t, err)
 		assert.Equal(t, sessionID, decodedSessionID)
 	})
@@ -251,6 +252,7 @@ func TestTokenHandler_StoresRefreshToken(t *testing.T) {
 		CodeChallenge:       new(codeChallenge),
 		CodeChallengeMethod: new("S256"),
 		Scopes:              []string{"openid"},
+		Host:                "mcp.example.com",
 	})
 	require.NoError(t, err)
 
@@ -295,6 +297,48 @@ func TestTokenHandler_StoresRefreshToken(t *testing.T) {
 	assert.Equal(t, "upstream-refresh-token", storedToken.UpstreamRefreshToken)
 	assert.Equal(t, []string{"openid"}, storedToken.Scopes)
 	assert.False(t, storedToken.Revoked)
+}
+
+func TestTokenHandler_AuthorizationRequestWithoutHost(t *testing.T) {
+	ctx := t.Context()
+	storage := setupTestDatabroker(ctx, t)
+	testCipher, err := cryptutil.NewAEADCipher(cryptutil.NewKey())
+	require.NoError(t, err)
+	srv := &Handler{cipher: testCipher, storage: storage}
+
+	clientID, err := storage.RegisterClient(ctx, &rfc7591v1.ClientRegistration{
+		ResponseMetadata: &rfc7591v1.Metadata{TokenEndpointAuthMethod: new("none")},
+	})
+	require.NoError(t, err)
+	testSession := session.Create("test-idp", "test-session-id", "test-user-id", time.Now(), 24*time.Hour)
+	_, err = storage.PutSession(ctx, testSession)
+	require.NoError(t, err)
+
+	codeVerifier := "test-code-verifier-that-is-long-enough-for-pkce"
+	authReqID, err := storage.CreateAuthorizationRequest(ctx, &oauth21proto.AuthorizationRequest{
+		ClientId:            clientID,
+		SessionId:           testSession.Id,
+		CodeChallenge:       new(computeS256Challenge(codeVerifier)),
+		CodeChallengeMethod: new("S256"),
+	})
+	require.NoError(t, err)
+	authCode, err := opaquetoken.Seal(opaquetoken.TypeAuthorization, authReqID, time.Now().Add(time.Hour), clientID, testCipher, 0)
+	require.NoError(t, err)
+
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {authCode},
+		"client_id":     {clientID},
+		"code_verifier": {codeVerifier},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/token", strings.NewReader(form.Encode()))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	srv.Token(w, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.JSONEq(t, `{"error":"invalid_grant"}`, w.Body.String())
 }
 
 func computeS256Challenge(verifier string) string {
@@ -349,6 +393,7 @@ func TestRefreshTokenGrant(t *testing.T) {
 			IssuedAt:             timestamppb.Now(),
 			ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 			Scopes:               []string{"openid"},
+			Host:                 "mcp.example.com",
 		}
 		err := storage.PutMCPRefreshToken(ctx, refreshTokenRecord)
 		require.NoError(t, err)
@@ -428,6 +473,59 @@ func TestRefreshTokenGrant(t *testing.T) {
 		srv.Token(w, req)
 
 		assert.Equal(t, http.StatusBadRequest, w.Code)
+	})
+
+	t.Run("refresh token not bound to a host fails", func(t *testing.T) {
+		var upstreamRefreshes int
+		mockAuth := &mockAuthenticator{
+			refreshFunc: func(_ context.Context, _ *oauth2.Token, _ identitystate.State) (*oauth2.Token, error) {
+				upstreamRefreshes++
+				return &oauth2.Token{
+					AccessToken:  "fresh-access-token",
+					RefreshToken: "fresh-refresh-token",
+					TokenType:    "Bearer",
+					Expiry:       time.Now().Add(time.Hour),
+				}, nil
+			},
+		}
+		srv := &Handler{
+			cipher:        testCipher,
+			storage:       storage,
+			sessionExpiry: 14 * time.Hour,
+			getAuthenticator: func(_ context.Context, _ string) (identity.Authenticator, error) {
+				return mockAuth, nil
+			},
+		}
+
+		refreshTokenRecord := &oauth21proto.MCPRefreshToken{
+			Id:                   "unbound-refresh-token-id",
+			UserId:               "test-user-id",
+			ClientId:             clientID,
+			IdpId:                "test-idp",
+			UpstreamRefreshToken: "upstream-refresh-token",
+			IssuedAt:             timestamppb.Now(),
+			ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
+		}
+		require.NoError(t, storage.PutMCPRefreshToken(ctx, refreshTokenRecord))
+
+		refreshToken, err := srv.CreateRefreshToken(refreshTokenRecord.Id, clientID, refreshTokenRecord.ExpiresAt.AsTime())
+		require.NoError(t, err)
+
+		form := url.Values{
+			"grant_type":    {"refresh_token"},
+			"refresh_token": {refreshToken},
+			"client_id":     {clientID},
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "/token", strings.NewReader(form.Encode()))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		w := httptest.NewRecorder()
+		srv.Token(w, req)
+
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.JSONEq(t, `{"error":"invalid_grant"}`, w.Body.String())
+		assert.Zero(t, upstreamRefreshes)
 	})
 
 	t.Run("expired refresh token fails", func(t *testing.T) {
@@ -559,6 +657,7 @@ func TestRefreshTokenGrant(t *testing.T) {
 			IssuedAt:             timestamppb.Now(),
 			ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 			Scopes:               []string{"openid"},
+			Host:                 "mcp.example.com",
 		}
 		err := storage.PutMCPRefreshToken(ctx, refreshTokenRecord)
 		require.NoError(t, err)
@@ -672,6 +771,7 @@ func TestRefreshTokenGrant(t *testing.T) {
 			IssuedAt:             timestamppb.Now(),
 			ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 			Scopes:               []string{"openid"},
+			Host:                 "mcp.example.com",
 		}
 		err := storage.PutMCPRefreshToken(ctx, refreshTokenRecord)
 		require.NoError(t, err)

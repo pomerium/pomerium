@@ -17,6 +17,9 @@ enum Type {
   TYPE_AUTHORIZATION = 1;
   TYPE_ACCESS        = 2;
   TYPE_REFRESH       = 3;
+  // TYPE_CROSS_HOST_ACCESS is an access token for the upstream of an MCP client
+  // route. It is accepted on every host.
+  TYPE_CROSS_HOST_ACCESS = 4;
 }
 
 // Payload is the sealed contents of an opaque token: a reference to a

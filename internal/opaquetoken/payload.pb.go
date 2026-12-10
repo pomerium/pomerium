@@ -35,6 +35,9 @@ const (
 	Type_TYPE_AUTHORIZATION Type = 1
 	Type_TYPE_ACCESS        Type = 2
 	Type_TYPE_REFRESH       Type = 3
+	// TYPE_CROSS_HOST_ACCESS is an access token for the upstream of an MCP client
+	// route. It is accepted on every host.
+	Type_TYPE_CROSS_HOST_ACCESS Type = 4
 )
 
 // Enum value maps for Type.
@@ -44,12 +47,14 @@ var (
 		1: "TYPE_AUTHORIZATION",
 		2: "TYPE_ACCESS",
 		3: "TYPE_REFRESH",
+		4: "TYPE_CROSS_HOST_ACCESS",
 	}
 	Type_value = map[string]int32{
-		"TYPE_UNSPECIFIED":   0,
-		"TYPE_AUTHORIZATION": 1,
-		"TYPE_ACCESS":        2,
-		"TYPE_REFRESH":       3,
+		"TYPE_UNSPECIFIED":       0,
+		"TYPE_AUTHORIZATION":     1,
+		"TYPE_ACCESS":            2,
+		"TYPE_REFRESH":           3,
+		"TYPE_CROSS_HOST_ACCESS": 4,
 	}
 )
 
@@ -171,12 +176,13 @@ const file_payload_proto_rawDesc = "" +
 	"\n" +
 	"expires_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x06\xbaH\x03\xc8\x01\x01R\texpiresAt\x122\n" +
 	"\x04type\x18\x03 \x01(\x0e2\x11.opaquetoken.TypeB\v\xbaH\b\xc8\x01\x01\x82\x01\x02\x10\x01R\x04type\x12%\n" +
-	"\x0erecord_version\x18\x04 \x01(\x04R\rrecordVersion*W\n" +
+	"\x0erecord_version\x18\x04 \x01(\x04R\rrecordVersion*s\n" +
 	"\x04Type\x12\x14\n" +
 	"\x10TYPE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12TYPE_AUTHORIZATION\x10\x01\x12\x0f\n" +
 	"\vTYPE_ACCESS\x10\x02\x12\x10\n" +
-	"\fTYPE_REFRESH\x10\x03B\x9e\x01\n" +
+	"\fTYPE_REFRESH\x10\x03\x12\x1a\n" +
+	"\x16TYPE_CROSS_HOST_ACCESS\x10\x04B\x9e\x01\n" +
 	"\x0fcom.opaquetokenB\fPayloadProtoP\x01Z1github.com/pomerium/pomerium/internal/opaquetoken\xa2\x02\x03OXX\xaa\x02\vOpaquetoken\xca\x02\vOpaquetoken\xe2\x02\x17Opaquetoken\\GPBMetadata\xea\x02\vOpaquetokenb\x06proto3"
 
 var (

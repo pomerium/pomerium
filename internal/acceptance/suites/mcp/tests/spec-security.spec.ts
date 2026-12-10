@@ -1,4 +1,4 @@
-import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
+import { test, expect } from "@playwright/test";
 
 import { startCallbackServer } from "../mcp-client/callback-server.js";
 import {
@@ -8,6 +8,7 @@ import {
   authorizeViaBrowser,
   exchangeCode,
   pkce,
+  validAuthorize,
 } from "../mcp-client/oauth-raw.js";
 import { MCP_ORIGIN, MCP_SERVER_URL } from "../mcp-client/constants.js";
 import { testUsers } from "../../shared/users.js";
@@ -25,7 +26,7 @@ test.describe("downstream OAuth security", () => {
     // only supports S256 it rejects the request before a code is ever issued,
     // and the security assertion below would then pass vacuously — succeeding
     // even if the /token endpoint did NOT actually verify PKCE.
-    const flow = await validAuthorize(page, request, testUsers.alice);
+    const flow = await validAuthorize(page, request, MCP_ORIGIN, testUsers.alice, MCP_SERVER_URL);
     expect(flow.code, "a valid authorize must yield a code to attempt the bypass").toBeTruthy();
 
     // Invariant: a code bound to a PKCE challenge MUST NOT be redeemable with an
@@ -46,7 +47,7 @@ test.describe("downstream OAuth security", () => {
   });
 
   test("authorization codes are single-use (replay rejected)", async ({ page, request }) => {
-    const flow = await validAuthorize(page, request, testUsers.alice);
+    const flow = await validAuthorize(page, request, MCP_ORIGIN, testUsers.alice, MCP_SERVER_URL);
     const exchange = {
       code: flow.code,
       clientId: flow.clientId,
@@ -116,42 +117,3 @@ test.describe("downstream OAuth security", () => {
     () => {},
   );
 });
-
-interface AuthorizedFlow {
-  as: Awaited<ReturnType<typeof discoverAS>>;
-  clientId: string;
-  code: string;
-  verifier: string;
-  redirectUri: string;
-}
-
-async function validAuthorize(
-  page: Page,
-  request: APIRequestContext,
-  user: (typeof testUsers)[string],
-): Promise<AuthorizedFlow> {
-  const cb = await startCallbackServer();
-  try {
-    const as = await discoverAS(request, MCP_ORIGIN);
-    const reg = await registerClient(
-      request,
-      as.registration_endpoint!,
-      publicClientMetadata(cb.redirectUrl),
-    );
-    const clientId = reg.body?.client_id as string;
-    const { verifier, challenge } = pkce();
-    const code = await authorizeViaBrowser({
-      page,
-      asMeta: as,
-      clientId,
-      redirectUri: cb.redirectUrl,
-      user,
-      codeChallenge: challenge,
-      resource: MCP_SERVER_URL,
-      waitForCode: () => cb.waitForCode(20000),
-    });
-    return { as, clientId, code, verifier, redirectUri: cb.redirectUrl };
-  } finally {
-    cb.close();
-  }
-}

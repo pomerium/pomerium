@@ -9,6 +9,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 
+import { startCallbackServer } from "./callback-server.js";
 import { submitLoginForm, waitForLoginPage } from "./keycloak-login.js";
 import type { TestUser } from "../../shared/users.js";
 
@@ -102,14 +103,9 @@ export async function registerClient(
   return { status: res.status(), body };
 }
 
-export interface AuthorizeOptions {
-  page: Page;
-  asMeta: ASMetadata;
+export interface AuthorizationRequest {
   clientId: string;
   redirectUri: string;
-  user: TestUser;
-  /** Awaits the ?code from the loopback callback server. */
-  waitForCode: () => Promise<string>;
   /** Omit to send NO code_challenge (PKCE-bypass probe). */
   codeChallenge?: string;
   codeChallengeMethod?: string;
@@ -118,28 +114,85 @@ export interface AuthorizeOptions {
   state?: string;
 }
 
+/** Build an authorization request URL for the given authorization endpoint. */
+export function authorizationUrl(authorizationEndpoint: string, req: AuthorizationRequest): string {
+  const u = new URL(authorizationEndpoint);
+  u.searchParams.set("response_type", "code");
+  u.searchParams.set("client_id", req.clientId);
+  u.searchParams.set("redirect_uri", req.redirectUri);
+  u.searchParams.set("state", req.state ?? randomBytes(8).toString("hex"));
+  if (req.scope) u.searchParams.set("scope", req.scope);
+  if (req.resource) u.searchParams.set("resource", req.resource);
+  if (req.codeChallenge !== undefined) {
+    u.searchParams.set("code_challenge", req.codeChallenge);
+    u.searchParams.set("code_challenge_method", req.codeChallengeMethod ?? "S256");
+  }
+  return u.toString();
+}
+
+export interface AuthorizeOptions extends AuthorizationRequest {
+  page: Page;
+  asMeta: ASMetadata;
+  user: TestUser;
+  /** Awaits the ?code from the loopback callback server. */
+  waitForCode: () => Promise<string>;
+}
+
 /**
  * Drive the interactive authorization-code leg in a real browser:
  * open the authorize URL, sign in at Keycloak, and return the captured code.
  * Rejects (via waitForCode) if Pomerium returns an error instead of a code.
  */
 export async function authorizeViaBrowser(opts: AuthorizeOptions): Promise<string> {
-  const u = new URL(opts.asMeta.authorization_endpoint);
-  u.searchParams.set("response_type", "code");
-  u.searchParams.set("client_id", opts.clientId);
-  u.searchParams.set("redirect_uri", opts.redirectUri);
-  u.searchParams.set("state", opts.state ?? randomBytes(8).toString("hex"));
-  if (opts.scope) u.searchParams.set("scope", opts.scope);
-  if (opts.resource) u.searchParams.set("resource", opts.resource);
-  if (opts.codeChallenge !== undefined) {
-    u.searchParams.set("code_challenge", opts.codeChallenge);
-    u.searchParams.set("code_challenge_method", opts.codeChallengeMethod ?? "S256");
-  }
-
-  await opts.page.goto(u.toString());
+  await opts.page.goto(authorizationUrl(opts.asMeta.authorization_endpoint, opts));
   await waitForLoginPage(opts.page);
   await submitLoginForm(opts.page, opts.user);
   return opts.waitForCode();
+}
+
+export interface AuthorizedFlow {
+  as: ASMetadata;
+  clientId: string;
+  code: string;
+  verifier: string;
+  redirectUri: string;
+}
+
+/**
+ * Register a public client at the authorization server of `origin` and run a
+ * valid S256 authorization in the browser as `user`; returns the unredeemed code.
+ */
+export async function validAuthorize(
+  page: Page,
+  request: APIRequestContext,
+  origin: string,
+  user: TestUser,
+  resource?: string,
+): Promise<AuthorizedFlow> {
+  const cb = await startCallbackServer();
+  try {
+    const as = await discoverAS(request, origin);
+    const reg = await registerClient(
+      request,
+      as.registration_endpoint!,
+      publicClientMetadata(cb.redirectUrl),
+    );
+    const clientId = reg.body?.client_id as string;
+    const { verifier, challenge } = pkce();
+    const code = await authorizeViaBrowser({
+      page,
+      asMeta: as,
+      clientId,
+      redirectUri: cb.redirectUrl,
+      user,
+      codeChallenge: challenge,
+      resource,
+      waitForCode: () => cb.waitForCode(20000),
+    });
+    return { as, clientId, code, verifier, redirectUri: cb.redirectUrl };
+  } finally {
+    cb.close();
+  }
 }
 
 export interface TokenResult {
@@ -167,7 +220,31 @@ export async function exchangeCode(
   });
   if (params.codeVerifier !== undefined) form.set("code_verifier", params.codeVerifier);
   if (params.resource) form.set("resource", params.resource);
+  return postToken(request, tokenEndpoint, form);
+}
 
+/** Redeem a refresh token at the token endpoint. */
+export function refreshAccessToken(
+  request: APIRequestContext,
+  tokenEndpoint: string,
+  params: { refreshToken: string; clientId: string },
+): Promise<TokenResult> {
+  return postToken(
+    request,
+    tokenEndpoint,
+    new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: params.refreshToken,
+      client_id: params.clientId,
+    }),
+  );
+}
+
+async function postToken(
+  request: APIRequestContext,
+  tokenEndpoint: string,
+  form: URLSearchParams,
+): Promise<TokenResult> {
   const res = await request.post(tokenEndpoint, {
     headers: { "content-type": "application/x-www-form-urlencoded" },
     data: form.toString(),
@@ -190,14 +267,20 @@ function wwwParam(header: string, name: string): string | undefined {
 }
 
 /**
- * Send an unauthenticated MCP `initialize` to `url` and parse the RFC 9728
- * `WWW-Authenticate` challenge (status, resource_metadata URL, scope).
+ * Send an MCP `initialize` to `url`, unauthenticated unless `accessToken` is
+ * given, and parse the RFC 9728 `WWW-Authenticate` challenge (status,
+ * resource_metadata URL, scope).
  */
-export async function probeMcp(request: APIRequestContext, url: string): Promise<Challenge> {
+export async function probeMcp(
+  request: APIRequestContext,
+  url: string,
+  accessToken?: string,
+): Promise<Challenge> {
   const res = await request.post(url, {
     headers: {
       "content-type": "application/json",
       accept: "application/json, text/event-stream",
+      ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
     },
     data: {
       jsonrpc: "2.0",
