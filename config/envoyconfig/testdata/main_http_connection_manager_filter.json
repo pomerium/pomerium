@@ -78,6 +78,12 @@
             "envoyGrpc": {
               "clusterName": "pomerium-authorize"
             },
+            "initialMetadata": [
+              {
+                "key": "x-pomerium-ext-authz-token",
+                "value": "UMxJoC6pv5H3lg0GJiCfpoYb2X3xMlxqhqf3HBow/Wc="
+              }
+            ],
             "timeout": "10s"
           },
           "transportApiVersion": "V3",

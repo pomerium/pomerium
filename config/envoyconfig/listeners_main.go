@@ -149,10 +149,19 @@ func (b *Builder) buildMainHTTPConnectionManagerFilter(
 	fullyStatic bool,
 	useQUIC bool,
 ) (*envoy_config_listener_v3.Filter, error) {
+	sharedKey, err := cfg.Options.GetSharedKey()
+	if err != nil {
+		return nil, err
+	}
+	token, err := ExtAuthzToken(sharedKey)
+	if err != nil {
+		return nil, err
+	}
+
 	filters := []*envoy_extensions_filters_network_http_connection_manager.HttpFilter{
 		LuaFilter(luascripts.RemoveImpersonateHeaders),
 		LuaFilter(luascripts.SetClientCertificateMetadata),
-		ExtAuthzFilter(getGrpcClientTimeout(cfg)),
+		ExtAuthzFilter(getGrpcClientTimeout(cfg), token),
 		CompositeFilter(cfg),
 		LuaFilter(luascripts.ExtAuthzSetCookie),
 		LuaFilter(luascripts.CleanUpstream),
