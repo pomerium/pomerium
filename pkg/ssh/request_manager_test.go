@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
@@ -23,7 +22,6 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
-	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/retry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -1046,7 +1044,6 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 }
 
 func TestClusteredDatabrokerFailover(t *testing.T) {
-	log.SetLevel(zerolog.TraceLevel)
 	client, clientGetter, failover := initClusteredDatabrokerServer(t)
 
 	ctx, ca := context.WithCancel(t.Context())
@@ -1076,17 +1073,17 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 
 			serverVersion := info.ServerVersion
 
-			streamId := newStreamID()
+			streamID := newStreamID()
 			go func() {
 				defer close(replyC)
 				streamCtx, streamCa := context.WithCancel(t.Context())
 				defer streamCa()
-				reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamId))
+				reply, err := mgr.DoRequest(streamCtx, 20*time.Second, newRequestParams(streamID))
 				assert.NoError(t, err)
 				replyC <- reply
 			}()
 
-			waitForRequestCreated(t, client, streamId)
+			waitForRequestCreated(t, client, streamID)
 
 			if gotDeniedReq {
 				// to make it more likely to get an approved request, sleep for
@@ -1107,7 +1104,7 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 			}
 			require.True(t, updated, "timed out waiting for server version to update")
 
-			approveRequest(t, client, streamId)
+			approveRequest(t, client, streamID)
 
 			select {
 			case reply := <-replyC:
@@ -1119,7 +1116,7 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 					t.Logf("iteration %d: got denied request", iteration)
 				}
 				<-replyC
-				waitForRequestDeleted(t, client, streamId)
+				waitForRequestDeleted(t, client, streamID)
 				iteration++
 			case <-time.After(10 * time.Second):
 				t.Fatalf("iteration %d: timed out waiting for reply", iteration)
@@ -1132,4 +1129,66 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 			t.Errorf("note: stale request keys: %v", mgr.RequestKeysForTest())
 		}
 	}
+}
+
+func TestDeleteAllRecords(t *testing.T) {
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	replyC := make(chan ssh.AccessRequestReply, 3)
+	for i := range 3 {
+		go func() {
+			reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(uint64(i)))
+			assert.NoError(t, err)
+			replyC <- reply
+		}()
+	}
+
+	waitForRequestCreated(t, client, 0)
+	waitForRequestCreated(t, client, 1)
+	waitForRequestCreated(t, client, 2)
+
+	mgr.DeleteAllRecords(t.Context())
+	for i := range 3 {
+		select {
+		case reply := <-replyC:
+			assert.False(t, reply.Approved)
+		case <-time.After(5 * time.Second):
+			t.Errorf("timed out waiting for request %d to be canceled", i)
+		}
+	}
+}
+
+func TestRecentlySeenRequestIDs(t *testing.T) {
+	t.Parallel()
+	client, clientGetter := initDatabrokerServer(t)
+	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	approved := make(chan bool, 1)
+	go func() {
+		reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
+		assert.NoError(t, err)
+		approved <- reply.Approved
+	}()
+	waitForRequestCreated(t, client, 1)
+	denyRequest(t, client, 1)
+	require.False(t, <-approved)
+	waitForRequestDeleted(t, client, 1)
+
+	// New Pending record updates for recently seen stream ids should be ignored,
+	// and if such a request is then approved/denied, the request should be
+	// canceled instead. This can happen if data loss occurs and older versions
+	// of a record are synced.
+
+	go func() {
+		start := time.Now()
+		reply, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
+		assert.NoError(t, err)
+		// DoRequest should return almost immediately
+		assert.True(t, time.Since(start).Seconds() < 1, "request took longer than expected")
+		approved <- reply.Approved
+	}()
+	waitForRequestCreated(t, client, 1)
+	approveRequest(t, client, 1)
+	require.False(t, <-approved)
 }

@@ -236,29 +236,29 @@ func (sm *StreamManager) deleteAllRecordsBinding(ctx context.Context) {
 	}
 }
 
-func (sm *StreamManager) processFailoverSession(ctx context.Context, restoredRecordIds map[string]struct{}) {
+func (sm *StreamManager) processFailoverSession(ctx context.Context, restoredRecordIDs map[string]struct{}) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	log.Ctx(ctx).
 		Debug().
-		Int("restored-records", len(restoredRecordIds)).
+		Int("restored-records", len(restoredRecordIDs)).
 		Msg("ssh stream manager: processing syncer failover for session records")
 	for sessionID := range sm.sessionStreams {
-		if _, ok := restoredRecordIds[sessionID]; !ok {
+		if _, ok := restoredRecordIDs[sessionID]; !ok {
 			sm.onSessionDeleted(ctx, sessionID, "session record gone after databroker sync reset")
 		}
 	}
 }
 
-func (sm *StreamManager) processFailoverBinding(ctx context.Context, restoredRecordIds map[string]struct{}) {
+func (sm *StreamManager) processFailoverBinding(ctx context.Context, restoredRecordIDs map[string]struct{}) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	log.Ctx(ctx).
 		Debug().
-		Int("restored-records", len(restoredRecordIds)).
+		Int("restored-records", len(restoredRecordIDs)).
 		Msg("ssh stream manager: processing syncer failover for session binding records")
 	for sessionBindingID := range sm.bindingStreams {
-		if _, ok := restoredRecordIds[sessionBindingID]; !ok {
+		if _, ok := restoredRecordIDs[sessionBindingID]; !ok {
 			sm.onSessionBindingDeleted(ctx, sessionBindingID, "session binding record gone after databroker sync reset")
 		}
 	}

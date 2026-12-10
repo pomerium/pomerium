@@ -155,7 +155,7 @@ type StreamAccessRequestManager struct {
 	done   chan struct{}
 
 	requestCache           *accessRequestCache
-	recentlySeenRequestIds *lru.Cache[string, struct{}]
+	recentlySeenRequestIDs *lru.Cache[string, struct{}]
 
 	localWaitingStreamsMu sync.Mutex
 	localWaitingStreams   map[string]*inflightAccessRequest
@@ -174,7 +174,7 @@ func NewStreamAccessRequestManager(ctx context.Context, client databroker.Client
 		done:                   make(chan struct{}),
 		startTime:              time.Now(),
 		requestCache:           newAccessRequestCache(),
-		recentlySeenRequestIds: cache,
+		recentlySeenRequestIDs: cache,
 		waitForInitialSync:     make(chan struct{}),
 	}
 
@@ -359,14 +359,14 @@ func (m *StreamAccessRequestManager) OnInitialSyncDone() {
 }
 
 // ProcessFailover implements [FailoverTolerantSyncerHandler].
-func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restoredRecordIds map[string]struct{}) {
+func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restoredRecordIDs map[string]struct{}) {
 	m.localWaitingStreamsMu.Lock()
 	defer m.localWaitingStreamsMu.Unlock()
 
-	lost := m.requestCache.DeleteAllExcept(restoredRecordIds)
+	lost := m.requestCache.DeleteAllExcept(restoredRecordIDs)
 
 	if ev := log.Ctx(ctx).Debug(); ev.Enabled() {
-		ev.Strs("restored-records", slices.Collect(maps.Keys(restoredRecordIds))).
+		ev.Strs("restored-records", slices.Collect(maps.Keys(restoredRecordIDs))).
 			Strs("lost-records", slices.Collect(maps.Keys(lost))).
 			Int("remaining-cached-records", m.requestCache.Size()).
 			Msg("processing failover")
@@ -379,7 +379,7 @@ func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restor
 				Str("request-id", id).
 				Msg("stream access request denied: request record was lost during databroker failover")
 			req.Cancel()
-		} else if _, wasRestored := restoredRecordIds[id]; !wasRestored {
+		} else if _, wasRestored := restoredRecordIDs[id]; !wasRestored {
 			// Request was possibly created, but never received by the syncer, and
 			// then was lost. This can happen if the Put request goes through just
 			// before failover occurs.
@@ -416,6 +416,9 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 			Logger()
 		lg.Trace().Msg("received StreamAccessRequest record update")
 		if record.DeletedAt != nil {
+			// Observing a record delete should update its recentness in the cache,
+			// since the record could have a long configured TTL
+			found, _ := m.recentlySeenRequestIDs.ContainsOrAdd(record.Id, struct{}{})
 			if cached, ok := m.requestCache.Get(record.Id); ok {
 				if cached.Local {
 					m.localWaitingStreamsMu.Lock()
@@ -431,7 +434,11 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 				}
 				m.requestCache.Delete(record.Id)
 			} else {
-				lg.Trace().Msg("observed stream access request record deleted for unknown stream, ignoring")
+				if found {
+					lg.Trace().Msg("observed stream access request record deleted for previously exited stream")
+				} else {
+					lg.Trace().Msg("observed stream access request record deleted for unknown stream")
+				}
 			}
 			continue
 		} else if req.ExpiresAt.AsTime().Before(m.startTime) {
@@ -452,7 +459,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 
 		if cached, ok := m.requestCache.Get(record.Id); ok {
 			// existing local record
-			m.recentlySeenRequestIds.Add(record.Id, struct{}{})
+			m.recentlySeenRequestIDs.Add(record.Id, struct{}{})
 			m.requestCache.Update(record.Id, &req)
 
 			if cached.Local {
@@ -501,7 +508,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 		} else {
 			// new record
 			if req.State == session.StreamAccessRequest_PENDING {
-				if found, _ := m.recentlySeenRequestIds.ContainsOrAdd(record.Id, struct{}{}); found {
+				if found, _ := m.recentlySeenRequestIDs.ContainsOrAdd(record.Id, struct{}{}); found {
 					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring update for stale access request record")
 					continue
 				}
@@ -531,9 +538,13 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 					// and now, then cancel the request regardless of the current state.
 					// The request must be initially observed in the Pending state before
 					// it can be acted on.
+					// Alternatively, we did observe the request in the Pending state,
+					// but it was a recently seen request ID meaning either the request
+					// was duplicated for some reason or an old record version was synced
+					// due to data loss.
 					log.Ctx(ctx).Warn().
 						Str("id", record.Id).
-						Msg("canceling stream access request due to internal data loss")
+						Msg("canceling stream access request due to internal data loss or duplicate request ID")
 					stream.Cancel()
 				}
 				m.localWaitingStreamsMu.Unlock()

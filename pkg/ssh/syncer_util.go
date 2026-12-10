@@ -16,7 +16,7 @@ type FailoverTolerantSyncerHandler interface {
 	DeleteAllRecords(ctx context.Context)
 	UpdateRecords(ctx context.Context, serverVersion uint64, records []*databroker.Record)
 	GetDataBrokerServiceClient() databroker.DataBrokerServiceClient
-	ProcessFailover(ctx context.Context, restoredRecordIds map[string]struct{})
+	ProcessFailover(ctx context.Context, restoredRecordIDs map[string]struct{})
 }
 
 type FailoverTolerantSyncer struct {
@@ -110,8 +110,8 @@ func (sw *syncerWrapper) OnInitialSyncDone() {
 }
 
 // ProcessFailover implements [FailoverTolerantSyncerHandler].
-func (sw *syncerWrapper) ProcessFailover(ctx context.Context, restoredRecordIds map[string]struct{}) {
-	sw.processFailoverHandler(ctx, restoredRecordIds)
+func (sw *syncerWrapper) ProcessFailover(ctx context.Context, restoredRecordIDs map[string]struct{}) {
+	sw.processFailoverHandler(ctx, restoredRecordIDs)
 }
 
 // GetDataBrokerServiceClient implements [FailoverTolerantSyncerHandler].
