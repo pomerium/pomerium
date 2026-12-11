@@ -502,8 +502,10 @@ get_user_email(session, user, directory_user) := v if {
 
 else := v if {
 	v = user.email
-	true in object.get(object.get(session, "claims", {}), "email_verified", [true])
-	true in object.get(object.get(user, "claims", {}), "email_verified", [true])
+	some session_email_verified in object.get(object.get(session, "claims", {}), "email_verified", [true])
+	session_email_verified in {true, "true"}
+	some user_email_verified in object.get(object.get(user, "claims", {}), "email_verified", [true])
+	user_email_verified in {true, "true"}
 }
 
 else := ""

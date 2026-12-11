@@ -172,4 +172,44 @@ allow:
 		require.Equal(t, A{false, A{ReasonDomainUnauthorized}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
+	t.Run("string email_verified", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			value  string
+			expect A
+		}{
+			{"true", "true", A{true, A{ReasonDomainOK}, M{}}},
+			{"false", "false", A{false, A{ReasonDomainUnauthorized}, M{}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				claims := map[string]*structpb.ListValue{
+					"email_verified": {
+						Values: []*structpb.Value{structpb.NewStringValue(tc.value)},
+					},
+				}
+				res, err := evaluate(t, `
+allow:
+  and:
+    - domain:
+        is: example.com
+`,
+					[]*databroker.Record{
+						makeRecord(&session.Session{
+							Id:     "SESSION_ID",
+							UserId: "USER_ID",
+							Claims: claims,
+						}),
+						makeRecord(&user.User{
+							Id:     "USER_ID",
+							Email:  "test@example.com",
+							Claims: claims,
+						}),
+					},
+					Input{Session: InputSession{ID: "SESSION_ID"}})
+				require.NoError(t, err)
+				require.Equal(t, tc.expect, res["allow"])
+				require.Equal(t, A{false, A{}}, res["deny"])
+			})
+		}
+	})
 }
