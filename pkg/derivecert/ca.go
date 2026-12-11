@@ -1,7 +1,7 @@
 package derivecert
 
 import (
-	"crypto/ecdsa"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -14,7 +14,7 @@ import (
 type CA struct {
 	psk []byte
 	// key is signing key
-	key *ecdsa.PrivateKey
+	key *mldsa.PrivateKey
 	// cert is a CA certificate
 	cert *x509.Certificate
 }
@@ -148,7 +148,7 @@ func serverCertTemplate(psk []byte, domains []string) (*x509.Certificate, error)
 }
 
 // Key returns CA private key
-func (ca *CA) Key() *ecdsa.PrivateKey {
+func (ca *CA) Key() *mldsa.PrivateKey {
 	return ca.key
 }
 
