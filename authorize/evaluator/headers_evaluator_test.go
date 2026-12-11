@@ -434,6 +434,16 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Equal(t, "e8bc163c82eee18733288c7d4ac636db3a6deb013ef2d37b68322be20edc45cc", output.Headers.Get("X-Pomerium-Routing-Key"))
+
+		output, err = eval(t,
+			[]protoreflect.ProtoMessage{},
+			&Request{
+				Policy: &config.Policy{
+					LoadBalancingPolicy: nullable.FromPtr(configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_MAGLEV.Enum()),
+				},
+			})
+		require.NoError(t, err)
+		assert.Empty(t, output.Headers.Get("X-Pomerium-Routing-Key"))
 	})
 
 	t.Run("jwt payload email", func(t *testing.T) {
