@@ -1,5 +1,5 @@
-golangci-lint 2.15.0
+golangci-lint 2.16.0
 golang 1.27.5
-goreleaser 2.20.5
-nodejs 26.14.0
-protoc 36.2
+goreleaser 2.20.6
+nodejs 26.15.0
+protoc 37.0

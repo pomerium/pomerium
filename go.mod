@@ -87,12 +87,12 @@ require (
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/peterbourgon/ff/v3 v3.4.0
 	github.com/pires/go-proxyproto v0.16.0
-	github.com/pomerium/datasource v0.18.2-0.20261208204717-2646d61976f2
+	github.com/pomerium/datasource v0.18.2-0.20261211035117-fe532cfeeb6d
 	github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261124055857-14d41a163c18
 	github.com/pomerium/pomerium/pkg/grpc/config v0.0.0-00010101000000-000000000000
 	github.com/pomerium/pomerium/pkg/grpc/databroker v0.0.0-00010101000000-000000000000
-	github.com/pomerium/protoutil v0.0.0-20261120034443-eb64080c8d9c
-	github.com/pomerium/webauthn v0.0.0-20261201201551-1f6d9aa009a1
+	github.com/pomerium/protoutil v0.0.0-20261211034653-d51d250537ac
+	github.com/pomerium/webauthn v0.0.0-20261211034924-986f30c85a7c
 	github.com/posthog/posthog-go v1.44.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/prometheus/client_model v0.6.3
