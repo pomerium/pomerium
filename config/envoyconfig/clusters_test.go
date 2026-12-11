@@ -14,6 +14,7 @@ import (
 	envoy_extensions_clusters_common_dns_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/common/dns/v3"
 	envoy_extensions_clusters_dns_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/clusters/dns/v3"
 	envoy_extensions_network_dns_resolver_cares_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/network/dns_resolver/cares/v3"
+	envoy_extensions_transport_sockets_tls_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/transport_sockets/tls/v3"
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,10 +109,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
             	            	"AES256-SHA"
             	            ],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -164,10 +167,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
 								"AES256-SHA"
 							],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -220,10 +225,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
 								"AES256-SHA"
 							],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -276,10 +283,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
             	            	"AES256-SHA"
             	            ],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -333,10 +342,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
 								"AES256-SHA"
 							],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -388,10 +399,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
 								"AES256-SHA"
 							],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -445,10 +458,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
             	            	"AES256-SHA"
             	            ],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -510,10 +525,12 @@ func Test_buildPolicyTransportSocket(t *testing.T) {
 								"AES256-SHA"
 							],
 							"ecdhCurves": [
+								"X25519MLKEM768",
 								"X25519",
 								"P-256",
 								"P-384",
-								"P-521"
+								"P-521",
+								"MLKEM1024"
 							],
 							"tlsMinimumProtocolVersion": "TLSv1_2",
 							"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -679,10 +696,12 @@ func Test_buildCluster(t *testing.T) {
 											"AES256-SHA"
 										],
 									"ecdhCurves": [
+										"X25519MLKEM768",
 										"X25519",
 										"P-256",
 										"P-384",
-										"P-521"
+										"P-521",
+										"MLKEM1024"
 									],
 									"tlsMinimumProtocolVersion": "TLSv1_2",
 									"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -727,10 +746,12 @@ func Test_buildCluster(t *testing.T) {
 										"AES256-SHA"
 									],
 								"ecdhCurves": [
+									"X25519MLKEM768",
 									"X25519",
 									"P-256",
 									"P-384",
-									"P-521"
+									"P-521",
+									"MLKEM1024"
 								],
 								"tlsMinimumProtocolVersion": "TLSv1_2",
 								"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -1412,4 +1433,38 @@ func TestSshConnectionBufferLimits(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, sshConnectionBufferLimit, cluster.PerConnectionBufferLimitBytes.GetValue())
 	}
+}
+
+func Test_buildInternalTransportSocket(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	cfg := config.New(config.NewDefaultOptions())
+
+	t.Run("insecure", func(t *testing.T) {
+		ts, err := b.buildInternalTransportSocket(ctx, cfg, mustParseURL(t, "http://databroker.example.com"))
+		require.NoError(t, err)
+		assert.Nil(t, ts)
+	})
+	t.Run("secure", func(t *testing.T) {
+		ts, err := b.buildInternalTransportSocket(ctx, cfg, mustParseURL(t, "https://databroker.example.com"))
+		require.NoError(t, err)
+		require.NotNil(t, ts)
+
+		var tlsContext envoy_extensions_transport_sockets_tls_v3.UpstreamTlsContext
+		require.NoError(t, ts.GetTypedConfig().UnmarshalTo(&tlsContext))
+		testutil.AssertProtoJSONEqual(t, `{
+			"ecdhCurves": [
+				"X25519MLKEM768",
+				"X25519",
+				"P-256",
+				"P-384",
+				"P-521",
+				"MLKEM1024"
+			],
+			"tlsMinimumProtocolVersion": "TLSv1_3",
+			"tlsMaximumProtocolVersion": "TLSv1_3"
+		}`, tlsContext.GetCommonTlsContext().GetTlsParams())
+	})
 }
