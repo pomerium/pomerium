@@ -125,10 +125,8 @@ func (s *Store) UpdateRoutePolicies(routePolicies []*config.Policy) {
 	s.write("/route_policies", routePolicies)
 }
 
-// UpdateSigningKey updates the signing key stored in the database. Signing operations
-// in rego use JWKs, so we take in that format.
+// UpdateSigningKey stores the JWT signing key used by HeadersEvaluator.
 func (s *Store) UpdateSigningKey(signingKey *jose.JSONWebKey) {
-	s.write("/signing_key", signingKey)
 	s.signingKey.Store(signingKey)
 }
 
