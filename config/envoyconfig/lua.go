@@ -9,7 +9,6 @@ import (
 var luaFS embed.FS
 
 var luascripts struct {
-	ExtAuthzSetCookie            string
 	CleanUpstream                string
 	RemoveImpersonateHeaders     string
 	SetImpersonateHeaders        string
@@ -21,7 +20,6 @@ var luascripts struct {
 func init() {
 	fileToField := map[string]*string{
 		"luascripts/clean-upstream.lua":                  &luascripts.CleanUpstream,
-		"luascripts/ext-authz-set-cookie.lua":            &luascripts.ExtAuthzSetCookie,
 		"luascripts/remove-impersonate-headers.lua":      &luascripts.RemoveImpersonateHeaders,
 		"luascripts/set-impersonate-headers.lua":         &luascripts.SetImpersonateHeaders,
 		"luascripts/rewrite-headers.lua":                 &luascripts.RewriteHeaders,
