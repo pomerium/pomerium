@@ -287,9 +287,7 @@
                                 "messageTimeout": "10s",
                                 "metadataOptions": {
                                   "forwardingNamespaces": {
-                                    "untyped": [
-                                      "envoy.filters.http.ext_authz"
-                                    ]
+                                    "untyped": ["envoy.filters.http.ext_authz"]
                                   }
                                 }
                               }
@@ -308,15 +306,6 @@
             "typedConfig": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.composite.v3.Composite"
             }
-          }
-        }
-      },
-      {
-        "name": "envoy.filters.http.lua",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
-          "defaultSourceCode": {
-            "inlineString": "function envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local dynamic_meta = request_handle:streamInfo():dynamicMetadata()\n    if headers:get(\"x-pomerium-set-cookie\") ~= nil then\n        dynamic_meta:set(\"envoy.filters.http.lua\", \"pomerium_set_cookie\",\n                         headers:get(\"x-pomerium-set-cookie\"))\n        headers:remove(\"x-pomerium-set-cookie\")\n    end\nend\n\nfunction envoy_on_response(response_handle)\n    local headers = response_handle:headers()\n    local dynamic_meta = response_handle:streamInfo():dynamicMetadata()\n    local tbl = dynamic_meta:get(\"envoy.filters.http.lua\")\n    if tbl ~= nil and tbl[\"pomerium_set_cookie\"] ~= nil then\n        headers:add(\"set-cookie\", tbl[\"pomerium_set_cookie\"])\n    end\nend\n"
           }
         }
       },
