@@ -9,7 +9,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
 
-const defaultClearTimeout = 5 * time.Second
+const defaultClearTimeout = 30 * time.Second
 
 type FailoverTolerantSyncerHandler interface {
 	OnInitialSyncDone()
