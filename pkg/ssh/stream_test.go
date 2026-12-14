@@ -170,11 +170,13 @@ func (s *StreamHandlerSuite) SetupTest() {
 		s.T().Context(),
 		s.mockAuth,
 		ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil)),
+		ssh.NewStreamAccessRequestManager(s.mockAuth),
 		ssh.NewDefaultCLIController(s.cfg, style.NewTheme(style.Ansi16Colors)),
 		s.cfg,
 	)
-	// intentionally don't call m.Run() - simulate initial sync completing
-	s.mgr.ClearRecords(context.Background())
+	// intentionally not running the stream manager, access request manager, and
+	// policy indexer syncers since they are not relevant for these tests
+	s.mgr.SimulateInitialSyncDoneForTest()
 }
 
 func (s *StreamHandlerSuite) TearDownTest() {

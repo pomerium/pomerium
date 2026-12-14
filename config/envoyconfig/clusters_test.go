@@ -619,7 +619,8 @@ func Test_buildCluster(t *testing.T) {
 	})
 	t.Run("secure", func(t *testing.T) {
 		endpoints, err := b.buildPolicyEndpoints(ctx, config.New(o1), &config.Policy{
-			To: mustParseWeightedURLs(t,
+			To: mustParseWeightedURLs(
+				t,
 				"https://example.com",
 				"https://example.com",
 			),
