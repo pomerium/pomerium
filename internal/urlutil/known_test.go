@@ -114,7 +114,6 @@ func TestSignOutURL(t *testing.T) {
 	q := signOutURL.Query()
 	assert.NotEmpty(t, q.Get(QueryExpiry))
 	assert.NotEmpty(t, q.Get(QueryIssued))
-	assert.NotEmpty(t, q.Get(QueryVersion))
 	assert.NotEmpty(t, q.Get(QueryHmacSignature))
 	assert.Equal(t, "https://www.example.com/redirect", q.Get(QueryRedirectURI))
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -382,8 +383,34 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer TOKEN", output.Headers.Get("Authorization"))
-		assert.Equal(t, "u1@example.com", output.Headers.Get("Impersonate-User"))
-		assert.Equal(t, "g1,g2,g3,GROUP1,GROUP2", output.Headers.Get("Impersonate-Group"))
+		testutil.AssertProtoJSONEqual(t, `{
+			"pomerium_impersonate_user": "u1@example.com",
+			"pomerium_impersonate_groups": ["g1", "g2", "g3", "GROUP1", "GROUP2"]
+		}`, &structpb.Struct{Fields: output.DynamicMetadata})
+	})
+
+	t.Run("kubernetes without email", func(t *testing.T) {
+		t.Parallel()
+
+		output, err := eval(t,
+			[]protoreflect.ProtoMessage{
+				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1"},
+				newDirectoryUserRecord(directory.User{
+					ID:       "u1",
+					GroupIDs: []string{"g1"},
+				}),
+			},
+			&Request{
+				Policy: &config.Policy{
+					KubernetesServiceAccountToken: "TOKEN",
+				},
+				Session: RequestSession{ID: "s1"},
+			})
+		require.NoError(t, err)
+		assert.Empty(t, output.Headers.Values("Authorization"))
+		assert.Empty(t, output.DynamicMetadata)
+		assert.Contains(t, output.HeadersToRemove, "Authorization")
 	})
 
 	t.Run("routing key", func(t *testing.T) {
@@ -890,6 +917,7 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 
 			ctx := storage.WithQuerier(t.Context(), storage.NewStaticQuerier(
 				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1", Email: "u1@example.com"},
 			))
 			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
 				IsInternal:        tc.internal,

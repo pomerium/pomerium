@@ -2,7 +2,7 @@
 
 E2E tests for Pomerium's global [`downstream_mtls` settings](https://www.pomerium.com/docs/reference/downstream-mtls-settings)
 (client certificate requirements for end users), exercised against the
-**official published Pomerium Docker image** with a real Keycloak IdP and a
+**Pomerium Docker image built from the current source** with a real Keycloak IdP and a
 real browser.
 
 The suite is **Playwright-native**, following the same architecture as the
@@ -14,7 +14,7 @@ It complements the parent acceptance suite with a different harness:
 |                     | `internal/acceptance` (parent) | this suite |
 |---------------------|--------------------------------|------------|
 | Orchestration       | docker-compose                 | testcontainers (from Playwright global setup) |
-| Pomerium            | built from source              | official image (`pomerium/pomerium:main`) |
+| Pomerium            | built from source              | built from source (override with `POMERIUM_IMAGE`) |
 | mTLS coverage       | deprecated per-route `tls_downstream_client_ca_file` | global `downstream_mtls` + IdP login combined |
 
 Everything is injected into containers as **volume mounts**: the Pomerium
@@ -29,13 +29,17 @@ Prerequisites: **Docker and Node.js 22+**.
 From `internal/acceptance`:
 
 ```sh
-make deps-downstream-mtls          # npm ci + Chromium + refresh the pomerium image
+make deps-downstream-mtls          # npm ci + Chromium
 make test-downstream-mtls          # run the suite headless
 make test-downstream-mtls-headed   # run with a visible browser
 ```
 
 Or from this directory: `make deps` / `make test` / `make test-headed` /
 `make test-debug`, or directly `npx playwright test [--headed|--debug|--ui]`.
+
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
 
 The stack binds fixed host ports **8443** (Pomerium) and **8080** (Keycloak) -
 do not run it at the same time as the parent compose stack (`make up`) or the
@@ -47,12 +51,12 @@ from the browser on the host and from inside the containers alike.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `POMERIUM_IMAGE` | `pomerium/pomerium:main` | Image under test (`:latest`, `git-<sha>`, ... for bisecting) |
+| `POMERIUM_IMAGE` | built from source | Image under test; set it (`pomerium/pomerium:main`, `git-<sha>`, ...) to skip the build |
 | `MTLS_E2E_LOGS` | unset | Stream container + cert-gen logs to the console |
 | (certs path) | `.certs/mtls` | Client-certificate fixture location used by the specs (currently fixed in code) |
 
 testcontainers only pulls images that are missing locally; `make deps`
-refreshes the rolling `pomerium:main` tag.
+refreshes a `POMERIUM_IMAGE` override.
 
 ## How it works
 

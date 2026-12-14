@@ -247,6 +247,7 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 		resp, err := upstreams.AuthenticateFlow(ctx, authClient, req, "user@example.com", false)
 		require.NoError(t, err)
 		defer resp.Body.Close()
+		resp = submitConsent(t, authClient, resp, true)
 
 		var returnedState, returnedIss string
 		ts.authCode, returnedState, returnedIss = parseCallbackParams(t, resp.Header.Get("Location"))

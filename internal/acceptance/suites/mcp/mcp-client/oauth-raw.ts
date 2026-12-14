@@ -9,6 +9,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { APIRequestContext, Page } from "@playwright/test";
 
+import { approveConsent } from "./consent.js";
 import { submitLoginForm, waitForLoginPage } from "./keycloak-login.js";
 import type { TestUser } from "../../shared/users.js";
 
@@ -120,7 +121,7 @@ export interface AuthorizeOptions {
 
 /**
  * Drive the interactive authorization-code leg in a real browser:
- * open the authorize URL, sign in at Keycloak, and return the captured code.
+ * open the authorize URL, sign in at Keycloak, approve the client, and return the captured code.
  * Rejects (via waitForCode) if Pomerium returns an error instead of a code.
  */
 export async function authorizeViaBrowser(opts: AuthorizeOptions): Promise<string> {
@@ -139,7 +140,9 @@ export async function authorizeViaBrowser(opts: AuthorizeOptions): Promise<strin
   await opts.page.goto(u.toString());
   await waitForLoginPage(opts.page);
   await submitLoginForm(opts.page, opts.user);
-  return opts.waitForCode();
+  const code = opts.waitForCode();
+  await approveConsent(opts.page, code);
+  return code;
 }
 
 export interface TokenResult {

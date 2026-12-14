@@ -259,11 +259,9 @@ var (
 	errMCPInvalidRequest = errors.New("invalid MCP request")
 )
 
-// rejectMCPRequest denies an MCP request that authorization cannot be
-// evaluated against: 413 for an oversized body, 415 with Accept-Encoding:
-// identity for a content-coded body, 400 otherwise. The client has
-// not been authenticated, so it is told the cause only if the route shows error
-// details; the cause is always logged with the authorize check.
+// rejectMCPRequest denies an MCP request that cannot be authorized. The client
+// has not been authenticated, so it is told the cause only if the route shows
+// error details; the cause is always logged.
 func (a *Authorize) rejectMCPRequest(
 	ctx context.Context,
 	in *envoy_service_auth_v3.CheckRequest,
@@ -271,6 +269,8 @@ func (a *Authorize) rejectMCPRequest(
 	err error,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
 	headers := make(http.Header)
+	mcp.SetCORSHeaders(headers)
+
 	code := http.StatusBadRequest
 	switch {
 	case errors.Is(err, errMCPRequestBodyTooLarge):
@@ -278,6 +278,9 @@ func (a *Authorize) rejectMCPRequest(
 	case errors.Is(err, evaluator.ErrUnsupportedContentEncoding):
 		code = http.StatusUnsupportedMediaType
 		headers.Set("Accept-Encoding", "identity")
+	case errors.Is(err, evaluator.ErrMCPMethodNotAllowed):
+		code = http.StatusMethodNotAllowed
+		headers.Set("Allow", mcp.AllowedMethods)
 	}
 	reason := http.StatusText(code)
 	if req.Policy.ShowErrorDetails {
@@ -287,7 +290,6 @@ func (a *Authorize) rejectMCPRequest(
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context { return c.Err(err) })
 	a.logAuthorizeCheck(ctx, zerolog.InfoLevel, req, nil, nil)
 
-	mcp.SetCORSHeaders(headers)
 	return a.deniedResponse(ctx, in, int32(code), reason, headers)
 }
 

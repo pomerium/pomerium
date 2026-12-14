@@ -11,19 +11,27 @@ on:
       - Backport Trigger
     types:
       - completed
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Number of the merged pull request to backport
+        required: true
+        type: number
 
 jobs:
   backport:
     runs-on: ubuntu-latest
     name: Backport
     if: >
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success')
     permissions:
       actions: read # download the artifact from the trigger run
       contents: read
     steps:
       - name: Download PR number
+        if: github.event_name == 'workflow_run'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: backport-pr
@@ -33,10 +41,16 @@ jobs:
 
       - name: Read PR number
         id: pr
+        env:
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         run: |
-          pr_number="$(head -c 16 "$RUNNER_TEMP/backport-pr/pr-number" | tr -d '[:space:]')"
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            pr_number="$INPUT_PR_NUMBER"
+          else
+            pr_number="$(head -c 16 "$RUNNER_TEMP/backport-pr/pr-number" | tr -d '[:space:]')"
+          fi
           if ! [[ "$pr_number" =~ ^[0-9]+$ ]]; then
-            echo "::error::invalid PR number in artifact"
+            echo "::error::invalid PR number"
             exit 1
           fi
           echo "number=$pr_number" >> "$GITHUB_OUTPUT"

@@ -169,6 +169,10 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		resp, err := upstreams.AuthenticateFlow(ctx, authClient, req, "user@example.com", false)
 		require.NoError(t, err)
 		defer resp.Body.Close()
+		// Only the first authorization of a client asks for consent.
+		if resp.StatusCode == http.StatusOK {
+			resp = submitConsent(t, authClient, resp, true)
+		}
 
 		code, _, _ := parseCallbackParams(t, resp.Header.Get("Location"))
 		require.NotEmpty(t, code)

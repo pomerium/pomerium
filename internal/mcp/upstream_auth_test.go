@@ -269,6 +269,14 @@ func (s *testUpstreamAuthStorage) PutUpstreamOAuthClient(_ context.Context, _ *o
 	return nil
 }
 
+func (s *testUpstreamAuthStorage) HasMCPClientConsent(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+func (s *testUpstreamAuthStorage) PutMCPClientConsent(context.Context, string, string, string) error {
+	return nil
+}
+
 // TestRefreshToken_ResourceParam verifies that refreshToken uses the canonical ResourceParam
 // (not UpstreamServer) as the RFC 8707 resource indicator, and omits it when empty rather
 // than sending an invalid "resource=" parameter.
@@ -864,6 +872,14 @@ func (s *refreshTokenTestStorage) GetUpstreamOAuthClient(context.Context, string
 }
 
 func (s *refreshTokenTestStorage) PutUpstreamOAuthClient(context.Context, *oauth21proto.UpstreamOAuthClient) error {
+	panic("unexpected call")
+}
+
+func (s *refreshTokenTestStorage) HasMCPClientConsent(context.Context, string, string, string) (bool, error) {
+	panic("unexpected call")
+}
+
+func (s *refreshTokenTestStorage) PutMCPClientConsent(context.Context, string, string, string) error {
 	panic("unexpected call")
 }
 

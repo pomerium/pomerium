@@ -767,6 +767,10 @@ func (srv *backendServer) newBackendAndSetupLocked(ctx context.Context) (storage
 	return backend, setupErr
 }
 
+// mcpAuthorizationRequestTTL bounds the lifetime of abandoned MCP authorization requests.
+// It must outlast the upstream sign-in (15 minutes) plus the authorization code (10 minutes).
+const mcpAuthorizationRequestTTL = time.Hour
+
 func (srv *backendServer) setupRequiredIndex(ctx context.Context, backend storage.Backend) error {
 	reqCap := uint64(50000)
 	if err := backend.SetOptions(ctx, "type.googleapis.com/session.SessionBindingRequest", &databrokerpb.Options{
@@ -808,6 +812,12 @@ func (srv *backendServer) setupRequiredIndex(ctx context.Context, backend storag
 			"state_id",
 		},
 		Ttl: durationpb.New(15 * time.Minute),
+	}); err != nil {
+		return err
+	}
+
+	if err := backend.SetOptions(ctx, "type.googleapis.com/oauth21.AuthorizationRequest", &databrokerpb.Options{
+		Ttl: durationpb.New(mcpAuthorizationRequestTTL),
 	}); err != nil {
 		return err
 	}

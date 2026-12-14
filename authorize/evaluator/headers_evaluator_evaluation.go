@@ -21,6 +21,7 @@ import (
 
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/headertemplate"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
@@ -134,15 +135,33 @@ func (e *headersEvaluatorEvaluation) fillKubernetesHeaders(ctx context.Context) 
 		return
 	}
 
-	e.response.Headers.Add("Authorization", "Bearer "+token)
+	// Without a user to impersonate, Kubernetes would run the request as the
+	// service account itself, so no credentials are sent at all.
 	impersonateUser := e.getJWTPayloadEmail(ctx)
-	if impersonateUser != "" {
-		e.response.Headers.Add("Impersonate-User", impersonateUser)
+	if impersonateUser == "" {
+		e.response.HeadersToRemove = append(e.response.HeadersToRemove, httputil.HeaderAuthorization)
+		return
 	}
-	impersonateGroups := e.getJWTPayloadGroups(ctx)
-	if len(impersonateGroups) > 0 {
-		e.response.Headers.Add("Impersonate-Group", strings.Join(impersonateGroups, ","))
+
+	e.response.Headers.Add(httputil.HeaderAuthorization, "Bearer "+token)
+
+	// user and groups are passed as metadata rather than set directly as headers
+	// so that we can send multiple headers with the same name (when set directly
+	// they would be sent comma-joined, which kubernetes treats a single value)
+	groups := e.getJWTPayloadGroups(ctx)
+	groupValues := make([]*structpb.Value, len(groups))
+	for i, group := range groups {
+		groupValues[i] = structpb.NewStringValue(group)
 	}
+	e.setDynamicMetadata(envoyconfig.ImpersonateUserMetadataKey, structpb.NewStringValue(impersonateUser))
+	e.setDynamicMetadata(envoyconfig.ImpersonateGroupsMetadataKey, structpb.NewListValue(&structpb.ListValue{Values: groupValues}))
+}
+
+func (e *headersEvaluatorEvaluation) setDynamicMetadata(key string, value *structpb.Value) {
+	if e.response.DynamicMetadata == nil {
+		e.response.DynamicMetadata = make(map[string]*structpb.Value)
+	}
+	e.response.DynamicMetadata[key] = value
 }
 
 func (e *headersEvaluatorEvaluation) fillGoogleCloudServerlessHeaders(ctx context.Context) {

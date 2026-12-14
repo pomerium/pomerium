@@ -1,8 +1,10 @@
 # Container-based Pomerium MCP e2e suite.
 # testcontainers + real Keycloak + Playwright browser sign-in + the official MCP
-# TypeScript SDK client, against the official pomerium/pomerium container.
+# TypeScript SDK client, against a pomerium container built from the current source.
 
-.PHONY: help deps certs test test-headed test-debug clean
+.PHONY: help deps certs image test test-headed test-debug clean
+
+include ../image.mk
 
 CERTS_DIR := .certs
 SANS := "*.localhost.pomerium.io" localhost.pomerium.io localhost 127.0.0.1
@@ -15,6 +17,7 @@ help:
 	@echo "Pomerium MCP e2e targets:"
 	@echo "  make deps         - npm ci + install Playwright Chromium"
 	@echo "  make certs        - generate the mkcert wildcard leaf certificate"
+	@echo "  make image        - build the pomerium image from the current source"
 	@echo "  make test         - run the suite headless (boots & tears down containers)"
 	@echo "  make test-headed  - run with a visible browser"
 	@echo "  make test-debug   - run with the Playwright inspector"
@@ -30,13 +33,13 @@ certs:
 	@test -f $(CERTS_DIR)/pomerium.crt || \
 		mkcert -cert-file $(CERTS_DIR)/pomerium.crt -key-file $(CERTS_DIR)/pomerium.key $(SANS)
 
-test: certs
+test: certs image
 	$(NODE_CA) npx playwright test
 
-test-headed: certs
+test-headed: certs image
 	$(NODE_CA) npx playwright test --headed
 
-test-debug: certs
+test-debug: certs image
 	$(NODE_CA) npx playwright test --debug
 
 clean:

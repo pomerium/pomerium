@@ -20,6 +20,7 @@ import (
 	"github.com/tniswong/go.rfcx/rfc7231"
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/checkrequest"
 	"github.com/pomerium/pomerium/authorize/evaluator"
@@ -80,7 +81,7 @@ func (a *Authorize) handleResultAllowed(
 	request *evaluator.Request,
 	result *evaluator.Result,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
-	return a.okResponse(request, result.Headers, result.HeadersToRemove), nil
+	return a.okResponse(request, result), nil
 }
 
 func (a *Authorize) handleResultDenied(
@@ -128,13 +129,13 @@ func invalidClientCertReason(reasons criteria.Reasons) bool {
 		reasons.Has(criteria.ReasonInvalidClientCertificate)
 }
 
-func (a *Authorize) okResponse(request *evaluator.Request, headersToSet http.Header, headersToRemove []string) *envoy_service_auth_v3.CheckResponse {
+func (a *Authorize) okResponse(request *evaluator.Request, result *evaluator.Result) *envoy_service_auth_v3.CheckResponse {
 	resp := &envoy_service_auth_v3.CheckResponse{
 		Status: &status.Status{Code: int32(codes.OK), Message: "OK"},
 		HttpResponse: &envoy_service_auth_v3.CheckResponse_OkResponse{
 			OkResponse: &envoy_service_auth_v3.OkHttpResponse{
-				Headers:         toEnvoyHeaders(headersToSet),
-				HeadersToRemove: headersToRemove,
+				Headers:         toEnvoyHeaders(result.Headers),
+				HeadersToRemove: result.HeadersToRemove,
 			},
 		},
 	}
@@ -143,6 +144,13 @@ func (a *Authorize) okResponse(request *evaluator.Request, headersToSet http.Hea
 	if metadata := BuildRouteContextMetadata(request); metadata != nil {
 		resp.DynamicMetadata = metadata
 		log.Debug().Msg("authorize: set route context metadata for MCP route")
+	}
+
+	if len(result.DynamicMetadata) > 0 {
+		if resp.DynamicMetadata == nil {
+			resp.DynamicMetadata = &structpb.Struct{Fields: map[string]*structpb.Value{}}
+		}
+		maps.Copy(resp.DynamicMetadata.Fields, result.DynamicMetadata)
 	}
 
 	return resp
@@ -335,7 +343,7 @@ func (a *Authorize) requireWebAuthnResponse(
 	// If we're already on a webauthn route, return OK.
 	// https://github.com/pomerium/pomerium-console/issues/3210
 	if checkRequestURL.Path == endpoints.PathPomeriumWebAuthn || checkRequestURL.Path == endpoints.PathPomeriumDeviceEnrolled {
-		return a.okResponse(request, result.Headers, result.HeadersToRemove), nil
+		return a.okResponse(request, result), nil
 	}
 
 	if !ShouldRedirect(a.currentConfig.Load(), in, request) {
