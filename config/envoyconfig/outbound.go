@@ -77,6 +77,8 @@ func (b *Builder) buildOutboundRoutes() []*envoy_config_route_v3.Route {
 			Cluster: "pomerium-authorize",
 			Prefixes: []string{
 				"/envoy.service.auth.v3.Authorization/",
+				"/pomerium.extensions.ssh.StreamManagement/",
+				"/envoy.extensions.health_check.event_sinks.grpc.HealthCheckEventSink/",
 			},
 		},
 		{

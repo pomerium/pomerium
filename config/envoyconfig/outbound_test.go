@@ -30,6 +30,38 @@ func Test_buildOutboundRoutes(t *testing.T) {
 		},
 		{
 			"match": {
+				"prefix": "/pomerium.extensions.ssh.StreamManagement/",
+				"grpc": {}
+			},
+			"route": {
+				"cluster": "pomerium-authorize",
+				"autoHostRewrite": true,
+				"timeout": "0s",
+				"idleTimeout": "0s"
+			},
+			"decorator": {
+				"operation": "Outbound (grpc): pomerium-authorize /pomerium.extensions.ssh.StreamManagement/"
+			},
+			"name": "pomerium-authorize"
+		},
+		{
+			"match": {
+				"prefix": "/envoy.extensions.health_check.event_sinks.grpc.HealthCheckEventSink/",
+				"grpc": {}
+			},
+			"route": {
+					"cluster": "pomerium-authorize",
+					"autoHostRewrite": true,
+					"timeout": "0s",
+					"idleTimeout": "0s"
+			},
+			"decorator": {
+				"operation": "Outbound (grpc): pomerium-authorize /envoy.extensions.health_check.event_sinks.grpc.HealthCheckEventSink/"
+			},
+			"name": "pomerium-authorize"
+		},
+		{
+			"match": {
 				"grpc": {},
 				"prefix": "/databroker.CheckpointService/"
 			},
