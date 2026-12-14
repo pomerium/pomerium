@@ -599,9 +599,8 @@ func (s *SSHTestSuite) newClientConfigWithCallbacks(loginName string, route stri
 						callbacks.OnAccessRequest(s.T(), strings.TrimPrefix(instruction, "Request ID: "))
 					}
 					return []string{}, nil
-				} else {
-					return nil, fmt.Errorf("test bug: unexpected keyboard-interactive instruction: %s", instruction)
 				}
+				return nil, fmt.Errorf("test bug: unexpected keyboard-interactive instruction: %s", instruction)
 			}),
 		},
 		HostKeyCallback: gossh.FixedHostKey(newPublicKey(s.T(), s.ServerHostKey.Public())),
