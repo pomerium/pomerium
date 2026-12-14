@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -109,6 +110,10 @@ func (o *Options) GetAuthenticator(ctx context.Context, tracerProvider oteltrace
 	idp, err := o.GetIdentityProviderForID(idpID)
 	if err != nil {
 		return nil, err
+	}
+
+	if idp.Id != idpID {
+		return nil, fmt.Errorf("no IdP configuration found for the Idp ID : %s", idpID)
 	}
 
 	return identity.GetIdentityProvider(ctx, tracerProvider, idp, redirectURL,
