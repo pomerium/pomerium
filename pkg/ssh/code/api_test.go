@@ -166,14 +166,6 @@ func TestCodeRevoker(t *testing.T) {
 	err := revoker.RevokeCode(t.Context(), code.CodeID("c1"))
 	assert.NoError(t, err)
 
-	err = revoker.RevokeIdentityBinding(t.Context(), &session.Handle{}, code.BindingID("s1"))
-	assert.Error(t, err)
-	assert.Equal(t, codes.NotFound, status.Code(err))
-
-	err = revoker.RevokeSessionBinding(t.Context(), &session.Handle{}, code.BindingID("s1"))
-	assert.Error(t, err)
-	assert.Equal(t, codes.NotFound, status.Code(err))
-
 	records, err := revoker.RevokeSessionBindingBySession(t.Context(), "session-1")
 	assert.NoError(t, err)
 	assert.Equal(t, 0, len(records))
@@ -208,15 +200,6 @@ func TestCodeRevoker(t *testing.T) {
 
 	require.NoError(t, err)
 
-	mismatched := &session.Handle{UserId: "u2"}
-	err = revoker.RevokeIdentityBinding(t.Context(), mismatched, code.BindingID("s1"))
-	assert.Error(t, err)
-	assert.ErrorContains(t, err, "mismatched")
-
-	err = revoker.RevokeSessionBinding(t.Context(), mismatched, code.BindingID("s1"))
-	assert.Error(t, err)
-	assert.ErrorContains(t, err, "mismatched")
-
 	resp, err := client.Get(t.Context(), &databrokerpb.GetRequest{
 		Type: grpcutil.GetTypeURL(sbr),
 		Id:   "c1",
@@ -244,11 +227,10 @@ func TestCodeRevoker(t *testing.T) {
 	err = revoker.RevokeCode(t.Context(), code.CodeID("c1"))
 	assert.NoError(t, err)
 
-	owner := &session.Handle{UserId: "u1"}
-	err = revoker.RevokeIdentityBinding(t.Context(), owner, code.BindingID("s1"))
+	err = revoker.RevokeIdentityBinding(t.Context(), code.BindingID("s1"))
 	assert.NoError(t, err)
 
-	err = revoker.RevokeSessionBinding(t.Context(), owner, code.BindingID("s1"))
+	err = revoker.RevokeSessionBinding(t.Context(), code.BindingID("s1"))
 	assert.NoError(t, err)
 
 	resp, err = client.Get(t.Context(), &databrokerpb.GetRequest{

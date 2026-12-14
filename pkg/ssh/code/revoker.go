@@ -8,7 +8,6 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
@@ -29,45 +28,14 @@ func (r *revoker) RevokeCode(ctx context.Context, codeID CodeID) error {
 	return err
 }
 
-func (r *revoker) RevokeIdentityBinding(ctx context.Context, h *session.Handle, bindingID BindingID) error {
-	rec, err := r.clientB.GetDataBrokerServiceClient().Get(ctx, &databroker.GetRequest{
-		Type: "type.googleapis.com/session.IdentityBinding",
-		Id:   string(bindingID),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to fetch identity binding : %w", err)
-	}
-	ib := session.IdentityBinding{}
-	if err := rec.GetRecord().GetData().UnmarshalTo(&ib); err != nil {
-		return fmt.Errorf("incompatible identity binding data : %w", err)
-	}
-
-	if ib.UserId != h.UserId {
-		return fmt.Errorf("mismatched user on identity binding and session handle : %s vs %s", ib.UserId, h.UserId)
-	}
-
+func (r *revoker) RevokeIdentityBinding(ctx context.Context, bindingID BindingID) error {
 	if _, err := storage.DeleteDataBrokerRecord(ctx, r.clientB.GetDataBrokerServiceClient(), "type.googleapis.com/session.IdentityBinding", string(bindingID)); err != nil {
 		return fmt.Errorf("deleting identity binding : %w", err)
 	}
 	return nil
 }
 
-func (r *revoker) RevokeSessionBinding(ctx context.Context, h *session.Handle, bindingID BindingID) error {
-	rec, err := r.clientB.GetDataBrokerServiceClient().Get(ctx, &databroker.GetRequest{
-		Id:   string(bindingID),
-		Type: "type.googleapis.com/session.SessionBinding",
-	})
-	if err != nil {
-		return fmt.Errorf("failed to fetch session binding : %w", err)
-	}
-	sb := session.SessionBinding{}
-	if err := rec.GetRecord().GetData().UnmarshalTo(&sb); err != nil {
-		return fmt.Errorf("incompatible session binding data : %w", err)
-	}
-
-	if sb.UserId != h.UserId {
-		return fmt.Errorf("mismatched user on session binding and session handle : %s vs %s", sb.UserId, h.UserId)
-	}
+func (r *revoker) RevokeSessionBinding(ctx context.Context, bindingID BindingID) error {
 	if _, err := storage.DeleteDataBrokerRecord(ctx, r.clientB.GetDataBrokerServiceClient(), "type.googleapis.com/session.SessionBinding", string(bindingID)); err != nil {
 		return err
 	}

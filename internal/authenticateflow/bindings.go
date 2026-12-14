@@ -37,7 +37,7 @@ type BindingManager interface {
 	// DeleteUpstreamIDPSessions deletes all associated idpSessions with the same upstream IDP session.
 	// If we can't determine which upstream IDPSession it is associated with, we delete all IDPSessions for this user.
 	DeleteUpstreamIDPSessions(ctx context.Context, h *session.Handle) (IDPSessionRevocation, error)
-	RevokeBinding(ctx context.Context, h *session.Handle, id BindingID) error
+	RevokeBinding(ctx context.Context, id BindingID) error
 	GetIDPSessions(ctx context.Context, h *session.Handle) ([]handlers.IDPSessionData, string, error)
 	GetBindings(ctx context.Context, h *session.Handle) ([]handlers.SessionBindingDataV2, error)
 }
@@ -211,14 +211,14 @@ func (b *bindingManager) GetIDPSessions(ctx context.Context, h *session.Handle) 
 	return ret, currentIDPSessionID, nil
 }
 
-func (b *bindingManager) RevokeBinding(ctx context.Context, h *session.Handle, bindingID BindingID) error {
+func (b *bindingManager) RevokeBinding(ctx context.Context, bindingID BindingID) error {
 	id := bindingID.BindingID
 	protocol := bindingID.Protocol
 	userID := bindingID.UserID
 	log.Ctx(ctx).Debug().Str("binding-id", id).Str("protocol", protocol).Msg("revoking binding")
 
 	if bindingID.Protocol == session.ProtocolSSH {
-		if err := b.codeRevoker.RevokeSessionBinding(ctx, h, code.BindingID(id)); err != nil {
+		if err := b.codeRevoker.RevokeSessionBinding(ctx, code.BindingID(id)); err != nil {
 			return errRevoke
 		}
 		return nil

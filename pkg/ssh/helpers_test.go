@@ -266,7 +266,7 @@ func (f *fakeIssuer) RevokeCode(context.Context, code.CodeID) error {
 	return fmt.Errorf("not implemented")
 }
 
-func (f *fakeIssuer) RevokeSessionBinding(context.Context, *session.Handle, code.BindingID) error {
+func (f *fakeIssuer) RevokeSessionBinding(context.Context, code.BindingID) error {
 	return fmt.Errorf("not implemented")
 }
 
@@ -274,6 +274,6 @@ func (f *fakeIssuer) RevokeSessionBindingBySession(context.Context, string) ([]*
 	return nil, fmt.Errorf("not implemented")
 }
 
-func (f *fakeIssuer) RevokeIdentityBinding(context.Context, *session.Handle, code.BindingID) error {
+func (f *fakeIssuer) RevokeIdentityBinding(context.Context, code.BindingID) error {
 	return fmt.Errorf("not implemented")
 }

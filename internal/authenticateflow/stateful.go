@@ -481,24 +481,24 @@ func (s *Stateful) redirectToSessionBindingInfo(w http.ResponseWriter, r *http.R
 	httputil.Redirect(w, r, redirectTo, http.StatusFound)
 }
 
-func (s *Stateful) RevokeSessionBinding(w http.ResponseWriter, r *http.Request, h *session.Handle) error {
+func (s *Stateful) RevokeSessionBinding(w http.ResponseWriter, r *http.Request, _ *session.Handle) error {
 	if err := r.ParseForm(); err != nil {
 		return err
 	}
 	sessionID := r.Form.Get("sessionBindingID")
-	if err := s.codeRevoker.RevokeSessionBinding(r.Context(), h, code.BindingID(sessionID)); err != nil {
+	if err := s.codeRevoker.RevokeSessionBinding(r.Context(), code.BindingID(sessionID)); err != nil {
 		return httputil.NewError(http.StatusInternalServerError, fmt.Errorf("failed to revoke session"))
 	}
 	s.redirectToSessionBindingInfo(w, r)
 	return nil
 }
 
-func (s *Stateful) RevokeIdentityBinding(w http.ResponseWriter, r *http.Request, h *session.Handle) error {
+func (s *Stateful) RevokeIdentityBinding(w http.ResponseWriter, r *http.Request, _ *session.Handle) error {
 	if err := r.ParseForm(); err != nil {
 		return err
 	}
 	sessionID := r.Form.Get("sessionBindingID")
-	if err := s.codeRevoker.RevokeIdentityBinding(r.Context(), h, code.BindingID(sessionID)); err != nil {
+	if err := s.codeRevoker.RevokeIdentityBinding(r.Context(), code.BindingID(sessionID)); err != nil {
 		return httputil.NewError(http.StatusInternalServerError, fmt.Errorf("failed to revoke session"))
 	}
 	s.redirectToSessionBindingInfo(w, r)

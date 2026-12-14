@@ -153,26 +153,13 @@ func TestBindingManager(t *testing.T) {
 			client := dtestutil.NewTestDatabroker(t)
 			put(t, client, sshSessionBinding("b1", &session.SessionBinding{UserId: "u1"}))
 
-			err := NewBindingManager(client).RevokeBinding(t.Context(), &session.Handle{Id: "s1", UserId: "u1"}, BindingID{
+			err := NewBindingManager(client).RevokeBinding(t.Context(), BindingID{
 				Protocol:  session.ProtocolSSH,
 				UserID:    "u1",
 				BindingID: "b1",
 			})
 			require.NoError(t, err)
 			assertBindingRecordDeleted(t, client, new(session.SessionBinding), "b1")
-		})
-
-		t.Run("SSH wrong user", func(t *testing.T) {
-			client := dtestutil.NewTestDatabroker(t)
-			put(t, client, sshSessionBinding("b1", &session.SessionBinding{UserId: "u1"}))
-
-			err := NewBindingManager(client).RevokeBinding(t.Context(), &session.Handle{Id: "s2", UserId: "u2"}, BindingID{
-				Protocol:  session.ProtocolSSH,
-				UserID:    "u2",
-				BindingID: "b1",
-			})
-			assertHTTPStatusFromErr(t, err, http.StatusInternalServerError)
-			assertBindingRecordExists(t, client, new(session.SessionBinding), "b1")
 		})
 
 		for _, tc := range []struct {
@@ -205,7 +192,7 @@ func TestBindingManager(t *testing.T) {
 				binding := idpsession.NewBinding("idp1", "u1", tc.protocol, &session.Session{Id: "b1"}, nil)
 				put(t, client, databroker.NewRecord(binding))
 
-				err := NewBindingManager(client).RevokeBinding(t.Context(), &session.Handle{Id: "s1", UserId: tc.request.UserID}, tc.request)
+				err := NewBindingManager(client).RevokeBinding(t.Context(), tc.request)
 				if tc.wantStatus == http.StatusOK {
 					require.NoError(t, err)
 					assertBindingRecordDeleted(t, client, new(idpsession.Binding), "b1")
@@ -234,7 +221,7 @@ func TestBindingManager(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				client := dtestutil.NewTestDatabroker(t)
 
-				err := NewBindingManager(client).RevokeBinding(t.Context(), &session.Handle{Id: "s1", UserId: tc.request.UserID}, tc.request)
+				err := NewBindingManager(client).RevokeBinding(t.Context(), tc.request)
 				assertHTTPStatusFromErr(t, err, tc.wantStatus)
 			})
 		}
