@@ -47,6 +47,50 @@ allow:
 		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
+	t.Run("quoted literal good", func(t *testing.T) {
+		res, err := evaluate(t, `
+allow:
+  and:
+    - domain:
+        is: example.com
+`,
+			[]*databroker.Record{
+				makeRecord(&session.Session{
+					Id:     "SESSION_ID",
+					UserId: "USER_ID",
+				}),
+				makeRecord(&user.User{
+					Id:    "USER_ID",
+					Email: `"test@test"@example.com`,
+				}),
+			},
+			Input{Session: InputSession{ID: "SESSION_ID"}})
+		require.NoError(t, err)
+		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{}}, res["deny"])
+	})
+	t.Run("quoted literal bad", func(t *testing.T) {
+		res, err := evaluate(t, `
+allow:
+  and:
+    - domain:
+        is: example.com
+`,
+			[]*databroker.Record{
+				makeRecord(&session.Session{
+					Id:     "SESSION_ID",
+					UserId: "USER_ID",
+				}),
+				makeRecord(&user.User{
+					Id:    "USER_ID",
+					Email: `"test@example.com"@example.test`,
+				}),
+			},
+			Input{Session: InputSession{ID: "SESSION_ID"}})
+		require.NoError(t, err)
+		require.Equal(t, A{false, A{ReasonDomainUnauthorized}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{}}, res["deny"])
+	})
 	t.Run("by impersonate email", func(t *testing.T) {
 		res, err := evaluate(t, `
 allow:
