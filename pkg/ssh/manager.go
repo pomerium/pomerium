@@ -31,6 +31,7 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/grpc/idpsession"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/ssh/cli"
@@ -233,7 +234,7 @@ func (sm *StreamManager) deleteAllRecordsBinding(ctx context.Context) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for sessionBindingID := range sm.bindingStreams {
-		sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "databroker sync reset")
+		sm.onSessionBindingDeleted(ctx, sessionBindingID, "databroker sync reset")
 	}
 }
 
@@ -260,7 +261,7 @@ func (sm *StreamManager) processFailoverBinding(ctx context.Context, restoredRec
 		Msg("ssh stream manager: processing syncer failover for session binding records")
 	for sessionBindingID := range sm.bindingStreams {
 		if _, ok := restoredRecordIDs[sessionBindingID]; !ok {
-			sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "session binding record gone after databroker sync reset")
+			sm.onSessionBindingDeleted(ctx, sessionBindingID, "session binding record gone after databroker sync reset")
 		}
 	}
 }
@@ -297,13 +298,13 @@ func (sm *StreamManager) updateRecordsBinding(ctx context.Context, _ uint64, rec
 		if record.DeletedAt == nil {
 			continue
 		}
-		var sb session.SessionBinding
+		var sb idpsession.Binding
 		if err := record.Data.UnmarshalTo(&sb); err != nil {
 			log.Ctx(ctx).Err(err).Msg("invalid session binding object, ignoring")
 			continue
 		}
 		// Session binding was deleted; terminate all of its associated streams
-		sm.onSessionBindingDeleted(ctx, record.Id, sb.SessionId, "session binding revoked")
+		sm.onSessionBindingDeleted(ctx, record.Id, "session binding revoked")
 	}
 }
 
@@ -319,18 +320,18 @@ func (sm *StreamManager) onSessionDeleted(ctx context.Context, sessionID string,
 	}
 }
 
-func (sm *StreamManager) onSessionBindingDeleted(ctx context.Context, sessionBindingID string, sessionID string, reason string) {
-	// If the session binding was for a stream that is still in the auth flow and
+func (sm *StreamManager) onSessionBindingDeleted(ctx context.Context, id string, reason string) {
+	// If the session binding was for a stream that has completed the auth flow but is
 	// waiting on an access request approval, it will have a session binding but
 	// will not be authorized yet. Streams are not tracked in sessionStreams and
 	// bindingStreams until they are fully authorized.
-	if sessionID != "" {
-		sm.accessRequestMgr.OnSessionRevoked(ctx, sessionID)
+	if id != "" {
+		sm.accessRequestMgr.OnSessionRevoked(ctx, id)
 	}
 
-	for streamID := range sm.bindingStreams[sessionBindingID] {
+	for streamID := range sm.bindingStreams[id] {
 		log.Ctx(ctx).Debug().
-			Str("session-binding-id", sessionBindingID).
+			Str("session-binding-id", id).
 			Uint64("stream-id", streamID).
 			Msgf("terminating stream: %s", reason)
 		sm.terminateStreamLocked(streamID)
@@ -459,7 +460,7 @@ func (sm *StreamManager) Run(ctx context.Context) error {
 			eCtx,
 			"ssh-auth-session-binding-sync",
 			sm.bindingSyncer,
-			databrokerutil.WithTypeURL(protoutil.GetTypeURLFor[session.SessionBinding]()),
+			databrokerutil.WithTypeURL("type.googleapis.com/idpsession.Binding"),
 		)
 		return syncer.Run(eCtx)
 	})
