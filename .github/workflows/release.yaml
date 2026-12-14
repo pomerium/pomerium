@@ -18,6 +18,7 @@ jobs:
   goreleaser:
     permissions:
       contents: write
+      id-token: write
       issues: read
       pull-requests: read
     runs-on: ubuntu-22.04
@@ -54,7 +55,7 @@ jobs:
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           project_id: ${{ secrets.GCP_PRODUCTION_PROJECT_ID }}
-          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: projects/95775604221/locations/global/workloadIdentityPools/github-actions/providers/github
 
       - name: gcloud sdk
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
