@@ -29,6 +29,7 @@ type AccessRequestReply struct {
 }
 
 type inflightAccessRequest struct {
+	params   *session.StreamAccessRequestParams
 	createdC chan struct{}
 	reply    chan AccessRequestReply
 	replied  bool
@@ -171,14 +172,89 @@ func (c *accessRequestCache) Size() int {
 	return len(c.requests)
 }
 
+type localWaitingStreams struct {
+	mu                    sync.Mutex
+	requestsByID          map[string]*inflightAccessRequest
+	requestIDsBySessionID map[string]map[string]struct{}
+}
+
+func newLocalWaitingStreams() *localWaitingStreams {
+	return &localWaitingStreams{
+		requestsByID:          map[string]*inflightAccessRequest{},
+		requestIDsBySessionID: map[string]map[string]struct{}{},
+	}
+}
+
+func (l *localWaitingStreams) Add(requestID string, req *inflightAccessRequest) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, exists := l.requestsByID[requestID]; exists {
+		return false
+	}
+	l.requestsByID[requestID] = req
+	if requestIDs, ok := l.requestIDsBySessionID[req.params.SessionId]; ok {
+		requestIDs[requestID] = struct{}{}
+	} else {
+		l.requestIDsBySessionID[req.params.SessionId] = map[string]struct{}{requestID: {}}
+	}
+	return true
+}
+
+func (l *localWaitingStreams) Delete(requestID string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	req, ok := l.requestsByID[requestID]
+	if !ok {
+		panic("bug: request id does not exist: " + requestID)
+	}
+	delete(l.requestIDsBySessionID[req.params.SessionId], requestID)
+	if len(l.requestIDsBySessionID[req.params.SessionId]) == 0 {
+		delete(l.requestIDsBySessionID, req.params.SessionId)
+	}
+	delete(l.requestsByID, requestID)
+}
+
+func (l *localWaitingStreams) TryLock(requestID string, cb func(req *inflightAccessRequest)) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if req, ok := l.requestsByID[requestID]; ok {
+		cb(req)
+		return true
+	}
+	return false
+}
+
+func (l *localWaitingStreams) RangeBySessionID(sessionID string, cb func(requestID string, req *inflightAccessRequest) bool) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	foundAny := false
+	for requestID := range l.requestIDsBySessionID[sessionID] {
+		if req, ok := l.requestsByID[requestID]; ok {
+			foundAny = true
+			if !cb(requestID, req) {
+				break
+			}
+		}
+	}
+	return foundAny
+}
+
+func (l *localWaitingStreams) Range(cb func(id string, req *inflightAccessRequest) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for id, req := range l.requestsByID {
+		if !cb(id, req) {
+			break
+		}
+	}
+}
+
 type StreamAccessRequestManager struct {
 	client databroker.ClientGetter
 	done   chan struct{}
 
-	requestCache *accessRequestCache
-
-	localWaitingStreamsMu sync.Mutex
-	localWaitingStreams   map[string]*inflightAccessRequest
+	requestCache        *accessRequestCache
+	localWaitingStreams *localWaitingStreams
 
 	startTime          time.Time
 	waitForInitialSync chan struct{}
@@ -186,18 +262,21 @@ type StreamAccessRequestManager struct {
 
 var streamAccessRequestTypeURL = protoutil.GetTypeURL(&session.StreamAccessRequest{})
 
-func NewStreamAccessRequestManager(ctx context.Context, client databroker.ClientGetter) *StreamAccessRequestManager {
+func NewStreamAccessRequestManager(client databroker.ClientGetter) *StreamAccessRequestManager {
 	m := &StreamAccessRequestManager{
 		client:              client,
-		localWaitingStreams: map[string]*inflightAccessRequest{},
 		done:                make(chan struct{}),
 		startTime:           time.Now(),
 		requestCache:        newAccessRequestCache(),
+		localWaitingStreams: newLocalWaitingStreams(),
 		waitForInitialSync:  make(chan struct{}),
 	}
+	return m
+}
 
+func (m *StreamAccessRequestManager) Run(ctx context.Context) error {
+	defer close(m.done)
 	eg, ctxca := errgroup.WithContext(ctx)
-
 	eg.Go(func() error {
 		syncer := NewFailoverTolerantSyncer(
 			ctxca,
@@ -207,12 +286,9 @@ func NewStreamAccessRequestManager(ctx context.Context, client databroker.Client
 		)
 		return syncer.Run(ctxca)
 	})
-	go func() {
-		defer close(m.done)
-		err := eg.Wait()
-		log.Ctx(ctx).Debug().Err(err).Msg("stream access request syncer exited")
-	}()
-	return m
+	err := eg.Wait()
+	log.Ctx(ctx).Debug().Err(err).Msg("stream access request syncer exited")
+	return err
 }
 
 func (m *StreamAccessRequestManager) DoRequest(streamCtx context.Context, timeout time.Duration, params *session.StreamAccessRequestParams) (returnedReply AccessRequestReply, returnedErr error) {
@@ -244,24 +320,17 @@ func (m *StreamAccessRequestManager) DoRequest(streamCtx context.Context, timeou
 	if _, active, seenBefore := m.requestCache.Get(recordID); active || seenBefore {
 		return AccessRequestReply{}, status.Errorf(codes.Internal, "duplicate access request for stream %d", streamID)
 	}
-
-	m.localWaitingStreamsMu.Lock()
-
-	if _, ok := m.localWaitingStreams[recordID]; ok {
-		// this should never happen
-		m.localWaitingStreamsMu.Unlock()
-		return AccessRequestReply{}, status.Errorf(codes.Internal, "duplicate access request for stream %d", streamID)
-	}
-
 	createdC := make(chan struct{}, 1)
 	replyC := make(chan AccessRequestReply, 1)
 
-	m.localWaitingStreams[recordID] = &inflightAccessRequest{
+	if !m.localWaitingStreams.Add(recordID, &inflightAccessRequest{
+		params:   params,
 		createdC: createdC,
 		reply:    replyC,
+	}) {
+		// this should never happen
+		return AccessRequestReply{}, status.Errorf(codes.Internal, "duplicate access request for stream %d", streamID)
 	}
-
-	m.localWaitingStreamsMu.Unlock()
 
 	lg.Debug().Msg("creating new access request")
 	_, putReqErr := m.client.GetDataBrokerServiceClient().Put(streamCtxWithDeadline, &databroker.PutRequest{
@@ -286,9 +355,7 @@ func (m *StreamAccessRequestManager) DoRequest(streamCtx context.Context, timeou
 			// defer below is important. The stream should be removed from
 			// m.localWaitingStreams before the record is deleted, to avoid confusing
 			// log messages
-			m.localWaitingStreamsMu.Lock()
-			delete(m.localWaitingStreams, recordID)
-			m.localWaitingStreamsMu.Unlock()
+			m.localWaitingStreams.Delete(recordID)
 
 			lg.Err(putReqErr).Msg("error creating StreamAccessRequest record")
 			return AccessRequestReply{}, status.Errorf(codes.Internal, "error creating access request")
@@ -300,10 +367,8 @@ func (m *StreamAccessRequestManager) DoRequest(streamCtx context.Context, timeou
 	}
 
 	defer func() {
-		m.localWaitingStreamsMu.Lock()
 		lg.Trace().Err(returnedErr).Msg("clearing local stream")
-		delete(m.localWaitingStreams, recordID)
-		m.localWaitingStreamsMu.Unlock()
+		m.localWaitingStreams.Delete(recordID)
 
 		lg.Trace().Msg("deleting request databroker record")
 		_, err := storage.DeleteDataBrokerRecord(
@@ -367,16 +432,28 @@ func (m *StreamAccessRequestManager) DeleteAllRecords(ctx context.Context) {
 	deleted := m.requestCache.DeleteAllExcept(nil)
 	for id, req := range deleted {
 		if req.Local {
-			m.localWaitingStreamsMu.Lock()
-			if req, ok := m.localWaitingStreams[id]; ok {
+			m.localWaitingStreams.TryLock(id, func(req *inflightAccessRequest) {
 				log.Ctx(ctx).Warn().
 					Str("request-id", id).
 					Msg("stream access request denied: local state was reset")
 				req.Cancel()
-			}
-			m.localWaitingStreamsMu.Unlock()
+			})
 		}
 	}
+}
+
+// Called by the stream manager when any session has been revoked, to check if
+// that session belongs to a stream which is currently waiting on an access
+// request.
+func (m *StreamAccessRequestManager) OnSessionRevoked(ctx context.Context, sessionID string) {
+	m.localWaitingStreams.RangeBySessionID(sessionID, func(requestID string, req *inflightAccessRequest) bool {
+		log.Ctx(ctx).Warn().
+			Str("request-id", requestID).
+			Str("session-id", sessionID).
+			Msg("stream access request denied: session was revoked")
+		req.Deny(nil)
+		return true
+	})
 }
 
 // OnInitialSyncDone implements [FailoverTolerantSyncerHandler].
@@ -386,9 +463,6 @@ func (m *StreamAccessRequestManager) OnInitialSyncDone() {
 
 // ProcessFailover implements [FailoverTolerantSyncerHandler].
 func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restoredRecordIDs map[string]struct{}) {
-	m.localWaitingStreamsMu.Lock()
-	defer m.localWaitingStreamsMu.Unlock()
-
 	lost := m.requestCache.DeleteAllExcept(restoredRecordIDs)
 
 	if ev := log.Ctx(ctx).Debug(); ev.Enabled() {
@@ -398,7 +472,7 @@ func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restor
 			Msg("processing failover")
 	}
 
-	for id, req := range m.localWaitingStreams {
+	m.localWaitingStreams.Range(func(id string, req *inflightAccessRequest) bool {
 		if _, wasDeleted := lost[id]; wasDeleted {
 			// request was previously synced, but then lost
 			log.Ctx(ctx).Warn().
@@ -415,7 +489,8 @@ func (m *StreamAccessRequestManager) ProcessFailover(ctx context.Context, restor
 			// TODO attempt to recreate it?
 			req.Cancel()
 		}
-	}
+		return true
+	})
 }
 
 // GetDataBrokerServiceClient implements [databrokerutil.SyncerHandler].
@@ -446,14 +521,12 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 			// since the record could have a long configured TTL
 			if cached, active, seenBefore := m.requestCache.Get(record.Id); active {
 				if cached.Local {
-					m.localWaitingStreamsMu.Lock()
-					if req, ok := m.localWaitingStreams[record.Id]; ok {
+					if !m.localWaitingStreams.TryLock(record.Id, func(req *inflightAccessRequest) {
 						lg.Warn().Msg("stream access request denied: record deleted while the stream is still active")
 						req.Cancel()
-					} else {
+					}) {
 						lg.Trace().Msg("stream access request record deleted for exited local stream")
 					}
-					m.localWaitingStreamsMu.Unlock()
 				} else {
 					lg.Trace().Msg("observed stream access request record deleted for non-local stream")
 				}
@@ -485,13 +558,11 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 			m.requestCache.Update(record.Id, &req)
 
 			if cached.Local {
-				m.localWaitingStreamsMu.Lock()
-
 				switch req.State {
 				case session.StreamAccessRequest_APPROVED, session.StreamAccessRequest_DENIED:
 					// the request is approved or denied. check if the stream for this request is
 					// still waiting
-					if stream, ok := m.localWaitingStreams[record.Id]; ok {
+					if !m.localWaitingStreams.TryLock(record.Id, func(stream *inflightAccessRequest) {
 						if req.State == session.StreamAccessRequest_APPROVED {
 							// Check if the request is expired or if it was modified after the expiration time
 							if exp := req.ExpiresAt.AsTime(); exp.Before(time.Now()) || record.ModifiedAt.AsTime().After(exp) {
@@ -514,7 +585,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 								lg.Debug().Any("metadata", req.Metadata).Msg("ssh: stream access request was already resolved, nothing to do")
 							}
 						}
-					} else {
+					}) {
 						lg.Debug().Any("metadata", req.Metadata).Msg("ssh: received access request update for stream that has already exited")
 					}
 				case session.StreamAccessRequest_PENDING:
@@ -522,48 +593,44 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 				default:
 					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring StreamAccessRequest record with unknown state")
 				}
-
-				m.localWaitingStreamsMu.Unlock()
 			} else {
 				lg.Trace().Str("request-id", record.Id).Msg("ssh: observed access request update for non-local stream")
 			}
 		} else {
 			// new record
 			if req.State == session.StreamAccessRequest_PENDING {
-				m.localWaitingStreamsMu.Lock()
-
-				if stream, ok := m.localWaitingStreams[record.Id]; ok {
+				found := m.localWaitingStreams.TryLock(record.Id, func(stream *inflightAccessRequest) {
 					// the record is for a local stream
 					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("received new pending stream access request")
 					m.requestCache.Add(record.Id, &req, true)
 					stream.NotifyCreated()
-				} else if !seenBefore {
-					// the record is for a nonlocal stream
-					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("tracking new non-local access request")
-					m.requestCache.Add(record.Id, &req, false)
-				} else {
-					// the record is for a recently canceled local stream
-					log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring access request from canceled local stream")
-					_, err := storage.DeleteDataBrokerRecord(
-						context.Background(),
-						m.GetDataBrokerServiceClient(),
-						streamAccessRequestTypeURL,
-						record.Id,
-					)
-					if err != nil {
-						lg.Err(err).Msg("error deleting StreamAccessRequest databroker record; " +
-							"this record may still exist and will not be deleted automatically until it expires")
+				})
+				if !found {
+					if !seenBefore {
+						// the record is for a nonlocal stream
+						log.Ctx(ctx).Debug().Str("id", record.Id).Msg("tracking new non-local access request")
+						m.requestCache.Add(record.Id, &req, false)
+					} else {
+						// the record is for a recently canceled local stream
+						log.Ctx(ctx).Debug().Str("id", record.Id).Msg("ignoring access request from canceled local stream")
+						_, err := storage.DeleteDataBrokerRecord(
+							context.Background(),
+							m.GetDataBrokerServiceClient(),
+							streamAccessRequestTypeURL,
+							record.Id,
+						)
+						if err != nil {
+							lg.Err(err).Msg("error deleting StreamAccessRequest databroker record; " +
+								"this record may still exist and will not be deleted automatically until it expires")
+						}
 					}
 				}
-
-				m.localWaitingStreamsMu.Unlock()
 			} else {
 				log.Ctx(ctx).Debug().
 					Str("id", record.Id).
 					Str("state", req.State.String()).
 					Msg("received a new StreamAccessRequest record with non-pending state")
-				m.localWaitingStreamsMu.Lock()
-				if stream, ok := m.localWaitingStreams[record.Id]; ok {
+				m.localWaitingStreams.TryLock(record.Id, func(stream *inflightAccessRequest) {
 					// If we lost record updates between the time the record was created
 					// and now, then cancel the request regardless of the current state.
 					// The request must be initially observed in the Pending state before
@@ -576,8 +643,7 @@ func (m *StreamAccessRequestManager) UpdateRecords(ctx context.Context, serverVe
 						Str("id", record.Id).
 						Msg("canceling stream access request due to internal data loss or duplicate request ID")
 					stream.Cancel()
-				}
-				m.localWaitingStreamsMu.Unlock()
+				})
 			}
 		}
 	}

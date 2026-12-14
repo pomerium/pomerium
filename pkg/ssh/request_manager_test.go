@@ -262,14 +262,26 @@ func newRequestParams(streamID uint64) *session.StreamAccessRequestParams {
 	}
 }
 
+func runAccessRequestManager(t *testing.T, mgr *ssh.StreamAccessRequestManager) {
+	runAccessRequestManagerCtx(t.Context(), t, mgr)
+}
+
+func runAccessRequestManagerCtx(ctx context.Context, t *testing.T, mgr *ssh.StreamAccessRequestManager) {
+	go func() {
+		done := make(chan struct{})
+		defer close(done)
+		t.Cleanup(func() { <-done })
+		_ = mgr.Run(ctx)
+	}()
+}
+
 func TestRequestManager(t *testing.T) {
 	t.Parallel()
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	t.Run("approve request", func(t *testing.T) {
 		replyC := make(chan ssh.AccessRequestReply, 1)
@@ -333,9 +345,8 @@ func TestRequestManager_MultiInstance(t *testing.T) {
 
 	for i := range n {
 		go func() {
-			ctx, ca := context.WithCancel(t.Context())
-			defer ca()
-			mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+			mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+			runAccessRequestManager(t, mgr)
 
 			streamCtx, streamCa := context.WithCancel(t.Context())
 			defer streamCa()
@@ -381,9 +392,8 @@ func TestRequestManager_ConcurrentApprovalOrDenial(t *testing.T) {
 	t.Parallel()
 
 	client, clientGetter := initDatabrokerServer(t)
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	n := 100 // must be even
 
@@ -395,7 +405,7 @@ func TestRequestManager_ConcurrentApprovalOrDenial(t *testing.T) {
 	for i := range n {
 		go func() {
 			defer close(replies[i])
-			streamCtx, streamCa := context.WithCancel(ctx)
+			streamCtx, streamCa := context.WithCancel(t.Context())
 			defer streamCa()
 			reply, err := mgr.DoRequest(streamCtx, 10*time.Second, newRequestParams(uint64(i)))
 			assert.NoError(t, err)
@@ -466,7 +476,8 @@ func TestRequestManager_ShutdownCancel(t *testing.T) {
 
 	ctx, ca := context.WithCancel(t.Context())
 
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManagerCtx(ctx, t, mgr)
 
 	errC := make(chan error, 1)
 	go func() {
@@ -495,10 +506,8 @@ func TestRequestManager_RecordExpires(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
 	go func() {
@@ -555,10 +564,9 @@ func TestRequestManager_StaleRecords(t *testing.T) {
 	waitForRequestCreated(t, client, 1234)
 	waitForRequestCreated(t, client, 2345)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
 	waitForRequestDeleted(t, client, 1234)
 	waitForRequestDeleted(t, client, 2345)
 	_ = mgr
@@ -569,10 +577,8 @@ func TestRequestManager_RequestRecordsDeleted(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 1)
 	go func() {
@@ -607,10 +613,8 @@ func TestRequestManager_StreamCanceled(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	streamCtx, streamCa := context.WithCancel(t.Context())
 
@@ -639,10 +643,8 @@ func TestRequestManager_DatabrokerClear(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	replyC1 := make(chan ssh.AccessRequestReply, 1)
 	go func() {
@@ -667,7 +669,7 @@ func TestRequestManager_DatabrokerClear(t *testing.T) {
 	waitForRequestCreated(t, client, 1)
 	waitForRequestCreated(t, client, 2)
 
-	_, err := client.Clear(ctx, &emptypb.Empty{})
+	_, err := client.Clear(t.Context(), &emptypb.Empty{})
 	require.NoError(t, err)
 
 	select {
@@ -690,10 +692,8 @@ func TestRequestManager_IgnoreInvalidRecords(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	_, err := client.Put(t.Context(), &databrokerpb.PutRequest{
 		Records: []*databrokerpb.Record{
@@ -779,7 +779,8 @@ func TestRequestManager_DatabrokerPutError(t *testing.T) {
 	t.Parallel()
 
 	_, clientGetter := initDatabrokerServer(t, &srvDatabrokerPutError{})
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
 	go func() {
@@ -811,7 +812,8 @@ var _ databrokerpb.DataBrokerServiceServer = (*srvDatabrokerInitialSyncError)(ni
 func TestRequestManager_DatabrokerInitialSyncError(t *testing.T) {
 	t.Parallel()
 	_, clientGetter := initDatabrokerServer(t, &srvDatabrokerInitialSyncError{})
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 	_, err := mgr.DoRequest(t.Context(), 100*time.Millisecond, newRequestParams(1))
 	assert.ErrorIs(t, err, status.Errorf(codes.Unavailable, "timed out waiting for databroker sync"))
 }
@@ -834,7 +836,8 @@ func TestRequestManager_DatabrokerDeleteError(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t, &srvDatabrokerDeleteError{
 		DataBrokerServiceServer: databroker.NewBackendServer(noop.NewTracerProvider()),
 	})
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 	replyC := make(chan ssh.AccessRequestReply, 1)
 	go func() {
 		defer close(replyC)
@@ -880,7 +883,8 @@ func TestRequestManager_ShutdownBeforeNewRecordSynced(t *testing.T) {
 		DataBrokerServiceServer: databroker.NewBackendServer(noop.NewTracerProvider()),
 		onRecordCreated:         ca,
 	})
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManagerCtx(ctx, t, mgr)
 
 	errC := make(chan error, 1)
 	go func() {
@@ -930,9 +934,6 @@ var _ databrokerpb.DataBrokerServiceServer = (*srvStreamShutdownBeforeNewRecordS
 func TestRequestManager_StreamShutdownBeforeNewRecordSynced(t *testing.T) {
 	t.Parallel()
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-
 	streamCtx, streamCa := context.WithCancel(t.Context())
 
 	_, clientGetter := initDatabrokerServer(t, &srvStreamShutdownBeforeNewRecordSynced{
@@ -944,7 +945,8 @@ func TestRequestManager_StreamShutdownBeforeNewRecordSynced(t *testing.T) {
 			}()
 		},
 	})
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
 	go func() {
@@ -973,9 +975,8 @@ func TestRequestManager_RequestApprovedAfterExpiry(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 1)
 	go func() {
@@ -1022,10 +1023,19 @@ func TestRequestManager_ShutDown(t *testing.T) {
 		s.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, srv)
 	})
 
+	doneC := make(chan chan struct{}, 1)
 	ctx, ca := context.WithCancel(t.Context())
-	mgr := ssh.NewStreamAccessRequestManager(ctx, wrapperGetter{client: databrokerpb.NewDataBrokerServiceClient(cc)})
-	time.Sleep(100 * time.Millisecond)
+	mgr := ssh.NewStreamAccessRequestManager(wrapperGetter{client: databrokerpb.NewDataBrokerServiceClient(cc)})
+	go func() {
+		done := make(chan struct{})
+		defer close(done)
+		doneC <- done
+		mgr.Run(ctx)
+	}()
+
+	done := <-doneC
 	ca()
+	<-done
 
 	_, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
 	assert.ErrorIs(t, err, status.Errorf(codes.Unavailable, "server stopped"))
@@ -1036,24 +1046,22 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	// There should never be duplicate requests for the same stream ID. Or at
 	// least, it would be rather unlikely.
-	go mgr.DoRequest(ctx, 10*time.Second, newRequestParams(1))
+	go mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
 	waitForRequestCreated(t, client, 1)
-	_, err := mgr.DoRequest(ctx, 10*time.Second, newRequestParams(1))
+	_, err := mgr.DoRequest(t.Context(), 10*time.Second, newRequestParams(1))
 	assert.ErrorContains(t, err, "duplicate access request for stream 1")
 }
 
 func TestClusteredDatabrokerFailover(t *testing.T) {
 	client, clientGetter, failover := initClusteredDatabrokerServer(t)
 
-	ctx, ca := context.WithCancel(t.Context())
-	defer ca()
-	mgr := ssh.NewStreamAccessRequestManager(ctx, clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	// Run this a few times to make sure it can maintain consistent state and that
 	// no records are leaked in the cache
@@ -1073,7 +1081,7 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 
 			replyC := make(chan ssh.AccessRequestReply, 1)
 
-			info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+			info, err := client.ServerInfo(t.Context(), &emptypb.Empty{})
 			require.NoError(t, err)
 
 			serverVersion := info.ServerVersion
@@ -1100,7 +1108,7 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 
 			updated := false
 			for range 50 {
-				info, err := client.ServerInfo(ctx, &emptypb.Empty{})
+				info, err := client.ServerInfo(t.Context(), &emptypb.Empty{})
 				if err != nil || info.ServerVersion == serverVersion {
 					time.Sleep(100 * time.Millisecond)
 					continue
@@ -1138,7 +1146,9 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 
 func TestDeleteAllRecords(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t)
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 3)
 	for i := range 3 {
@@ -1167,7 +1177,9 @@ func TestDeleteAllRecords(t *testing.T) {
 func TestRecentlySeenRequestIDs(t *testing.T) {
 	t.Parallel()
 	client, clientGetter := initDatabrokerServer(t)
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	approved := make(chan bool, 1)
 	go func() {
@@ -1254,7 +1266,9 @@ func TestRecentlySeenRequestIDs(t *testing.T) {
 
 func TestCanceledRequests(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t)
-	mgr := ssh.NewStreamAccessRequestManager(t.Context(), clientGetter)
+
+	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	runAccessRequestManager(t, mgr)
 
 	var wg sync.WaitGroup
 	for i := range 100 {

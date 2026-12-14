@@ -41,6 +41,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/nullable"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/ssh/ratelimit"
+	"github.com/pomerium/pomerium/pkg/storage"
 )
 
 //go:generate go tool go.uber.org/mock/mockgen -package ssh_test -destination ratelimit_mock_test.go github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3 RateLimitServiceServer
@@ -553,7 +554,26 @@ func (s *SSHTestSuite) lookupUser(userEmail string) *IdpUser {
 	return user
 }
 
-func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail string) *gossh.ClientConfig {
+type TestClientAuthCallbacks interface {
+	OnAccessRequest(t *testing.T, requestID string)
+}
+
+type testClientAuthCallbacks struct {
+	onAccessRequest chan<- string
+}
+
+// OnAccessRequest implements [TestClientAuthCallbacks].
+func (cb *testClientAuthCallbacks) OnAccessRequest(t *testing.T, requestID string) {
+	select {
+	case cb.onAccessRequest <- requestID:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting to write to access request event channel")
+	}
+}
+
+var _ TestClientAuthCallbacks = (*testClientAuthCallbacks)(nil)
+
+func (s *SSHTestSuite) newClientConfigWithCallbacks(loginName string, route string, userEmail string, callbacks TestClientAuthCallbacks) *gossh.ClientConfig {
 	if matched, _ := regexp.MatchString(`user[A-Z]@example.com`, userEmail); !matched {
 		s.Require().NotContains(s.clientConfigUsersSeen, userEmail,
 			"test bug: do not call newClientConfig with the same route-scoped user twice during the same test")
@@ -564,16 +584,30 @@ func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail
 	if route != "" {
 		username += "@" + route
 	}
+
 	return &gossh.ClientConfig{
 		User: username,
 		Auth: []gossh.AuthMethod{
 			gossh.PublicKeys(user.SSHKey),
 			gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
-				return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
+				if strings.Contains(instruction, "https://") {
+					return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
+				} else if strings.Contains(instruction, "Request ID: ") {
+					if callbacks != nil {
+						callbacks.OnAccessRequest(s.T(), strings.TrimPrefix(instruction, "Request ID: "))
+					}
+					return []string{}, nil
+				} else {
+					return nil, fmt.Errorf("test bug: unexpected keyboard-interactive instruction: %s", instruction)
+				}
 			}),
 		},
 		HostKeyCallback: gossh.FixedHostKey(newPublicKey(s.T(), s.ServerHostKey.Public())),
 	}
+}
+
+func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail string) *gossh.ClientConfig {
+	return s.newClientConfigWithCallbacks(loginName, route, userEmail, nil)
 }
 
 func (s *SSHTestSuite) dialFrom127002(cc *gossh.ClientConfig) (*gossh.Client, error) {
@@ -2054,6 +2088,163 @@ allow:
 	case <-revoked:
 	case <-time.After(10 * time.Second):
 		s.Fail("timed out waiting for session to be revoked")
+	}
+}
+
+func (s *SSHTestSuite) TestRevokeSessionWhileWaitingForAccessRequestApproval() {
+	s.start([]RouteOptions{
+		{
+			Name: "route1",
+			PPLTemplate: `
+allow:
+  and:
+    - email: "route1-user1@example.com"
+    - ssh_access_request_approved: {}
+`,
+		},
+	})
+
+	dbClient := s.env.NewDataBrokerServiceClient()
+	user1 := s.lookupUser("route1-user1@example.com")
+
+	errC := make(chan error, 2)
+	requestID := make(chan string)
+	cc := s.newClientConfigWithCallbacks("username", "route1", user1.Email, &testClientAuthCallbacks{
+		onAccessRequest: requestID,
+	})
+	go func() {
+		_, err := s.upstream.Dial(cc)
+		errC <- err
+	}()
+	go func() {
+		_, err := s.upstream.Dial(cc)
+		errC <- err
+	}()
+
+	var idA, idB string // unordered
+	select {
+	case idA = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for first request ID")
+		return
+	}
+	select {
+	case idB = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for second request ID")
+		return
+	}
+
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   idA,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		record, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   idB,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+
+		var accessReq session.StreamAccessRequest
+		s.Require().NoError(record.GetRecord().Data.UnmarshalTo(&accessReq))
+		_, err = storage.DeleteDataBrokerRecord(s.env.Context(), dbClient,
+			"type.googleapis.com/session.Session", accessReq.Params.SessionId)
+		s.Require().NoError(err)
+		for i := range 2 {
+			select {
+			case err := <-errC:
+				s.ErrorContains(err, "Permission Denied")
+			case <-time.After(10 * time.Second):
+				s.Fail(fmt.Sprintf("timed out waiting for session %d to be revoked", i))
+			}
+		}
+		return
+	}
+}
+
+func (s *SSHTestSuite) TestRevokeSessionBindingWhileWaitingForAccessRequestApproval() {
+	s.start([]RouteOptions{
+		{
+			Name: "route1",
+			PPLTemplate: `
+allow:
+  and:
+    - email:
+        is: "route1-user1@example.com"
+    - ssh_access_request_approved: {}
+`,
+		},
+	})
+
+	dbClient := s.env.NewDataBrokerServiceClient()
+	user := s.lookupUser("route1-user1@example.com")
+
+	errC := make(chan error, 1)
+	requestID := make(chan string)
+	go func() {
+		_, err := s.upstream.Dial(s.newClientConfigWithCallbacks("username", "route1", user.Email, &testClientAuthCallbacks{
+			onAccessRequest: requestID,
+		}))
+		errC <- err
+	}()
+
+	var id string
+	select {
+	case id = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for request ID")
+		return
+	}
+
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   id,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+	}
+
+	sessionBindingID := SessionBindingIDFromPublicKey(user.SSHKey.PublicKey())
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.SessionBinding",
+			Id:   sessionBindingID,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		_, err = storage.DeleteDataBrokerRecord(s.env.Context(), dbClient,
+			"type.googleapis.com/session.SessionBinding", sessionBindingID)
+
+		s.Require().NoError(err)
+		select {
+		case err := <-errC:
+			s.ErrorContains(err, "Permission Denied")
+		case <-time.After(10 * time.Second):
+			s.Fail("timed out waiting for session to be revoked")
+		}
+		return
 	}
 }
 

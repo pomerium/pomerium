@@ -106,6 +106,7 @@ type StreamManager struct {
 	edsCache             *cache.LinearCache
 	edsServer            delta.Server
 	indexer              PolicyIndexer
+	accessRequestMgr     *StreamAccessRequestManager
 	cliCtrl              cli.InternalCLIController
 }
 
@@ -232,7 +233,7 @@ func (sm *StreamManager) deleteAllRecordsBinding(ctx context.Context) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for sessionBindingID := range sm.bindingStreams {
-		sm.onSessionBindingDeleted(ctx, sessionBindingID, "databroker sync reset")
+		sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "databroker sync reset")
 	}
 }
 
@@ -259,7 +260,7 @@ func (sm *StreamManager) processFailoverBinding(ctx context.Context, restoredRec
 		Msg("ssh stream manager: processing syncer failover for session binding records")
 	for sessionBindingID := range sm.bindingStreams {
 		if _, ok := restoredRecordIDs[sessionBindingID]; !ok {
-			sm.onSessionBindingDeleted(ctx, sessionBindingID, "session binding record gone after databroker sync reset")
+			sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "session binding record gone after databroker sync reset")
 		}
 	}
 }
@@ -296,13 +297,19 @@ func (sm *StreamManager) updateRecordsBinding(ctx context.Context, _ uint64, rec
 		if record.DeletedAt == nil {
 			continue
 		}
+		var sb session.SessionBinding
+		if err := record.Data.UnmarshalTo(&sb); err != nil {
+			log.Ctx(ctx).Err(err).Msg("invalid session binding object, ignoring")
+			continue
+		}
 		// Session binding was deleted; terminate all of its associated streams
-		sm.onSessionBindingDeleted(ctx, record.Id, "session binding revoked")
+		sm.onSessionBindingDeleted(ctx, record.Id, sb.SessionId, "session binding revoked")
 	}
 }
 
 func (sm *StreamManager) onSessionDeleted(ctx context.Context, sessionID string, reason string) {
 	sm.indexer.OnSessionDeleted(sessionID)
+	sm.accessRequestMgr.OnSessionRevoked(ctx, sessionID)
 	for streamID := range sm.sessionStreams[sessionID] {
 		log.Ctx(ctx).Debug().
 			Str("session-id", sessionID).
@@ -312,7 +319,15 @@ func (sm *StreamManager) onSessionDeleted(ctx context.Context, sessionID string,
 	}
 }
 
-func (sm *StreamManager) onSessionBindingDeleted(ctx context.Context, sessionBindingID string, reason string) {
+func (sm *StreamManager) onSessionBindingDeleted(ctx context.Context, sessionBindingID string, sessionID string, reason string) {
+	// If the session binding was for a stream that is still in the auth flow and
+	// waiting on an access request approval, it will have a session binding but
+	// will not be authorized yet. Streams are not tracked in sessionStreams and
+	// bindingStreams until they are fully authorized.
+	if sessionID != "" {
+		sm.accessRequestMgr.OnSessionRevoked(ctx, sessionID)
+	}
+
 	for streamID := range sm.bindingStreams[sessionBindingID] {
 		log.Ctx(ctx).Debug().
 			Str("session-binding-id", sessionBindingID).
@@ -358,7 +373,14 @@ func (sm *StreamManager) OnStreamAuthenticated(ctx context.Context, streamID uin
 	return nil
 }
 
-func NewStreamManager(ctx context.Context, auth AuthInterface, indexer PolicyIndexer, cliCtrl cli.InternalCLIController, cfg *config.Config) *StreamManager {
+func NewStreamManager(
+	ctx context.Context,
+	auth AuthInterface,
+	indexer PolicyIndexer,
+	accessRequestMgr *StreamAccessRequestManager,
+	cliCtrl cli.InternalCLIController,
+	cfg *config.Config,
+) *StreamManager {
 	sm := &StreamManager{
 		logger:                           log.Ctx(ctx),
 		auth:                             auth,
@@ -374,6 +396,7 @@ func NewStreamManager(ctx context.Context, auth AuthInterface, indexer PolicyInd
 		endpointsUpdateQueue:             make(chan streamEndpointsUpdate, 128),
 		bindingStreams:                   map[string]map[uint64]struct{}{},
 		indexer:                          indexer,
+		accessRequestMgr:                 accessRequestMgr,
 		cliCtrl:                          cliCtrl,
 	}
 
