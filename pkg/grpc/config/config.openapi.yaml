@@ -5887,6 +5887,14 @@ components:
             $ref: '#/components/schemas/pomerium.config.TailscaleListenerSettings'
           title: tailscale_listeners
           description: Configure Tailscale listeners.
+        sshExpire:
+          oneOf:
+            - $ref: '#/components/schemas/google.protobuf.Duration'
+            - type: "null"
+          title: ssh_expire
+          description: |-
+            How long SSH sessions remain active until they are forced to re-authenticate.
+             When unset, defaults to the value of `cookie_expire` config option.
         createdAt:
           title: created_at
           description: When the settings were created.

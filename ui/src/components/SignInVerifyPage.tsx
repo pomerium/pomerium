@@ -141,9 +141,9 @@ export default function SignInVerifyPage({ data }: SignInVerifyPageProps) {
                 slotProps={{ input: { form: "authorize-form" } }}
               />
             }
-            label="Remember me"
+            label="Do not prompt again on this device"
           />
-          <SmallTooltip description="When enabled, your client is persistently bound to your user. This can be undone later" />
+          <SmallTooltip description="When checked, this client will be automatically approved until you logout, or your session is otherwise no longer valid." />
         </Box>
 
         <Stack direction="row" spacing={2} sx={{ justifyContent: "center", alignItems: "center" }}>

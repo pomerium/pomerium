@@ -1307,6 +1307,9 @@ message Settings {
   optional LicenseType license_type = 193;
   // Configure Tailscale listeners.
   repeated TailscaleListenerSettings tailscale_listeners = 194;
+  // How long SSH sessions remain active until they are forced to re-authenticate.
+  // When unset, defaults to the value of `cookie_expire` config option.
+  optional google.protobuf.Duration ssh_expire = 195;
 
   /* computed properties */
 
