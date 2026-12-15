@@ -122,6 +122,404 @@ func (OverallStatus) EnumDescriptor() ([]byte, []int) {
 	return file_health_proto_rawDescGZIP(), []int{1}
 }
 
+type HealthStreamRequestV2 struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthStreamRequestV2) Reset() {
+	*x = HealthStreamRequestV2{}
+	mi := &file_health_proto_msgTypes[0]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthStreamRequestV2) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthStreamRequestV2) ProtoMessage() {}
+
+func (x *HealthStreamRequestV2) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[0]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthStreamRequestV2.ProtoReflect.Descriptor instead.
+func (*HealthStreamRequestV2) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{0}
+}
+
+type HealthMessageV2 struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Message:
+	//
+	//	*HealthMessageV2_Init
+	//	*HealthMessageV2_Update
+	//	*HealthMessageV2_Term
+	Message       isHealthMessageV2_Message `protobuf_oneof:"message"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HealthMessageV2) Reset() {
+	*x = HealthMessageV2{}
+	mi := &file_health_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthMessageV2) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthMessageV2) ProtoMessage() {}
+
+func (x *HealthMessageV2) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthMessageV2.ProtoReflect.Descriptor instead.
+func (*HealthMessageV2) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *HealthMessageV2) GetMessage() isHealthMessageV2_Message {
+	if x != nil {
+		return x.Message
+	}
+	return nil
+}
+
+func (x *HealthMessageV2) GetInit() *InitMessage {
+	if x != nil {
+		if x, ok := x.Message.(*HealthMessageV2_Init); ok {
+			return x.Init
+		}
+	}
+	return nil
+}
+
+func (x *HealthMessageV2) GetUpdate() *StatusUpdate {
+	if x != nil {
+		if x, ok := x.Message.(*HealthMessageV2_Update); ok {
+			return x.Update
+		}
+	}
+	return nil
+}
+
+func (x *HealthMessageV2) GetTerm() *TerminatingMessage {
+	if x != nil {
+		if x, ok := x.Message.(*HealthMessageV2_Term); ok {
+			return x.Term
+		}
+	}
+	return nil
+}
+
+type isHealthMessageV2_Message interface {
+	isHealthMessageV2_Message()
+}
+
+type HealthMessageV2_Init struct {
+	Init *InitMessage `protobuf:"bytes,1,opt,name=init,proto3,oneof"`
+}
+
+type HealthMessageV2_Update struct {
+	Update *StatusUpdate `protobuf:"bytes,2,opt,name=update,proto3,oneof"`
+}
+
+type HealthMessageV2_Term struct {
+	Term *TerminatingMessage `protobuf:"bytes,3,opt,name=term,proto3,oneof"`
+}
+
+func (*HealthMessageV2_Init) isHealthMessageV2_Message() {}
+
+func (*HealthMessageV2_Update) isHealthMessageV2_Message() {}
+
+func (*HealthMessageV2_Term) isHealthMessageV2_Message() {}
+
+// Sent before sending a status update. Client implementations can
+// choose how to interpret this message.
+type InitMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *InitMessage) Reset() {
+	*x = InitMessage{}
+	mi := &file_health_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *InitMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*InitMessage) ProtoMessage() {}
+
+func (x *InitMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use InitMessage.ProtoReflect.Descriptor instead.
+func (*InitMessage) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{2}
+}
+
+// Sent when Pomerium is shuttding down. Client implementations can
+// choose how to interpret this message.
+type TerminatingMessage struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TerminatingMessage) Reset() {
+	*x = TerminatingMessage{}
+	mi := &file_health_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TerminatingMessage) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TerminatingMessage) ProtoMessage() {}
+
+func (x *TerminatingMessage) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TerminatingMessage.ProtoReflect.Descriptor instead.
+func (*TerminatingMessage) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{3}
+}
+
+type StatusUpdate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Statuses      []*Component           `protobuf:"bytes,1,rep,name=statuses,proto3" json:"statuses,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StatusUpdate) Reset() {
+	*x = StatusUpdate{}
+	mi := &file_health_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StatusUpdate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StatusUpdate) ProtoMessage() {}
+
+func (x *StatusUpdate) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StatusUpdate.ProtoReflect.Descriptor instead.
+func (*StatusUpdate) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *StatusUpdate) GetStatuses() []*Component {
+	if x != nil {
+		return x.Statuses
+	}
+	return nil
+}
+
+type Component struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ServiceId     string                 `protobuf:"bytes,1,opt,name=service_id,json=serviceId,proto3" json:"service_id,omitempty"`
+	Component     string                 `protobuf:"bytes,2,opt,name=component,proto3" json:"component,omitempty"`
+	Cond          *HealthConditionV2     `protobuf:"bytes,3,opt,name=cond,proto3" json:"cond,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Component) Reset() {
+	*x = Component{}
+	mi := &file_health_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Component) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Component) ProtoMessage() {}
+
+func (x *Component) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Component.ProtoReflect.Descriptor instead.
+func (*Component) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Component) GetServiceId() string {
+	if x != nil {
+		return x.ServiceId
+	}
+	return ""
+}
+
+func (x *Component) GetComponent() string {
+	if x != nil {
+		return x.Component
+	}
+	return ""
+}
+
+func (x *Component) GetCond() *HealthConditionV2 {
+	if x != nil {
+		return x.Cond
+	}
+	return nil
+}
+
+type HealthConditionV2 struct {
+	state              protoimpl.MessageState `protogen:"open.v1"`
+	Initialized        bool                   `protobuf:"varint,1,opt,name=initialized,proto3" json:"initialized,omitempty"`
+	InitializingReason string                 `protobuf:"bytes,2,opt,name=initializing_reason,json=initializingReason,proto3" json:"initializing_reason,omitempty"`
+	Ready              bool                   `protobuf:"varint,3,opt,name=ready,proto3" json:"ready,omitempty"`
+	ReadyReason        string                 `protobuf:"bytes,4,opt,name=ready_reason,json=readyReason,proto3" json:"ready_reason,omitempty"`
+	Healthy            bool                   `protobuf:"varint,5,opt,name=healthy,proto3" json:"healthy,omitempty"`
+	HealthyReason      string                 `protobuf:"bytes,6,opt,name=healthy_reason,json=healthyReason,proto3" json:"healthy_reason,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
+}
+
+func (x *HealthConditionV2) Reset() {
+	*x = HealthConditionV2{}
+	mi := &file_health_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HealthConditionV2) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HealthConditionV2) ProtoMessage() {}
+
+func (x *HealthConditionV2) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HealthConditionV2.ProtoReflect.Descriptor instead.
+func (*HealthConditionV2) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *HealthConditionV2) GetInitialized() bool {
+	if x != nil {
+		return x.Initialized
+	}
+	return false
+}
+
+func (x *HealthConditionV2) GetInitializingReason() string {
+	if x != nil {
+		return x.InitializingReason
+	}
+	return ""
+}
+
+func (x *HealthConditionV2) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *HealthConditionV2) GetReadyReason() string {
+	if x != nil {
+		return x.ReadyReason
+	}
+	return ""
+}
+
+func (x *HealthConditionV2) GetHealthy() bool {
+	if x != nil {
+		return x.Healthy
+	}
+	return false
+}
+
+func (x *HealthConditionV2) GetHealthyReason() string {
+	if x != nil {
+		return x.HealthyReason
+	}
+	return ""
+}
+
 type HealthStreamRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -130,7 +528,7 @@ type HealthStreamRequest struct {
 
 func (x *HealthStreamRequest) Reset() {
 	*x = HealthStreamRequest{}
-	mi := &file_health_proto_msgTypes[0]
+	mi := &file_health_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -142,7 +540,7 @@ func (x *HealthStreamRequest) String() string {
 func (*HealthStreamRequest) ProtoMessage() {}
 
 func (x *HealthStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_health_proto_msgTypes[0]
+	mi := &file_health_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -155,7 +553,7 @@ func (x *HealthStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthStreamRequest.ProtoReflect.Descriptor instead.
 func (*HealthStreamRequest) Descriptor() ([]byte, []int) {
-	return file_health_proto_rawDescGZIP(), []int{0}
+	return file_health_proto_rawDescGZIP(), []int{7}
 }
 
 type HealthMessage struct {
@@ -172,7 +570,7 @@ type HealthMessage struct {
 
 func (x *HealthMessage) Reset() {
 	*x = HealthMessage{}
-	mi := &file_health_proto_msgTypes[1]
+	mi := &file_health_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -184,7 +582,7 @@ func (x *HealthMessage) String() string {
 func (*HealthMessage) ProtoMessage() {}
 
 func (x *HealthMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_health_proto_msgTypes[1]
+	mi := &file_health_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -197,7 +595,7 @@ func (x *HealthMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthMessage.ProtoReflect.Descriptor instead.
 func (*HealthMessage) Descriptor() ([]byte, []int) {
-	return file_health_proto_rawDescGZIP(), []int{1}
+	return file_health_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *HealthMessage) GetOverallStatus() OverallStatus {
@@ -233,13 +631,16 @@ type ComponentStatus struct {
 	Status        HealthStatus           `protobuf:"varint,1,opt,name=status,proto3,enum=health.HealthStatus" json:"status,omitempty"`
 	Attributes    map[string]string      `protobuf:"bytes,2,rep,name=attributes,proto3" json:"attributes,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	Err           *string                `protobuf:"bytes,3,opt,name=err,proto3,oneof" json:"err,omitempty"`
+	Initialized   *Condition             `protobuf:"bytes,4,opt,name=initialized,proto3" json:"initialized,omitempty"`
+	Ready         *Condition             `protobuf:"bytes,5,opt,name=ready,proto3" json:"ready,omitempty"`
+	Healthy       *Condition             `protobuf:"bytes,6,opt,name=healthy,proto3" json:"healthy,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ComponentStatus) Reset() {
 	*x = ComponentStatus{}
-	mi := &file_health_proto_msgTypes[2]
+	mi := &file_health_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -251,7 +652,7 @@ func (x *ComponentStatus) String() string {
 func (*ComponentStatus) ProtoMessage() {}
 
 func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_health_proto_msgTypes[2]
+	mi := &file_health_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -264,7 +665,7 @@ func (x *ComponentStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ComponentStatus.ProtoReflect.Descriptor instead.
 func (*ComponentStatus) Descriptor() ([]byte, []int) {
-	return file_health_proto_rawDescGZIP(), []int{2}
+	return file_health_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ComponentStatus) GetStatus() HealthStatus {
@@ -288,11 +689,106 @@ func (x *ComponentStatus) GetErr() string {
 	return ""
 }
 
+func (x *ComponentStatus) GetInitialized() *Condition {
+	if x != nil {
+		return x.Initialized
+	}
+	return nil
+}
+
+func (x *ComponentStatus) GetReady() *Condition {
+	if x != nil {
+		return x.Ready
+	}
+	return nil
+}
+
+func (x *ComponentStatus) GetHealthy() *Condition {
+	if x != nil {
+		return x.Healthy
+	}
+	return nil
+}
+
+type Condition struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Ok            bool                   `protobuf:"varint,1,opt,name=ok,proto3" json:"ok,omitempty"`
+	Reason        *string                `protobuf:"bytes,2,opt,name=reason,proto3,oneof" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Condition) Reset() {
+	*x = Condition{}
+	mi := &file_health_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Condition) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Condition) ProtoMessage() {}
+
+func (x *Condition) ProtoReflect() protoreflect.Message {
+	mi := &file_health_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Condition.ProtoReflect.Descriptor instead.
+func (*Condition) Descriptor() ([]byte, []int) {
+	return file_health_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *Condition) GetOk() bool {
+	if x != nil {
+		return x.Ok
+	}
+	return false
+}
+
+func (x *Condition) GetReason() string {
+	if x != nil && x.Reason != nil {
+		return *x.Reason
+	}
+	return ""
+}
+
 var File_health_proto protoreflect.FileDescriptor
 
 const file_health_proto_rawDesc = "" +
 	"\n" +
-	"\fhealth.proto\x12\x06health\"\x15\n" +
+	"\fhealth.proto\x12\x06health\"\x17\n" +
+	"\x15HealthStreamRequestV2\"\xa9\x01\n" +
+	"\x0fHealthMessageV2\x12)\n" +
+	"\x04init\x18\x01 \x01(\v2\x13.health.InitMessageH\x00R\x04init\x12.\n" +
+	"\x06update\x18\x02 \x01(\v2\x14.health.StatusUpdateH\x00R\x06update\x120\n" +
+	"\x04term\x18\x03 \x01(\v2\x1a.health.TerminatingMessageH\x00R\x04termB\t\n" +
+	"\amessage\"\r\n" +
+	"\vInitMessage\"\x14\n" +
+	"\x12TerminatingMessage\"=\n" +
+	"\fStatusUpdate\x12-\n" +
+	"\bstatuses\x18\x01 \x03(\v2\x11.health.ComponentR\bstatuses\"w\n" +
+	"\tComponent\x12\x1d\n" +
+	"\n" +
+	"service_id\x18\x01 \x01(\tR\tserviceId\x12\x1c\n" +
+	"\tcomponent\x18\x02 \x01(\tR\tcomponent\x12-\n" +
+	"\x04cond\x18\x03 \x01(\v2\x19.health.HealthConditionV2R\x04cond\"\xe0\x01\n" +
+	"\x11HealthConditionV2\x12 \n" +
+	"\vinitialized\x18\x01 \x01(\bR\vinitialized\x12/\n" +
+	"\x13initializing_reason\x18\x02 \x01(\tR\x12initializingReason\x12\x14\n" +
+	"\x05ready\x18\x03 \x01(\bR\x05ready\x12!\n" +
+	"\fready_reason\x18\x04 \x01(\tR\vreadyReason\x12\x18\n" +
+	"\ahealthy\x18\x05 \x01(\bR\ahealthy\x12%\n" +
+	"\x0ehealthy_reason\x18\x06 \x01(\tR\rhealthyReason\"\x15\n" +
 	"\x13HealthStreamRequest\"\xb6\x02\n" +
 	"\rHealthMessage\x12<\n" +
 	"\x0eoverall_status\x18\x01 \x01(\x0e2\x15.health.OverallStatusR\roverallStatus\x12$\n" +
@@ -303,17 +799,24 @@ const file_health_proto_rawDesc = "" +
 	"\rStatusesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12-\n" +
 	"\x05value\x18\x02 \x01(\v2\x17.health.ComponentStatusR\x05value:\x028\x01B\x0e\n" +
-	"\f_overall_err\"\xe6\x01\n" +
+	"\f_overall_err\"\xf1\x02\n" +
 	"\x0fComponentStatus\x12,\n" +
 	"\x06status\x18\x01 \x01(\x0e2\x14.health.HealthStatusR\x06status\x12G\n" +
 	"\n" +
 	"attributes\x18\x02 \x03(\v2'.health.ComponentStatus.AttributesEntryR\n" +
 	"attributes\x12\x15\n" +
-	"\x03err\x18\x03 \x01(\tH\x00R\x03err\x88\x01\x01\x1a=\n" +
+	"\x03err\x18\x03 \x01(\tH\x00R\x03err\x88\x01\x01\x123\n" +
+	"\vinitialized\x18\x04 \x01(\v2\x11.health.ConditionR\vinitialized\x12'\n" +
+	"\x05ready\x18\x05 \x01(\v2\x11.health.ConditionR\x05ready\x12+\n" +
+	"\ahealthy\x18\x06 \x01(\v2\x11.health.ConditionR\ahealthy\x1a=\n" +
 	"\x0fAttributesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x06\n" +
-	"\x04_err*c\n" +
+	"\x04_err\"C\n" +
+	"\tCondition\x12\x0e\n" +
+	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x1b\n" +
+	"\x06reason\x18\x02 \x01(\tH\x00R\x06reason\x88\x01\x01B\t\n" +
+	"\a_reason*c\n" +
 	"\fHealthStatus\x12\x19\n" +
 	"\x15HEALTH_STATUS_UNKNOWN\x10\x00\x12\x19\n" +
 	"\x15HEALTH_STATUS_RUNNING\x10\x01\x12\x1d\n" +
@@ -322,7 +825,9 @@ const file_health_proto_rawDesc = "" +
 	"\x16OVERALL_STATUS_UNKNOWN\x10\x00\x12\x1b\n" +
 	"\x17OVERALL_STATUS_STARTING\x10\x01\x12\x1a\n" +
 	"\x16OVERALL_STATUS_RUNNING\x10\x02\x12\x1e\n" +
-	"\x1aOVERALL_STATUS_TERMINATING\x10\x032T\n" +
+	"\x1aOVERALL_STATUS_TERMINATING\x10\x032\\\n" +
+	"\x10HealthNotifierV2\x12H\n" +
+	"\fSyncHealthV2\x12\x1d.health.HealthStreamRequestV2\x1a\x17.health.HealthMessageV20\x012T\n" +
 	"\x0eHealthNotifier\x12B\n" +
 	"\n" +
 	"SyncHealth\x12\x1b.health.HealthStreamRequest\x1a\x15.health.HealthMessage0\x01B.Z,github.com/pomerium/pomerium/pkg/grpc/healthb\x06proto3"
@@ -340,29 +845,47 @@ func file_health_proto_rawDescGZIP() []byte {
 }
 
 var file_health_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_health_proto_msgTypes = make([]protoimpl.MessageInfo, 5)
+var file_health_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
 var file_health_proto_goTypes = []any{
-	(HealthStatus)(0),           // 0: health.HealthStatus
-	(OverallStatus)(0),          // 1: health.OverallStatus
-	(*HealthStreamRequest)(nil), // 2: health.HealthStreamRequest
-	(*HealthMessage)(nil),       // 3: health.HealthMessage
-	(*ComponentStatus)(nil),     // 4: health.ComponentStatus
-	nil,                         // 5: health.HealthMessage.StatusesEntry
-	nil,                         // 6: health.ComponentStatus.AttributesEntry
+	(HealthStatus)(0),             // 0: health.HealthStatus
+	(OverallStatus)(0),            // 1: health.OverallStatus
+	(*HealthStreamRequestV2)(nil), // 2: health.HealthStreamRequestV2
+	(*HealthMessageV2)(nil),       // 3: health.HealthMessageV2
+	(*InitMessage)(nil),           // 4: health.InitMessage
+	(*TerminatingMessage)(nil),    // 5: health.TerminatingMessage
+	(*StatusUpdate)(nil),          // 6: health.StatusUpdate
+	(*Component)(nil),             // 7: health.Component
+	(*HealthConditionV2)(nil),     // 8: health.HealthConditionV2
+	(*HealthStreamRequest)(nil),   // 9: health.HealthStreamRequest
+	(*HealthMessage)(nil),         // 10: health.HealthMessage
+	(*ComponentStatus)(nil),       // 11: health.ComponentStatus
+	(*Condition)(nil),             // 12: health.Condition
+	nil,                           // 13: health.HealthMessage.StatusesEntry
+	nil,                           // 14: health.ComponentStatus.AttributesEntry
 }
 var file_health_proto_depIdxs = []int32{
-	1, // 0: health.HealthMessage.overall_status:type_name -> health.OverallStatus
-	5, // 1: health.HealthMessage.statuses:type_name -> health.HealthMessage.StatusesEntry
-	0, // 2: health.ComponentStatus.status:type_name -> health.HealthStatus
-	6, // 3: health.ComponentStatus.attributes:type_name -> health.ComponentStatus.AttributesEntry
-	4, // 4: health.HealthMessage.StatusesEntry.value:type_name -> health.ComponentStatus
-	2, // 5: health.HealthNotifier.SyncHealth:input_type -> health.HealthStreamRequest
-	3, // 6: health.HealthNotifier.SyncHealth:output_type -> health.HealthMessage
-	6, // [6:7] is the sub-list for method output_type
-	5, // [5:6] is the sub-list for method input_type
-	5, // [5:5] is the sub-list for extension type_name
-	5, // [5:5] is the sub-list for extension extendee
-	0, // [0:5] is the sub-list for field type_name
+	4,  // 0: health.HealthMessageV2.init:type_name -> health.InitMessage
+	6,  // 1: health.HealthMessageV2.update:type_name -> health.StatusUpdate
+	5,  // 2: health.HealthMessageV2.term:type_name -> health.TerminatingMessage
+	7,  // 3: health.StatusUpdate.statuses:type_name -> health.Component
+	8,  // 4: health.Component.cond:type_name -> health.HealthConditionV2
+	1,  // 5: health.HealthMessage.overall_status:type_name -> health.OverallStatus
+	13, // 6: health.HealthMessage.statuses:type_name -> health.HealthMessage.StatusesEntry
+	0,  // 7: health.ComponentStatus.status:type_name -> health.HealthStatus
+	14, // 8: health.ComponentStatus.attributes:type_name -> health.ComponentStatus.AttributesEntry
+	12, // 9: health.ComponentStatus.initialized:type_name -> health.Condition
+	12, // 10: health.ComponentStatus.ready:type_name -> health.Condition
+	12, // 11: health.ComponentStatus.healthy:type_name -> health.Condition
+	11, // 12: health.HealthMessage.StatusesEntry.value:type_name -> health.ComponentStatus
+	2,  // 13: health.HealthNotifierV2.SyncHealthV2:input_type -> health.HealthStreamRequestV2
+	9,  // 14: health.HealthNotifier.SyncHealth:input_type -> health.HealthStreamRequest
+	3,  // 15: health.HealthNotifierV2.SyncHealthV2:output_type -> health.HealthMessageV2
+	10, // 16: health.HealthNotifier.SyncHealth:output_type -> health.HealthMessage
+	15, // [15:17] is the sub-list for method output_type
+	13, // [13:15] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_health_proto_init() }
@@ -370,17 +893,23 @@ func file_health_proto_init() {
 	if File_health_proto != nil {
 		return
 	}
-	file_health_proto_msgTypes[1].OneofWrappers = []any{}
-	file_health_proto_msgTypes[2].OneofWrappers = []any{}
+	file_health_proto_msgTypes[1].OneofWrappers = []any{
+		(*HealthMessageV2_Init)(nil),
+		(*HealthMessageV2_Update)(nil),
+		(*HealthMessageV2_Term)(nil),
+	}
+	file_health_proto_msgTypes[8].OneofWrappers = []any{}
+	file_health_proto_msgTypes[9].OneofWrappers = []any{}
+	file_health_proto_msgTypes[10].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_health_proto_rawDesc), len(file_health_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   5,
+			NumMessages:   13,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_health_proto_goTypes,
 		DependencyIndexes: file_health_proto_depIdxs,

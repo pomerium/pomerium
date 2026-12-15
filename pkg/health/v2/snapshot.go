@@ -3,6 +3,7 @@ package healthv2
 import (
 	"maps"
 	"slices"
+	"strings"
 )
 
 type State int
@@ -88,16 +89,47 @@ func (s Snapshot) Initialized() bool {
 	return s.all(func(c EvalStatus) Condition { return c.Initialized })
 }
 
+func (s Snapshot) InitializedAndReason() (bool, string) {
+	return s.allAndReason(func(c EvalStatus) Condition { return c.Initialized })
+}
+
 func (s Snapshot) Ready() bool {
 	return s.all(func(c EvalStatus) Condition { return c.Ready })
+}
+
+func (s Snapshot) ReadyAndReason() (bool, string) {
+	return s.allAndReason(func(c EvalStatus) Condition { return c.Ready })
 }
 
 func (s Snapshot) Healthy() bool {
 	return s.all(func(c EvalStatus) Condition { return c.Healthy })
 }
 
+func (s Snapshot) HealthyAndReason() (bool, string) {
+	return s.allAndReason(func(c EvalStatus) Condition { return c.Healthy })
+}
+
 func (s Snapshot) all(cond func(EvalStatus) Condition) bool {
 	return len(s.Results) > 0 && !slices.ContainsFunc(s.Results, func(c EvalStatus) bool { return !cond(c).OK })
+}
+
+func (s Snapshot) allAndReason(cond func(EvalStatus) Condition) (bool, string) {
+	if len(s.Results) == 0 {
+		return false, ""
+	}
+	var reasons []string
+	for _, st := range s.Results {
+		cnd := cond(st)
+		if cnd.OK {
+			continue
+		}
+		if cnd.Info.Reason != "" {
+			reasons = append(reasons, st.Key()+": "+cnd.Info.Reason)
+		} else {
+			reasons = append(reasons, st.Key())
+		}
+	}
+	return len(reasons) == 0, strings.Join(reasons, "; ")
 }
 
 func (s Snapshot) Keys() []string {
