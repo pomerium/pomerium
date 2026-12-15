@@ -7,7 +7,7 @@ import (
 	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
-type pollProgress interface {
+type ProgressPoller interface {
 	LastPoll() time.Time
 }
 

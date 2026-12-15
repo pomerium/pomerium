@@ -8,7 +8,7 @@ import (
 
 var _ healthv2.ServiceEvaluator = (*Authorize)(nil)
 
-func (a *Authorize) HealthCheckers() []healthv2.ServiceEvaluator {
+func (a *Authorize) HealthEvaluators() []healthv2.ServiceEvaluator {
 	return []healthv2.ServiceEvaluator{a, a.ssh}
 }
 

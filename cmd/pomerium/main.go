@@ -17,7 +17,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/cmd/pomerium"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
-	"github.com/pomerium/pomerium/pkg/health"
+	healthcli "github.com/pomerium/pomerium/pkg/health/v2/cli"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 	_ "github.com/pomerium/pomerium/pkg/zero/bootstrapwriters/filesystem"
 	_ "github.com/pomerium/pomerium/pkg/zero/bootstrapwriters/k8s"
@@ -34,7 +34,7 @@ func main() {
 	}
 	root.SetVersionTemplate(versionTemplate())
 	root.AddCommand(zero_cmd.BuildRootCmd())
-	root.AddCommand(health.BuildHealthCommand())
+	root.AddCommand(healthcli.BuildHealthCommand())
 	root.PersistentFlags().StringVar(&configFile, "config", "", "Specify configuration file location")
 	log.SetLevel(zerolog.InfoLevel)
 
