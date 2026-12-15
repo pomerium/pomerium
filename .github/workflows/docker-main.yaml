@@ -12,8 +12,6 @@ jobs:
       contents: read
       id-token: write
     runs-on: ubuntu-22.04
-    outputs:
-      sha-tag: ${{ steps.metadata.outputs.sha-tag }}
 
     steps:
       - name: Checkout
@@ -163,38 +161,3 @@ jobs:
             us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-amd64-main \
             us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-arm64v8-main
           docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-main
-
-  deploy:
-    runs-on: ubuntu-22.04
-    needs: publish
-    steps:
-      - name: Create CI token
-        id: ci-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-        with:
-          client-id: ${{ secrets.POMERIUM_CI_APP_CLIENT_ID }}
-          private-key: ${{ secrets.POMERIUM_CI_APP_PRIVATE_KEY }}
-          owner: pomerium
-          repositories: gitops-argocd
-          permission-contents: write
-
-      - name: Checkout Gitops Repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: pomerium/gitops-argocd
-          token: ${{ steps.ci-token.outputs.token }}
-
-      - name: Bump psql environment
-        uses: mikefarah/yq@f2944b823f84906a127dbd29e4c2a3e60c4e550e
-        with:
-          cmd:
-            yq eval '.pomerium.image.tag = "${{ needs.publish.outputs.sha-tag }}"' -i
-            projects/pomerium-master-postgres/pomerium/values.yaml
-
-      - name: Commit changes
-        uses: stefanzweifel/git-auto-commit-action@d0b01107b5db882071f96de5dd4b54961ea93f4c
-        with:
-          commit_message: |
-            Bump test environment pomerium/pomerium
-            Image tag: ${{ needs.publish.outputs.sha-tag }}
-            Source Repo: ${{ github.repository }}@${{ github.sha }}
