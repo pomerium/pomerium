@@ -25,6 +25,7 @@ import (
 	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 var errStopped = errors.New("stopped")
@@ -42,6 +43,12 @@ type tsListener struct {
 
 	stop context.CancelCauseFunc
 	wg   sync.WaitGroup
+
+	leaser          atomic.Pointer[databrokerutil.Leaser]
+	holdsLease      atomic.Bool
+	running         atomic.Bool
+	shutdownRequest *atomic.Bool
+	accepting       atomic.Int32
 }
 
 func newTSListener(
@@ -51,6 +58,7 @@ func newTSListener(
 	tsRouterConfig *tsRouterConfig,
 	cc *grpc.ClientConn,
 	certificates []tls.Certificate,
+	shutdownRequest *atomic.Bool,
 ) *tsListener {
 	l := &tsListener{
 		ServerAddr:       cfg.Options.Addr,
@@ -59,8 +67,9 @@ func newTSListener(
 		Settings:         settings,
 		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "tslistener",
 			attribute.String("hostname", settings.Hostname.Value)),
-		tsRouterConfig: tsRouterConfig,
-		cc:             cc,
+		tsRouterConfig:  tsRouterConfig,
+		cc:              cc,
+		shutdownRequest: shutdownRequest,
 	}
 	l.certificates.Store(&certificates)
 	return l
@@ -84,17 +93,21 @@ func (l *tsListener) Start(ctx context.Context) {
 	defer op.Complete()
 
 	ctx, l.stop = context.WithCancelCause(ctx)
+	l.running.Store(true)
 
 	client := databroker.NewDataBrokerServiceClient(l.cc)
 
 	// the actual tsnet listener is run within a lease so that only one Pomerium Proxy
 	// node will handle each host
+	leaser := databrokerutil.NewLeasers("tslistener/"+l.Settings.Hostname.Value, 30*time.Second,
+		client,
+		func(ctx context.Context) error {
+			return l.runLeased(ctx, client)
+		},
+	)
+	l.leaser.Store(leaser)
 	l.runTillDone(ctx, func() error {
-		return databrokerutil.NewLeasers("tslistener/"+l.Settings.Hostname.Value, 30*time.Second,
-			client,
-			func(ctx context.Context) error {
-				return l.runLeased(ctx, client)
-			}).Run(ctx)
+		return leaser.Run(ctx)
 	})
 }
 
@@ -103,6 +116,7 @@ func (l *tsListener) Stop() {
 		l.stop(errStopped)
 		l.wg.Wait()
 	}
+	l.running.Store(false)
 }
 
 func (l *tsListener) runLeased(ctx context.Context, client databroker.DataBrokerServiceClient) error {
@@ -145,62 +159,14 @@ func (l *tsListener) runLeased(ctx context.Context, client databroker.DataBroker
 		return op.Failure(fmt.Errorf("failed to connect the tailnet server: %w", err))
 	}
 
-	if l.Settings.ListenAddr.IsSet {
-		log.Ctx(ctx).Info().Msg("starting tailnet listener")
+	for _, spec := range l.listenSpecs() {
+		log.Ctx(ctx).Info().Msg("starting " + spec.kind + " listener")
 		l.runTillDone(ctx, func() error {
-			var li net.Listener
-			var err error
-			if l.Settings.TerminateTLS.Value {
-				li, err = srv.ListenTLS("tcp", l.Settings.ListenAddr.Value)
-			} else {
-				li, err = srv.Listen("tcp", l.Settings.ListenAddr.Value)
-			}
+			li, err := spec.open(srv)
 			if err != nil {
-				return fmt.Errorf("failed to start tailnet listener: %w", err)
+				return err
 			}
-			localIsInsecure := l.Insecure
-			remoteIsInsecure := l.Settings.TerminateTLS.Value || l.Insecure
-			l.handleListener(ctx, li, localIsInsecure, remoteIsInsecure)
-			return nil
-		})
-	}
-
-	if l.Settings.ListenFunnelAddr.IsSet {
-		log.Ctx(ctx).Info().Msg("starting funnel listener")
-		l.runTillDone(ctx, func() error {
-			var funnelOptions []tsnet.FunnelOption
-			if l.Settings.ListenFunnelOnly.Value {
-				funnelOptions = append(funnelOptions, tsnet.FunnelOnly())
-			}
-			if !l.Settings.TerminateTLS.Value {
-				funnelOptions = append(funnelOptions, tsnet.FunnelTLSConfig(&tls.Config{
-					GetCertificate: l.getCertificate,
-				}))
-			}
-			li, err := srv.ListenFunnel("tcp", l.Settings.ListenFunnelAddr.Value, funnelOptions...)
-			if err != nil {
-				return fmt.Errorf("failed to start tailnet funnel listener: %w", err)
-			}
-			localIsInsecure := l.Insecure
-			remoteIsInsecure := true // for funnels TLS is always terminated by the funnel
-			l.handleListener(ctx, li, localIsInsecure, remoteIsInsecure)
-			return nil
-		})
-	}
-
-	if l.Settings.ListenServiceName.IsSet {
-		log.Ctx(ctx).Info().Msg("starting service listener")
-		l.runTillDone(ctx, func() error {
-			li, err := srv.ListenService(l.Settings.ListenServiceName.Value, tsnet.ServiceModeTCP{
-				Port:         uint16(l.Settings.ListenServicePort.Value),
-				TerminateTLS: l.Settings.TerminateTLS.Value,
-			})
-			if err != nil {
-				return fmt.Errorf("error starting tailnet service listener: %w", err)
-			}
-			localIsInsecure := l.Insecure
-			remoteIsInsecure := l.Settings.TerminateTLS.Value || l.Insecure
-			l.handleListener(ctx, li, localIsInsecure, remoteIsInsecure)
+			l.handleListener(ctx, li, l.Insecure, spec.remoteIsInsecure)
 			return nil
 		})
 	}
@@ -209,14 +175,97 @@ func (l *tsListener) runLeased(ctx context.Context, client databroker.DataBroker
 	return context.Cause(ctx)
 }
 
+type listenSpec struct {
+	kind             string
+	open             func(srv *tsnet.Server) (net.Listener, error)
+	remoteIsInsecure bool
+}
+
+// listenSpec is shared between the code that runs in the lease and the health check.
+func (l *tsListener) listenSpecs() []listenSpec {
+	var specs []listenSpec
+	if l.Settings.ListenAddr.IsSet {
+		specs = append(specs, listenSpec{
+			kind: "tailnet",
+			open: func(srv *tsnet.Server) (net.Listener, error) {
+				var li net.Listener
+				var err error
+				if l.Settings.TerminateTLS.Value {
+					li, err = srv.ListenTLS("tcp", l.Settings.ListenAddr.Value)
+				} else {
+					li, err = srv.Listen("tcp", l.Settings.ListenAddr.Value)
+				}
+				if err != nil {
+					return nil, fmt.Errorf("failed to start tailnet listener: %w", err)
+				}
+				return li, nil
+			},
+			remoteIsInsecure: l.Settings.TerminateTLS.Value || l.Insecure,
+		})
+	}
+	if l.Settings.ListenFunnelAddr.IsSet {
+		specs = append(specs, listenSpec{
+			kind: "funnel",
+			open: func(srv *tsnet.Server) (net.Listener, error) {
+				var funnelOptions []tsnet.FunnelOption
+				if l.Settings.ListenFunnelOnly.Value {
+					funnelOptions = append(funnelOptions, tsnet.FunnelOnly())
+				}
+				if !l.Settings.TerminateTLS.Value {
+					funnelOptions = append(funnelOptions, tsnet.FunnelTLSConfig(&tls.Config{
+						GetCertificate: l.getCertificate,
+					}))
+				}
+				li, err := srv.ListenFunnel("tcp", l.Settings.ListenFunnelAddr.Value, funnelOptions...)
+				if err != nil {
+					return nil, fmt.Errorf("failed to start tailnet funnel listener: %w", err)
+				}
+				return li, nil
+			},
+			remoteIsInsecure: true, // for funnels TLS is always terminated by the funnel
+		})
+	}
+	if l.Settings.ListenServiceName.IsSet {
+		specs = append(specs, listenSpec{
+			kind: "service",
+			open: func(srv *tsnet.Server) (net.Listener, error) {
+				li, err := srv.ListenService(l.Settings.ListenServiceName.Value, tsnet.ServiceModeTCP{
+					Port:         uint16(l.Settings.ListenServicePort.Value),
+					TerminateTLS: l.Settings.TerminateTLS.Value,
+				})
+				if err != nil {
+					return nil, fmt.Errorf("error starting tailnet service listener: %w", err)
+				}
+				return li, nil
+			},
+			remoteIsInsecure: l.Settings.TerminateTLS.Value || l.Insecure,
+		})
+	}
+	return specs
+}
+
 func (l *tsListener) handleListener(ctx context.Context, li net.Listener, localIsInsecure, remoteIsInsecure bool) {
 	cleanup := context.AfterFunc(ctx, func() { _ = li.Close() })
 	defer cleanup()
+
+	accepting := false
+	setAccepting := func(v bool) {
+		switch {
+		case v && !accepting:
+			l.accepting.Add(1)
+		case !v && accepting:
+			l.accepting.Add(-1)
+		}
+		accepting = v
+	}
+	setAccepting(true)
+	defer setAccepting(false)
 
 	b := backoff.NewExponentialBackOff(backoff.WithMaxElapsedTime(0))
 	for {
 		conn, err := li.Accept()
 		if err == nil {
+			setAccepting(true)
 			b.Reset()
 			l.runTillDone(ctx, func() error {
 				l.handleConn(ctx, conn, localIsInsecure, remoteIsInsecure)
@@ -229,6 +278,7 @@ func (l *tsListener) handleListener(ctx context.Context, li net.Listener, localI
 				return
 			default:
 			}
+			setAccepting(false)
 			log.Ctx(ctx).Error().
 				Err(err).
 				Msg("tsrouter: error accepting connection")
@@ -335,4 +385,74 @@ func (l *tsListener) runTillDone(ctx context.Context, fn func() error) {
 			log.Ctx(ctx).Error().Err(err).Dur("delay", d).Msg("tslistener: error performing operation")
 		})
 	})
+}
+
+var _ healthv2.Evaluator = (*tsListener)(nil)
+
+func (l *tsListener) listenerUp() (bool, healthv2.Info) {
+	leaser := l.leaser.Load()
+	if leaser == nil {
+		return false, healthv2.Info{
+			Reason: "lease is not initialized yet",
+		}
+	}
+	state := leaser.State()
+	switch state {
+	case databrokerutil.LeaseAcquiring:
+		return false, healthv2.Info{
+			Reason: "lease is not held by anyone",
+		}
+	case databrokerutil.LeaseHeld:
+		if int(l.accepting.Load()) < len(l.listenSpecs()) {
+			return false, healthv2.Info{
+				Reason: "lease is held but tailscale listeners are not accepting connections",
+			}
+		}
+		return true, healthv2.Info{}
+	case databrokerutil.LeaseHeldElsewhere:
+		return true, healthv2.Info{}
+	default:
+		return true, healthv2.Info{}
+	}
+}
+
+func (l *tsListener) listenerDown() (bool, healthv2.Info) {
+	if leaser := l.leaser.Load(); leaser != nil && leaser.State() == databrokerutil.LeaseHeld {
+		return false, healthv2.Info{Reason: "lease is still held"}
+	}
+	if l.running.Load() {
+		return false, healthv2.Info{Reason: "tailscale listener is still running"}
+	}
+	return true, healthv2.Info{}
+}
+
+func (l *tsListener) Initialized(context.Context) (bool, healthv2.Info) {
+	ok, info := l.listenerUp()
+	if !ok {
+		return ok, info
+	}
+	return l.running.Load(), healthv2.Info{}
+}
+
+func (l *tsListener) Ready(context.Context) (bool, healthv2.Info) {
+	ok, info := l.listenerUp()
+	if !ok {
+		return ok, info
+	}
+	return l.running.Load(), healthv2.Info{}
+}
+
+func (l *tsListener) Healthy(context.Context) (bool, healthv2.Info) {
+	if l.shutdownRequest.Load() {
+		return l.listenerDown()
+	}
+	ok, info := l.listenerUp()
+	if !ok {
+		return ok, info
+	}
+	return l.running.Load(), healthv2.Info{}
+}
+
+func (l *tsListener) OnShutdown(context.Context, error) {
+	l.shutdownRequest.Store(true)
 }

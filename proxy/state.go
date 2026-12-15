@@ -14,6 +14,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
@@ -30,6 +31,8 @@ type proxyState struct {
 	sessionStore                        *config.SessionStore
 	dataBrokerClientConnection          *googlegrpc.ClientConn
 	dataBrokerClient                    databroker.DataBrokerServiceClient
+	querier                             storage.Querier
+	evaluator                           healthv2.Evaluator
 	programmaticRedirectDomainWhitelist []string
 	authenticateFlow                    authenticateFlow
 	incomingIDPTokenSessionCreator      config.IncomingIDPTokenSessionCreator
@@ -75,6 +78,11 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 		return nil, err
 	}
 	state.dataBrokerClientConnection = dataBrokerConn
+	state.querier = storage.NewCachingQuerier(
+		storage.NewQuerier(dataBrokerConn),
+		storage.GlobalCache,
+	)
+	state.evaluator = healthv2.NewMultiEvaluator(healthv2.NewGrpcCCEvaluator(state.dataBrokerClientConnection), state.querier)
 	state.dataBrokerClient = databroker.NewDataBrokerServiceClient(dataBrokerConn)
 
 	state.programmaticRedirectDomainWhitelist = cfg.Options.ProgrammaticRedirectDomainWhitelist

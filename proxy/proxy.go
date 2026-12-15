@@ -25,6 +25,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
@@ -65,6 +66,8 @@ type Proxy struct {
 	mcp              atomic.Pointer[mcp.Handler]
 	outboundGrpcConn *grpc.CachedOutboundGRPClientConn
 	tsrouter         tsrouter.TSRouter
+
+	shutdownRequested atomic.Bool
 }
 
 // New takes a Proxy service from options and a validation function.
@@ -181,10 +184,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (p *Proxy) querierMiddleware(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
-		ctx = storage.WithQuerier(ctx, storage.NewCachingQuerier(
-			storage.NewQuerier(p.state.Load().dataBrokerClientConnection),
-			storage.GlobalCache,
-		))
+		ctx = storage.WithQuerier(ctx, p.state.Load().querier)
 		r = r.WithContext(ctx)
 
 		h.ServeHTTP(w, r)
@@ -198,4 +198,34 @@ func (p *Proxy) Run(ctx context.Context) error {
 		return p.tsrouter.Run(ctx)
 	})
 	return eg.Wait()
+}
+
+var _ healthv2.ServiceEvaluator = (*Proxy)(nil)
+
+func (p *Proxy) Service() healthv2.ServiceID {
+	return healthv2.ServiceProxy
+}
+
+func (p *Proxy) Component() string {
+	return "server"
+}
+
+func (p *Proxy) Initialized(ctx context.Context) (bool, healthv2.Info) {
+	return p.state.Load().evaluator.Initialized(ctx)
+}
+
+func (p *Proxy) Ready(ctx context.Context) (bool, healthv2.Info) {
+	return p.state.Load().evaluator.Ready(ctx)
+}
+
+func (p *Proxy) Healthy(ctx context.Context) (bool, healthv2.Info) {
+	healthy, info := p.state.Load().evaluator.Healthy(ctx)
+	if p.shutdownRequested.Load() {
+		return !healthy, info
+	}
+	return healthy, info
+}
+
+func (p *Proxy) OnShutdown(context.Context, error) {
+	p.shutdownRequested.Store(true)
 }

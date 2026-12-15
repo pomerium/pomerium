@@ -22,6 +22,9 @@ type ServiceEvaluator interface {
 // The status updates they provide are directly used to automatically balance traffic, detect unrecoverable
 // failures and generally help with availability and graceful shutdown/failover.
 //
+// Evaluators MUST report the runtime state; an invalid config change is not a health failure if Pomerium
+// continues to operate successfully from the previous config state.
+//
 // In practice, Evaluators are continuously polled and aggregated by the health
 // manager, which reports their aggregated statuses to the registered health sinks, which individually
 // handle communication to a specific orchestration framework.
