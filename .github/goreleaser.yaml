@@ -129,24 +129,6 @@ dockers:
       - "--label=repository=http://github.com/pomerium/pomerium"
       - "--label=homepage=http://www.pomerium.com"
 
-  - image_templates:
-      - "gcr.io/pomerium-io/pomerium:{{ .Tag }}-cloudrun"
-      - "gcr.io/pomerium-io/pomerium:v{{ .Major }}.{{ .Minor }}-cloudrun"
-    dockerfile: .github/Dockerfile-cloudrun
-    use: buildx
-    extra_files: *license_files
-    build_flag_templates:
-      - "--pull"
-      - "--provenance=false"
-      - "--label=org.opencontainers.image.created={{.Date}}"
-      - "--label=org.opencontainers.image.title={{.ProjectName}}"
-      - "--label=org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0"
-      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-      - "--label=org.opencontainers.image.version={{.Version}}"
-      - "--label=org.opencontainers.image.source={{.GitURL}}"
-      - "--label=repository=http://github.com/pomerium/pomerium"
-      - "--label=homepage=http://www.pomerium.com"
-
   - goarch: arm64
     image_templates:
       - "us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:arm64v8-{{ .Tag }}"
