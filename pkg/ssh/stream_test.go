@@ -61,6 +61,35 @@ const (
 
 var DefaultTimeout = 10 * time.Second
 
+type errIsMatcher struct {
+	x any
+}
+
+func (e errIsMatcher) Matches(x any) bool {
+	if e.x == nil || x == nil {
+		return (e.x == nil) == (x == nil)
+	}
+
+	err1, ok := e.x.(error)
+	if !ok {
+		panic("argument to ErrIs matcher is not an error")
+	}
+	err2, ok := x.(error)
+	if !ok {
+		panic("argument to ErrIs matcher is not an error")
+	}
+
+	return errors.Is(err1, err2)
+}
+
+func (e errIsMatcher) String() string {
+	return fmt.Sprintf("is equal to %v (%T)", e.x, e.x)
+}
+
+func ErrIs(err error) Matcher {
+	return errIsMatcher{err}
+}
+
 func init() {
 	if isDebuggerAttached() {
 		DefaultTimeout = 1 * time.Hour
@@ -1302,6 +1331,7 @@ func init() {
 			stream.CloseClientToServer()
 			select {
 			case err := <-channelErrC:
+
 				s.Truef(errorMatcher.Matches(err), "expected: %v\nactual: %v", errorMatcher.String(), err)
 			case <-time.After(DefaultTimeout):
 				s.FailNow("timed out waiting for ServeChannel to exit")
@@ -1310,31 +1340,31 @@ func init() {
 		return stream
 	}
 
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_DifferentWindowAndPacketSizes"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_DifferentWindowAndPacketSizes"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
 	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_DirectTcpip_NoSubMsg"] = RuntimeFlagDependentHookWithArgs(hook,
-		config.RuntimeFlagSSHAllowDirectTcpip, []any{Not(Nil())}, []any{Eq(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
+		config.RuntimeFlagSSHAllowDirectTcpip, []any{Not(Nil())}, []any{ErrIs(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
 	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_DirectTcpip_BadHostname"] = RuntimeFlagDependentHookWithArgs(hook,
-		config.RuntimeFlagSSHAllowDirectTcpip, []any{Not(Nil())}, []any{Eq(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
+		config.RuntimeFlagSSHAllowDirectTcpip, []any{Not(Nil())}, []any{ErrIs(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
 	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_DirectTcpip_AuthFailed"] = RuntimeFlagDependentHookWithArgs(hook,
-		config.RuntimeFlagSSHAllowDirectTcpip, []any{Eq(status.Errorf(codes.PermissionDenied, "test error"))}, []any{Eq(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
+		config.RuntimeFlagSSHAllowDirectTcpip, []any{ErrIs(status.Errorf(codes.PermissionDenied, "test error"))}, []any{ErrIs(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
 	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_DirectTcpip"] = RuntimeFlagDependentHookWithArgs(hook,
-		config.RuntimeFlagSSHAllowDirectTcpip, []any{Nil()}, []any{Eq(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_InvalidChannelType"] = HookWithArgs(hook, Eq(status.Errorf(codes.InvalidArgument, "unexpected channel type in ChannelOpen message: unknown")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_ExecWithPtyHelp"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_Whoami"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_WhoamiError"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_Logout"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_LogoutError"] = HookWithArgs(hook, Eq(status.Errorf(codes.Aborted, "failed to delete session")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal_NonInteractiveError"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
+		config.RuntimeFlagSSHAllowDirectTcpip, []any{Nil()}, []any{ErrIs(status.Errorf(codes.Unavailable, "direct-tcpip channels are not enabled"))})
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_InvalidChannelType"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.InvalidArgument, "unexpected channel type in ChannelOpen message: unknown")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_ExecWithPtyHelp"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_Whoami"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_WhoamiError"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_Logout"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Exec_LogoutError"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Aborted, "failed to delete session")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal_NonInteractiveError"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
 	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortalDisabled_NoArgs"] = RuntimeFlagDependentHookWithArgs(hook,
-		config.RuntimeFlagSSHRoutesPortal, []any{Not(Nil())}, []any{Eq(status.Errorf(codes.Canceled, "channel closed"))})
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Interactive"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal_Select"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_ChannelCloseResponseTimeout"] = HookWithArgs(hook, Eq(status.Errorf(codes.DeadlineExceeded, "timed out waiting for channel close")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_HandleUnsupportedChannelRequests"] = HookWithArgs(hook, Eq(status.Errorf(codes.Canceled, "channel closed")))
-	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_HandleUnknownChannelRequest"] = HookWithArgs(hook, Eq(status.Errorf(codes.InvalidArgument, "unknown channel request: nonexistent")))
+		config.RuntimeFlagSSHRoutesPortal, []any{Not(Nil())}, []any{ErrIs(status.Errorf(codes.Canceled, "channel closed"))})
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_Interactive"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_RoutesPortal_Select"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_Session_ChannelCloseResponseTimeout"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.DeadlineExceeded, "timed out waiting for channel close")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_HandleUnsupportedChannelRequests"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.Canceled, "channel closed")))
+	StreamHandlerSuiteBeforeTestHooks["TestServeChannel_HandleUnknownChannelRequest"] = HookWithArgs(hook, ErrIs(status.Errorf(codes.InvalidArgument, "unknown channel request: nonexistent")))
 }
 
 func (s *StreamHandlerSuite) TestServeChannel_Session() {
