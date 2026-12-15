@@ -13,6 +13,7 @@ import (
 
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
@@ -83,3 +84,17 @@ func (q *staticQuerier) Query(_ context.Context, req *databroker.QueryRequest, _
 }
 
 func (*staticQuerier) Stop() {}
+
+func (*staticQuerier) Initialized(context.Context) (bool, healthv2.Info) {
+	return true, healthv2.Info{}
+}
+
+func (*staticQuerier) Ready(context.Context) (bool, healthv2.Info) {
+	return true, healthv2.Info{}
+}
+
+func (*staticQuerier) Healthy(context.Context) (bool, healthv2.Info) {
+	return true, healthv2.Info{}
+}
+
+func (*staticQuerier) OnShutdown(context.Context, error) {}

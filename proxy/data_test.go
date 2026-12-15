@@ -69,8 +69,9 @@ func Test_getUserInfoData(t *testing.T) {
 		opts := testOptions(t)
 		proxy, err := New(ctx, config.New(opts))
 		require.NoError(t, err)
+		proxy.state.Load().dataBrokerClientConnection = cc
 		proxy.state.Load().dataBrokerClient = client
-		ctx = storage.WithQuerier(ctx, storage.NewQuerier(client))
+		ctx = storage.WithQuerier(ctx, storage.NewQuerier(cc))
 
 		require.NoError(t, databrokerpb.PutMulti(ctx, client,
 			makeRecord(&session.Session{

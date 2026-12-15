@@ -13,6 +13,7 @@ import (
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 )
 
 // ErrUnavailable indicates that a querier is not available.
@@ -23,6 +24,7 @@ type Querier interface {
 	InvalidateCache(ctx context.Context, in *databroker.QueryRequest)
 	Query(ctx context.Context, in *databroker.QueryRequest, opts ...grpc.CallOption) (*databroker.QueryResponse, error)
 	Stop()
+	healthv2.Evaluator
 }
 
 // nilQuerier always returns NotFound.
@@ -35,6 +37,26 @@ func (nilQuerier) Query(_ context.Context, _ *databroker.QueryRequest, _ ...grpc
 }
 
 func (nilQuerier) Stop() {}
+
+func (nilQuerier) Initialized(context.Context) (bool, healthv2.Info) {
+	return false, healthv2.Info{
+		Reason: "nil querier",
+	}
+}
+
+func (nilQuerier) Ready(context.Context) (bool, healthv2.Info) {
+	return false, healthv2.Info{
+		Reason: "nil querier",
+	}
+}
+
+func (nilQuerier) Healthy(context.Context) (bool, healthv2.Info) {
+	return false, healthv2.Info{
+		Reason: "nil querier",
+	}
+}
+
+func (nilQuerier) OnShutdown(context.Context, error) {}
 
 type querierKey struct{}
 

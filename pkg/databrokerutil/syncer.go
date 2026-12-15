@@ -21,6 +21,7 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/metrics"
 )
 
@@ -29,8 +30,17 @@ type syncerConfig struct {
 	typeURL         string
 	withFastForward bool
 	metrics         *SyncerMetrics
+	readyType       ReadinessBehaviour
 	backoff.BackOff
 }
+
+type ReadinessBehaviour string
+
+const (
+	// TODO : comments
+	ReadinessOnce  ReadinessBehaviour = "once"
+	ReadinessReset ReadinessBehaviour = "reset"
+)
 
 // A SyncerOption customizes the syncer configuration.
 type SyncerOption func(cfg *syncerConfig)
@@ -43,6 +53,7 @@ func getSyncerConfig(options ...SyncerOption) *syncerConfig {
 	WithSyncerTracerProvider(nooptrace.NewTracerProvider())(cfg)
 	m, _ := NewSyncerMetrics(otel.Meter("syncer"))
 	WithSyncerMetrics(m)(cfg)
+	WithReadinessType(ReadinessOnce)
 	for _, option := range options {
 		option(cfg)
 	}
@@ -84,6 +95,12 @@ func WithBackOff(bo backoff.BackOff) SyncerOption {
 	}
 }
 
+func WithReadinessType(typ ReadinessBehaviour) SyncerOption {
+	return func(cfg *syncerConfig) {
+		cfg.readyType = typ
+	}
+}
+
 // A SyncerHandler receives sync events from the Syncer.
 type SyncerHandler interface {
 	GetDataBrokerServiceClient() databrokerpb.DataBrokerServiceClient
@@ -106,7 +123,13 @@ type Syncer struct {
 	commonAttrs    []attribute.KeyValue
 
 	id string
+
+	running           atomic.Bool
+	readiness         atomic.Bool
+	shutdownRequested atomic.Bool
 }
+
+var _ healthv2.Evaluator = (*Syncer)(nil)
 
 var DebugUseFasterBackoff atomic.Bool
 
@@ -157,7 +180,11 @@ func (syncer *Syncer) Close() error {
 
 // Run runs the Syncer.
 func (syncer *Syncer) Run(ctx context.Context) error {
+	syncer.running.Store(true)
 	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		syncer.running.Store(false)
+	}()
 	go func() {
 		<-syncer.closeCtx.Done()
 		cancel()
@@ -166,9 +193,13 @@ func (syncer *Syncer) Run(ctx context.Context) error {
 	for {
 		var err error
 		if syncer.serverVersion == 0 {
+			if syncer.cfg.readyType == ReadinessReset {
+				syncer.readiness.Store(false)
+			}
 			syncer.recordOverallSyncState(ctx, SyncPending)
 			err = syncer.init(ctx)
 		} else {
+			syncer.readiness.Store(true)
 			syncer.recordOverallSyncState(ctx, SyncActive)
 			err = syncer.sync(ctx)
 		}
@@ -319,6 +350,27 @@ func (syncer *Syncer) onUpdateRecords(ctx context.Context, startTime time.Time, 
 			"record-count", metrics.Bucketize(numRecords, 1000),
 		))...),
 	))
+}
+
+// Implements healthv2.Evaluator
+func (syncer *Syncer) Initialized(context.Context) (bool, healthv2.Info) {
+	return syncer.readiness.Load(), healthv2.Info{}
+}
+
+func (syncer *Syncer) Ready(context.Context) (bool, healthv2.Info) {
+	return syncer.readiness.Load(), healthv2.Info{}
+}
+
+func (syncer *Syncer) Healthy(context.Context) (bool, healthv2.Info) {
+	running := syncer.running.Load()
+	if syncer.shutdownRequested.Load() {
+		return !running, healthv2.Info{}
+	}
+	return running, healthv2.Info{}
+}
+
+func (syncer *Syncer) OnShutdown(context.Context, error) {
+	syncer.shutdownRequested.Store(true)
 }
 
 func (syncer *Syncer) logError(ctx context.Context, err error, msg string) {
