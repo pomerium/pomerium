@@ -64,6 +64,8 @@ type Server struct {
 	shutdownC                         chan error
 	dynamicExtensionHealthProbeCancel context.CancelFunc
 
+	process stdatomic.Pointer[envoyProcess]
+
 	recordingServer     stdatomic.Pointer[recording.Server]
 	recordingServerDone chan struct{}
 }
@@ -363,6 +365,11 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 		defer close(exited)
 		_ = cmd.Wait()
 	}()
+	srv.process.Store(&envoyProcess{
+		adminAddress: srv.adminAddress,
+		exited:       exited,
+		extensions:   dynCfg.extensions,
+	})
 	go func() {
 		srv.readiness(ctx, exited)
 		log.Ctx(ctx).Debug().Msg("readiness check stopped")
@@ -488,11 +495,18 @@ func (srv *Server) handleLogs(ctx context.Context, rc io.ReadCloser) {
 	}
 }
 
-func (srv *Server) envoyReady(ctx context.Context) error {
-	srv.mu.Lock()
-	adminAddress := srv.adminAddress
-	srv.mu.Unlock()
+func envoyReady(ctx context.Context, adminAddress netutil.InternalAddress) error {
+	code, err := envoyReadyStatus(ctx, adminAddress)
+	if err != nil {
+		return err
+	}
+	if code != http.StatusOK {
+		return fmt.Errorf("unexpected http status code from ready endpoint : %d", code)
+	}
+	return nil
+}
 
+func envoyReadyStatus(ctx context.Context, adminAddress netutil.InternalAddress) (int, error) {
 	u := &url.URL{
 		Scheme: "http",
 		Host:   "unix",
@@ -502,17 +516,14 @@ func (srv *Server) envoyReady(ctx context.Context) error {
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected http status code from ready endpoint : %d", resp.StatusCode)
-	}
-	return nil
+	resp.Body.Close()
+	return resp.StatusCode, nil
 }
 
 func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
@@ -530,13 +541,13 @@ func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
 			// small optimization to bring up envoy as ready
 			return
 		case <-firstC:
-			if err := srv.envoyReady(ctx); err != nil {
+			if err := envoyReady(ctx, srv.process.Load().adminAddress); err != nil {
 				health.ReportError(health.EnvoyServer, err)
 			} else {
 				health.ReportRunning(health.EnvoyServer)
 			}
 		case <-ticker.C:
-			if err := srv.envoyReady(ctx); err != nil {
+			if err := envoyReady(ctx, srv.process.Load().adminAddress); err != nil {
 				health.ReportError(health.EnvoyServer, err)
 			} else {
 				health.ReportRunning(health.EnvoyServer)
