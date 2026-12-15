@@ -36,6 +36,7 @@ import (
 	configproto "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/identity/oidc"
 	"github.com/pomerium/pomerium/pkg/identity/oidc/hosted"
@@ -956,6 +957,10 @@ type stubFlow struct {
 }
 
 var _ flow = (*stubFlow)(nil)
+
+func (f *stubFlow) HealthEvaluator() healthv2.Evaluator {
+	return nil
+}
 
 func (f *stubFlow) GetIdentityProviderIDForURLValues(url.Values) string {
 	return ""

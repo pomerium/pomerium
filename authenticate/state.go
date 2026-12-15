@@ -23,6 +23,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
 
@@ -40,6 +41,8 @@ type flow interface {
 	GetSessionBindingInfo(w http.ResponseWriter, r *http.Request, h *session.Handle) error
 	RevokeSessionBinding(w http.ResponseWriter, r *http.Request, h *session.Handle) error
 	RevokeIdentityBinding(w http.ResponseWriter, r *http.Request, h *session.Handle) error
+
+	HealthEvaluator() healthv2.Evaluator
 }
 
 type authenticateState struct {
@@ -57,6 +60,7 @@ type authenticateState struct {
 
 	pkceStore          *pkceStore
 	oidcBridgeHandlers *oidcbridge.Handlers
+	evaluator          healthv2.Evaluator
 }
 
 func newAuthenticateStateFromConfig(
@@ -153,6 +157,8 @@ func newAuthenticateStateFromConfig(
 	if err != nil {
 		return nil, err
 	}
+
+	state.evaluator = state.flow.HealthEvaluator()
 
 	handlers, err := oidcbridge.NewHandlers(
 		cookieStore.ReadSessionHandle, state.flow.GetUserInfoData, cfg.Options)

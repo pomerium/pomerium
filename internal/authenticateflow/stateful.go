@@ -35,6 +35,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
+	healthv2 "github.com/pomerium/pomerium/pkg/health/v2"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/identity/manager"
 	"github.com/pomerium/pomerium/pkg/protoutil"
@@ -63,6 +64,7 @@ type Stateful struct {
 	authenticateURL *url.URL
 
 	dataBrokerClient databroker.DataBrokerServiceClient
+	healthEvaluator  healthv2.Evaluator
 
 	defaultIdentityProviderID string
 
@@ -151,6 +153,7 @@ func NewStateful(
 	}
 
 	s.dataBrokerClient = databroker.NewDataBrokerServiceClient(dataBrokerConn)
+	s.healthEvaluator = healthv2.NewGrpcCCEvaluator(dataBrokerConn)
 	s.codeReader = code.NewReader(databroker.NewStaticClientGetter(s.dataBrokerClient))
 	s.codeRevoker = code.NewRevoker(databroker.NewStaticClientGetter(s.dataBrokerClient))
 	return s, nil
@@ -800,4 +803,8 @@ func (d *defaultSignInHandler) SuccessRedirect(
 		ExpiresAt:    data.ExpiresAt,
 		Protocol:     data.Sbr.Protocol,
 	}).ServeHTTP(w, r)
+}
+
+func (s *Stateful) HealthEvaluator() healthv2.Evaluator {
+	return s.healthEvaluator
 }
