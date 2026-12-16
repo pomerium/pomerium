@@ -158,6 +158,10 @@ func (srv *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 			ErrorResponse(ctx, w, r)
 		return
 	}
+	if v.RedirectUri == nil {
+		// Validation passed, so the client has exactly one registered redirect URI.
+		v.RedirectUri = new(client.ResponseMetadata.GetRedirectUris()[0])
+	}
 
 	authReqID, err := srv.storage.CreateAuthorizationRequest(ctx, v)
 	if err != nil {

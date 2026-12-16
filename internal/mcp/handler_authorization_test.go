@@ -552,3 +552,103 @@ func TestNegotiateTokenEndpointAuthMethod(t *testing.T) {
 		})
 	}
 }
+
+// A client with one registered redirect URI may omit redirect_uri from its
+// authorization request. The response must still reach the registered URI.
+func TestAuthorize_OmittedRedirectURI_UsesRegisteredRedirectURI(t *testing.T) {
+	t.Parallel()
+
+	const (
+		testHost        = "test.example.com"
+		testClientID    = "test-client-id"
+		testRedirectURI = "http://localhost:8080/callback"
+		testUserID      = "test-user"
+	)
+
+	newRequest := func(t *testing.T, method string, body url.Values) *http.Request {
+		t.Helper()
+		u, err := url.Parse(makeAuthorizeURL(t, testClientID, testRedirectURI))
+		require.NoError(t, err)
+		q := u.Query()
+		q.Del("redirect_uri")
+		u.RawQuery = q.Encode()
+
+		r := httptest.NewRequest(method, u.String(), strings.NewReader(body.Encode()))
+		r.Host = testHost
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "test-session", testUserID))
+		return r
+	}
+
+	newStorage := func(stored **oauth21proto.AuthorizationRequest) *authorizeTestStorage {
+		return &authorizeTestStorage{
+			createAuthorizationRequestFunc: func(_ context.Context, req *oauth21proto.AuthorizationRequest) (string, error) {
+				*stored = req
+				return "test-auth-req-id", nil
+			},
+			getAuthorizationRequestFunc: func(context.Context, string) (*oauth21proto.AuthorizationRequest, error) {
+				return *stored, nil
+			},
+			deleteAuthorizationRequestFunc: func(context.Context, string) error { return nil },
+			getClientFunc: func(context.Context, string) (*rfc7591v1.ClientRegistration, error) {
+				return &rfc7591v1.ClientRegistration{
+					ResponseMetadata: &rfc7591v1.Metadata{
+						TokenEndpointAuthMethod: new("none"),
+						RedirectUris:            []string{testRedirectURI},
+					},
+				}, nil
+			},
+		}
+	}
+
+	requireRedirectToClient := func(t *testing.T, w *httptest.ResponseRecorder) url.Values {
+		t.Helper()
+		require.Equal(t, http.StatusFound, w.Code)
+		loc, err := url.Parse(w.Header().Get("Location"))
+		require.NoError(t, err)
+		q := loc.Query()
+		loc.RawQuery = ""
+		require.Equal(t, testRedirectURI, loc.String())
+		assert.Equal(t, "test-state", q.Get("state"))
+		return q
+	}
+
+	t.Run("code", func(t *testing.T) {
+		t.Parallel()
+
+		var stored *oauth21proto.AuthorizationRequest
+		srv := newAuthorizeTestHandler(t, newStorage(&stored),
+			newAutoDiscoveryHosts(testHost, "test-route-id", "" /* no upstream OAuth */))
+
+		w := httptest.NewRecorder()
+		srv.Authorize(w, newRequest(t, http.MethodGet, nil))
+
+		q := requireRedirectToClient(t, w)
+		assert.NotEmpty(t, q.Get("code"))
+		assert.Equal(t, testRedirectURI, stored.GetRedirectUri())
+	})
+
+	t.Run("consent denial", func(t *testing.T) {
+		t.Parallel()
+
+		var stored *oauth21proto.AuthorizationRequest
+		store := newStorage(&stored)
+		store.hasMCPClientConsentFunc = func(context.Context, string, string, string) (bool, error) {
+			return false, nil
+		}
+		srv := newAuthorizeTestHandler(t, store,
+			newAutoDiscoveryHosts(testHost, "test-route-id", "https://upstream.example.com"))
+
+		w := httptest.NewRecorder()
+		srv.Authorize(w, newRequest(t, http.MethodGet, nil))
+		require.Equal(t, http.StatusOK, w.Code, "expected the consent page")
+		require.NotNil(t, stored)
+
+		w = httptest.NewRecorder()
+		srv.AuthorizeConsent(w, newRequest(t, http.MethodPost,
+			url.Values{"auth_req_id": {"test-auth-req-id"}, "confirm": {"false"}}))
+
+		q := requireRedirectToClient(t, w)
+		assert.Equal(t, "access_denied", q.Get("error"))
+	})
+}
