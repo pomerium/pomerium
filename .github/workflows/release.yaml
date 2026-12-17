@@ -63,6 +63,9 @@ jobs:
       - name: Gcloud login
         run: gcloud auth configure-docker us-central1-docker.pkg.dev
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Get GoReleaser version
         id: goreleaser-version
         run: echo "version=v$(grep '^goreleaser ' .tool-versions | awk '{print $2}')" >> $GITHUB_OUTPUT
@@ -96,18 +99,19 @@ jobs:
 
       - name: Publish latest tag
         if: github.event_name == 'release' && steps.latestTag.outputs.tag == steps.tagName.outputs.tag
+        env:
+          REPO: us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium
+          TAG: ${{ steps.tagName.outputs.tag }}
         run: |
-          docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:latest us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:arm64v8-${{ steps.tagName.outputs.tag }}
-          docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:latest
-
-          docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot-amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot-arm64v8-${{ steps.tagName.outputs.tag }}
-          docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot
-
-          docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-arm64v8-${{ steps.tagName.outputs.tag }}
-          docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug
-
-          docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-arm64v8-${{ steps.tagName.outputs.tag }}
-          docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot
+          set -euo pipefail
+          for variant in "" nonroot- debug- debug-nonroot-; do
+            name="${variant%-}"
+            name="${name:-latest}"
+            docker manifest create -a "$REPO:$name" "$REPO:${variant}amd64-$TAG" "$REPO:${variant}arm64v8-$TAG"
+            digest=$(docker manifest push "$REPO:$name" | grep -oE 'sha256:[0-9a-f]{64}' | tail -1)
+            test -n "$digest"
+            cosign sign --yes "$REPO@$digest"
+          done
 
   darwin:
     if: ${{ !cancelled() && needs.goreleaser.outputs.tag != '' }}

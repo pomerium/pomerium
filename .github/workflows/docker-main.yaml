@@ -50,6 +50,9 @@ jobs:
       - name: gcloud auth configure-docker
         run: gcloud auth configure-docker us-central1-docker.pkg.dev
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Prepare Image Metadata
         id: metadata
         run: |
@@ -114,13 +117,25 @@ jobs:
             POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Main Manifest
+        env:
+          REPO: us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium
+          TAGS: ${{ steps.metadata.outputs.tags }}
+          SHA_TAG: ${{ steps.metadata.outputs.sha-tag }}
         run: |
-          for tag in ${{ steps.metadata.outputs.tags }}
+          set -euo pipefail
+          signed=""
+          for tag in $TAGS
           do
-            docker manifest create -a $tag \
-              us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:${{ steps.metadata.outputs.sha-tag }}-amd64 \
-              us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:${{ steps.metadata.outputs.sha-tag }}-arm64v8
-            docker manifest push $tag
+            docker manifest create -a "$tag" \
+              "$REPO:$SHA_TAG-amd64" \
+              "$REPO:$SHA_TAG-arm64v8"
+            digest=$(docker manifest push "$tag" | grep -oE 'sha256:[0-9a-f]{64}' | tail -1)
+            test -n "$digest"
+            # the tags usually share one digest, so sign each digest once
+            case " $signed " in
+              *" $digest "*) ;;
+              *) cosign sign --yes "$REPO@$digest"; signed="$signed $digest" ;;
+            esac
           done
 
       - name: Docker Publish - Debug Main AMD64
@@ -158,11 +173,16 @@ jobs:
             POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Debug Main Manifest
+        env:
+          REPO: us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium
         run: |
-          docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-main \
-            us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-amd64-main \
-            us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-arm64v8-main
-          docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-main
+          set -euo pipefail
+          docker manifest create -a "$REPO:debug-main" \
+            "$REPO:debug-amd64-main" \
+            "$REPO:debug-arm64v8-main"
+          digest=$(docker manifest push "$REPO:debug-main" | grep -oE 'sha256:[0-9a-f]{64}' | tail -1)
+          test -n "$digest"
+          cosign sign --yes "$REPO@$digest"
 
   deploy:
     runs-on: ubuntu-22.04
