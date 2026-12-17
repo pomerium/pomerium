@@ -37,16 +37,18 @@ import (
 
 // Request contains the inputs needed for evaluation.
 type Request struct {
-	IsInternal         bool
-	IsConsole          bool
-	Policy             *config.Policy
-	HTTP               RequestHTTP
-	SSH                RequestSSH
-	MCP                RequestMCP
-	Session            RequestSession
-	BearerTokenFormat  configpb.BearerTokenFormat
-	EnvoyRouteChecksum uint64
-	EnvoyRouteID       string
+	IsInternal        bool
+	IsConsole         bool
+	Policy            *config.Policy
+	HTTP              RequestHTTP
+	SSH               RequestSSH
+	MCP               RequestMCP
+	Session           RequestSession
+	BearerTokenFormat configpb.BearerTokenFormat
+	// PassIdentityHeaders reports whether identity headers are enabled for this request.
+	PassIdentityHeaders bool
+	EnvoyRouteChecksum  uint64
+	EnvoyRouteID        string
 }
 
 // RequestHTTP is the HTTP field in the request.

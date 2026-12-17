@@ -80,6 +80,7 @@ func (a *Authorize) Check(ctx context.Context, in *envoy_service_auth_v3.CheckRe
 	// upstream, so neither may be rejected here.
 	cfg := a.currentConfig.Load()
 	req.BearerTokenFormat = cfg.GetBearerTokenFormatForPolicy(req.Policy)
+	req.PassIdentityHeaders = req.Policy.GetPassIdentityHeaders(cfg.Options)
 	if req.BearerTokenFormat == configpb.BearerTokenFormat_BEARER_TOKEN_FORMAT_JWT &&
 		hasCookieAndBearer(hreq, cfg.Options.CookieName) {
 		log.Ctx(ctx).Info().
