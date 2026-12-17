@@ -158,10 +158,8 @@ func (syncer *Syncer) Close() error {
 // Run runs the Syncer.
 func (syncer *Syncer) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
-	go func() {
-		<-syncer.closeCtx.Done()
-		cancel()
-	}()
+	stop := context.AfterFunc(syncer.closeCtx, cancel)
+	defer stop()
 
 	for {
 		var err error
@@ -175,10 +173,14 @@ func (syncer *Syncer) Run(ctx context.Context) error {
 		syncer.recordOverallSyncState(ctx, SyncInactive)
 		if err != nil {
 			syncer.logError(ctx, err, "error during sync")
+			nextBackoff := syncer.cfg.NextBackOff()
+			if nextBackoff == backoff.Stop {
+				return err
+			}
 			select {
 			case <-ctx.Done():
 				return context.Cause(ctx)
-			case <-time.After(syncer.cfg.BackOff.NextBackOff()):
+			case <-time.After(nextBackoff):
 			}
 		}
 	}
@@ -268,7 +270,8 @@ func (syncer *Syncer) sync(ctx context.Context) error {
 				start := time.Now()
 				syncer.handler.UpdateRecords(
 					context.WithValue(ctx, contextkeys.UpdateRecordsVersion, res.Record.GetVersion()),
-					syncer.serverVersion, []*databrokerpb.Record{res.Record})
+					syncer.serverVersion, []*databrokerpb.Record{res.Record},
+				)
 				syncer.onUpdateRecords(ctx, start, 1)
 			}
 		}

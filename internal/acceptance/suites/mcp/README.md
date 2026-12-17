@@ -4,7 +4,7 @@ A container-based acceptance suite that exercises Pomerium's **MCP (Model Contex
 Protocol)** support end to end, the way a real client would:
 
 - a genuine **MCP client** built on the official [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) TypeScript SDK,
-- talking to an upstream **MCP server** that is **fronted by the official `pomerium/pomerium` container** acting as an OAuth 2.1 authorization server,
+- talking to an upstream **MCP server** that is **fronted by a `pomerium` container built from the current source** acting as an OAuth 2.1 authorization server,
 - with a **real Keycloak IdP** and a **browser-driven sign-in** performed by **Playwright**.
 
 Everything (Keycloak, the upstream MCP server, and Pomerium itself) is launched
@@ -56,6 +56,10 @@ make deps     # npm ci + playwright install chromium  (first time only)
 make test         # headless
 make test-headed  # watch the Keycloak sign-in in a real browser
 ```
+
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
 
 `make test` generates the mkcert leaf, exports `NODE_EXTRA_CA_CERTS` so the MCP
 client trusts Pomerium's TLS, then runs Playwright. The container stack is booted
@@ -128,5 +132,5 @@ tests/        Playwright specs
   Pomerium logs, e.g. `MCP_E2E_LOGS=1 make test`.
 - **Port conflicts on 8443/8080**: stop the `internal/acceptance` docker-compose
   stack (`make -C ../.. down`) or anything else bound to those ports.
-- **Different Pomerium image**: override with `POMERIUM_IMAGE=pomerium/pomerium:vX.Y.Z make test`.
+- **Different Pomerium image**: `make test` builds the image from the current source; override with `POMERIUM_IMAGE=pomerium/pomerium:vX.Y.Z make test`.
 ```

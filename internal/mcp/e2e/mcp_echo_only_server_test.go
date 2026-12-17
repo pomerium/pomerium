@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/quic-go/quic-go/http3"
@@ -36,6 +37,7 @@ type mcpEchoOnlyServer struct {
 	httpClient *http.Client
 	recorder   *upstreamRecorder
 	helloCalls *atomic.Int32
+	exchanges  atomic.Int64
 }
 
 func startMCPEchoOnlyServer(t *testing.T, proto upstreams.Protocol, editPolicy ...func(*config.Policy)) *mcpEchoOnlyServer {
@@ -95,7 +97,7 @@ func startMCPEchoOnlyServer(t *testing.T, proto upstreams.Protocol, editPolicy .
 	serverHandler := mcp.NewStreamableHTTPHandler(func(_ *http.Request) *mcp.Server {
 		return mcpServer
 	}, nil)
-	serverRecorder := &upstreamRecorder{next: serverHandler}
+	serverRecorder := &upstreamRecorder{next: caseInsensitiveMethods(serverHandler)}
 	serverUpstream.Handle("/", serverRecorder.ServeHTTP)
 
 	mcpServerConfig := &config.MCPServer{}
@@ -193,7 +195,32 @@ func (s *mcpEchoOnlyServer) protocolVersion() string {
 // omits the MCP-Protocol-Version header.
 func (s *mcpEchoOnlyServer) post(ctx context.Context, t testing.TB, exchange string, body []byte, protocolVersion string) (int, bodySizes) {
 	t.Helper()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.url, bytes.NewReader(body))
+	resp, err := s.httpClient.Do(s.newRequest(ctx, t, http.MethodPost, exchange, body, protocolVersion))
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	return resp.StatusCode, bodySizes{Request: len(body), Response: len(respBody)}
+}
+
+// send closes the response body unread: a GET may open a stream that stays open.
+func (s *mcpEchoOnlyServer) send(t testing.TB, method string, body []byte) (string, *http.Response, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	exchange := fmt.Sprintf("exchange-%d", s.exchanges.Add(1))
+	resp, err := s.httpClient.Do(s.newRequest(ctx, t, method, exchange, body, s.protocolVersion()))
+	if err != nil {
+		return exchange, nil, err
+	}
+	resp.Body.Close()
+	return exchange, resp, nil
+}
+
+// An empty protocolVersion omits the MCP-Protocol-Version header.
+func (s *mcpEchoOnlyServer) newRequest(ctx context.Context, t testing.TB, method, exchange string, body []byte, protocolVersion string) *http.Request {
+	t.Helper()
+	req, err := http.NewRequestWithContext(ctx, method, s.url, bytes.NewReader(body))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -202,12 +229,7 @@ func (s *mcpEchoOnlyServer) post(ctx context.Context, t testing.TB, exchange str
 		req.Header.Set("Mcp-Protocol-Version", protocolVersion)
 	}
 	req.Header.Set(exchangeHeader, exchange)
-	resp, err := s.httpClient.Do(req)
-	require.NoError(t, err)
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	return resp.StatusCode, bodySizes{Request: len(body), Response: len(respBody)}
+	return req
 }
 
 // exchangeHeader names a request so its body sizes can be matched up on both
@@ -219,8 +241,7 @@ type bodySizes struct {
 	Request, Response int
 }
 
-// upstreamRecorder records the request and response body sizes of each POST
-// the wrapped handler serves.
+// upstreamRecorder records request body sizes, and response body sizes of POSTs.
 type upstreamRecorder struct {
 	next http.Handler
 
@@ -230,29 +251,43 @@ type upstreamRecorder struct {
 }
 
 func (u *upstreamRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		u.next.ServeHTTP(w, r)
-		return
-	}
-
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	if r.Method != http.MethodPost {
+		// record first: a GET may open a stream that stays open
+		u.record(r, bodySizes{Request: len(body)})
+		u.next.ServeHTTP(w, r)
+		return
+	}
+
 	cw := &countingResponseWriter{ResponseWriter: w}
 	u.next.ServeHTTP(cw, r)
+	u.record(r, bodySizes{Request: len(body), Response: cw.n})
+}
 
+func (u *upstreamRecorder) record(r *http.Request, sizes bodySizes) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.maxReq = max(u.maxReq, len(body))
+	u.maxReq = max(u.maxReq, sizes.Request)
 	if exchange := r.Header.Get(exchangeHeader); exchange != "" {
 		if u.byExchange == nil {
 			u.byExchange = make(map[string]bodySizes)
 		}
-		u.byExchange[exchange] = bodySizes{Request: len(body), Response: cw.n}
+		u.byExchange[exchange] = sizes
 	}
+}
+
+// caseInsensitiveMethods serves a "post" as a POST, like ASP.NET Core routing.
+func caseInsensitiveMethods(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Method = strings.ToUpper(r.Method)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (u *upstreamRecorder) get(exchange string) (bodySizes, bool) {
@@ -282,6 +317,15 @@ func (w *countingResponseWriter) Write(b []byte) (int, error) {
 
 func (w *countingResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+var downstreamProtocols = []struct {
+	name  string
+	proto upstreams.Protocol
+}{
+	{"http1", upstreams.DialHTTP1},
+	{"http2", upstreams.DialHTTP2},
+	{"http3", upstreams.DialHTTP3},
 }
 
 // newDownstreamClient returns an HTTP client that reaches Pomerium only over

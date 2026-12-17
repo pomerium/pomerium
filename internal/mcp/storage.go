@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -41,6 +43,8 @@ type HandlerStorage interface {
 	GetPendingUpstreamAuthByState(ctx context.Context, stateID string) (*oauth21proto.PendingUpstreamAuth, error)
 	GetUpstreamOAuthClient(ctx context.Context, issuer, downstreamHost string) (*oauth21proto.UpstreamOAuthClient, error)
 	PutUpstreamOAuthClient(ctx context.Context, client *oauth21proto.UpstreamOAuthClient) error
+	HasMCPClientConsent(ctx context.Context, userID, routeID, clientID string) (bool, error)
+	PutMCPClientConsent(ctx context.Context, userID, routeID, clientID string) error
 }
 
 // Storage implements HandlerStorage using a databroker client.
@@ -511,5 +515,49 @@ func (storage *Storage) PutUpstreamOAuthClient(
 		Str("downstream-host", client.DownstreamHost).
 		Str("client-id", client.ClientId).
 		Msg("stored upstream oauth client registration")
+	return nil
+}
+
+func mcpClientConsentID(userID, routeID, clientID string) string {
+	return databroker.CompositeRecordID(map[string]any{"user_id": userID, "route_id": routeID, "client_id": clientID})
+}
+
+// HasMCPClientConsent reports whether the user approved the MCP client on the route.
+func (storage *Storage) HasMCPClientConsent(
+	ctx context.Context,
+	userID, routeID, clientID string,
+) (bool, error) {
+	_, err := storage.client().Get(ctx, &databroker.GetRequest{
+		Type: protoutil.GetTypeURL(new(oauth21proto.MCPClientConsent)),
+		Id:   mcpClientConsentID(userID, routeID, clientID),
+	})
+	if status.Code(err) == codes.NotFound {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to get MCP client consent: %w", err)
+	}
+	return true, nil
+}
+
+// PutMCPClientConsent stores the user's approval of an MCP client on a route.
+func (storage *Storage) PutMCPClientConsent(
+	ctx context.Context,
+	userID, routeID, clientID string,
+) error {
+	if userID == "" || routeID == "" || clientID == "" {
+		return fmt.Errorf("MCP client consent requires non-empty user_id, route_id, and client_id")
+	}
+	data := protoutil.NewAny(&oauth21proto.MCPClientConsent{UserId: userID, RouteId: routeID, ClientId: clientID})
+	_, err := storage.client().Put(ctx, &databroker.PutRequest{
+		Records: []*databroker.Record{{
+			Id:   mcpClientConsentID(userID, routeID, clientID),
+			Data: data,
+			Type: data.TypeUrl,
+		}},
+	})
+	if err != nil {
+		return fmt.Errorf("failed to store MCP client consent: %w", err)
+	}
 	return nil
 }

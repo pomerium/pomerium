@@ -102,7 +102,8 @@ func TestListenerMux(t *testing.T) {
 			require.NoError(t, err)
 			cc.Write(append(append(
 				[]byte{0x37, 0x32, 0x36, 0x31, byte(len(metadata))},
-				metadata...),
+				metadata...,
+			),
 				data...))
 		}
 
@@ -112,7 +113,8 @@ func TestListenerMux(t *testing.T) {
 			require.NoError(t, err)
 			cc.Write(append(append(
 				[]byte{0x37, 0x32, 0x36, 0x31, byte(len(metadata))},
-				metadata...),
+				metadata...,
+			),
 				data...))
 		}
 
@@ -182,7 +184,8 @@ func TestListenerMux_CloseWhileWaitingForProxyListenerAccept(t *testing.T) {
 
 			n, err := cc.Write(append(append(
 				[]byte{0x37, 0x32, 0x36, 0x31, byte(len("grpc"))},
-				"grpc"...),
+				"grpc"...,
+			),
 				"hello world"...))
 			assert.Equal(t, 20, n)
 			assert.NoError(t, err)
@@ -224,7 +227,8 @@ func TestListenerMux_ReadUnknownListenerID(t *testing.T) {
 
 				cc.Write(append(append(
 					[]byte{0x37, 0x32, 0x36, 0x31, byte(len(invalidID))},
-					invalidID...),
+					invalidID...,
+				),
 					"hello world"...))
 				cc.SetReadDeadline(time.Now().Add(100 * time.Millisecond)) // this shouldn't be hit
 				var b [1]byte
@@ -544,7 +548,8 @@ func TestListenerMux_ReAddAfterClose(t *testing.T) {
 
 		_, err = cc.Write(append(
 			[]byte{0x37, 0x32, 0x36, 0x31, byte(len("grpc"))},
-			"grpc"...))
+			"grpc"...,
+		))
 		require.NoError(t, err)
 
 		grpcListener.Close() // close before the connection can be accepted
@@ -558,7 +563,8 @@ func TestListenerMux_ReAddAfterClose(t *testing.T) {
 
 		_, err = cc.Write(append(
 			[]byte{0x37, 0x32, 0x36, 0x31, byte(len("grpc"))},
-			"grpc"...))
+			"grpc"...,
+		))
 		require.NoError(t, err)
 
 		virtualGrpcListener.Close() // close before the connection can be accepted
@@ -609,7 +615,8 @@ func TestListenerMux_CloseBeforeAnyConnectionsAccepted(t *testing.T) {
 		// mux with only virtual listeners is useless, but this at least shouldn't
 		// try to bind to the address or anything
 		l := mux.AddVirtualListener(
-			net.TCPAddrFromAddrPort(netip.MustParseAddrPort("255.255.255.255:1")), "http")
+			net.TCPAddrFromAddrPort(netip.MustParseAddrPort("255.255.255.255:1")), "http",
+		)
 		assert.NoError(t, l.Close())
 	}
 }
@@ -701,6 +708,22 @@ LOOP:
 
 	require.True(t, success)
 
+	// Sleep to allow the real accept loop to continue (see below). If the rlimit
+	// is restored before the real accept loop runs again, the next call to
+	// httpListener.Accept will block.
+
+	stopTimer := make(chan struct{})
+	go func() {
+		// failsafe to avoid a 10 minute timeout if this doesnt work
+		select {
+		case <-stopTimer:
+		case <-time.After(1 * time.Second):
+			httpListener.Close()
+			t.Error("Accept() blocked")
+		}
+	}()
+	time.Sleep(50 * time.Millisecond)
+
 	assert.NoError(t, unix.Setrlimit(unix.RLIMIT_NOFILE, &originalRlimit))
 
 	// After the first Accept failed on the real listener and the proxy listener
@@ -708,10 +731,11 @@ LOOP:
 	// listener right away. That will happen before the rlimit is able to be
 	// restored, so it will fail with the same error. The ListenerMux will again
 	// wait for the proxy listener to call Accept to receive the error (or for it
-	// to to close), so there will be one pending error to read first. Once this
-	// is read then Accept will be called a third time on the real listener, but
-	// the rlimit will have been restored so it will block and wait.
+	// to close), so there will be one pending error to read first. Once this is
+	// read then Accept will be called a third time on the real listener, but the
+	// rlimit will have been restored so it will block and wait.
 	_, err := httpListener.Accept()
+	close(stopTimer)
 	require.ErrorIs(t, err, syscall.EMFILE)
 
 	{

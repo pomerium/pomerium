@@ -235,6 +235,7 @@ type Upstream interface {
 type Route interface {
 	Modifier
 	URL() values.Value[string]
+	// To sets the route's destination, replacing the upstream's own address.
 	To(toURL values.Value[string]) Route
 	Policy(edit func(*config.Policy)) Route
 	PPL(ppl string) Route

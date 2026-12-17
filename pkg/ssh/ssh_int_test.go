@@ -41,6 +41,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/nullable"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	"github.com/pomerium/pomerium/pkg/ssh/ratelimit"
+	"github.com/pomerium/pomerium/pkg/storage"
 )
 
 //go:generate go tool go.uber.org/mock/mockgen -package ssh_test -destination ratelimit_mock_test.go github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3 RateLimitServiceServer
@@ -133,16 +134,18 @@ func (s *SSHTestSuite) SetupSuite() {
 		})
 }
 
-func (s *SSHTestSuite) toCertKey(pk gossh.Signer) gossh.Signer {
+func (s *SSHTestSuite) toCertKey(pk gossh.Signer, principals []string) gossh.Signer {
 	caSigner, err := gossh.NewSignerFromKey(s.ClientCAKey)
 	s.Require().NoError(err)
 	cert := &gossh.Certificate{
-		CertType:    gossh.UserCert,
-		Key:         pk.PublicKey(),
-		ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-		ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+		CertType:        gossh.UserCert,
+		Key:             pk.PublicKey(),
+		ValidPrincipals: principals,
+		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
-	cert.SignCert(rand.Reader, caSigner)
+	err = cert.SignCert(rand.Reader, caSigner)
+	s.Require().NoError(err)
 
 	certKey, err := gossh.NewCertSigner(cert, pk)
 	s.Require().NoError(err)
@@ -161,7 +164,7 @@ func (s *SSHTestSuite) newUser(opts IdpUserOptions) *IdpUser {
 	case CertKey:
 		return &IdpUser{
 			IdpUserOptions: opts,
-			SSHKey:         s.toCertKey(sshKey),
+			SSHKey:         s.toCertKey(sshKey, []string{"shared", opts.Claims["user"].(string)}),
 		}
 	default:
 		panic("invalid public key type")
@@ -553,7 +556,26 @@ func (s *SSHTestSuite) lookupUser(userEmail string) *IdpUser {
 	return user
 }
 
-func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail string) *gossh.ClientConfig {
+type TestClientAuthCallbacks interface {
+	OnAccessRequest(t *testing.T, requestID string)
+}
+
+type testClientAuthCallbacks struct {
+	onAccessRequest chan<- string
+}
+
+// OnAccessRequest implements [TestClientAuthCallbacks].
+func (cb *testClientAuthCallbacks) OnAccessRequest(t *testing.T, requestID string) {
+	select {
+	case cb.onAccessRequest <- requestID:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting to write to access request event channel")
+	}
+}
+
+var _ TestClientAuthCallbacks = (*testClientAuthCallbacks)(nil)
+
+func (s *SSHTestSuite) newClientConfigWithCallbacks(loginName string, route string, userEmail string, callbacks TestClientAuthCallbacks) *gossh.ClientConfig {
 	if matched, _ := regexp.MatchString(`user[A-Z]@example.com`, userEmail); !matched {
 		s.Require().NotContains(s.clientConfigUsersSeen, userEmail,
 			"test bug: do not call newClientConfig with the same route-scoped user twice during the same test")
@@ -564,16 +586,29 @@ func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail
 	if route != "" {
 		username += "@" + route
 	}
+
 	return &gossh.ClientConfig{
 		User: username,
 		Auth: []gossh.AuthMethod{
 			gossh.PublicKeys(user.SSHKey),
 			gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
-				return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
+				if strings.Contains(instruction, "https://") {
+					return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
+				} else if strings.Contains(instruction, "Request ID: ") {
+					if callbacks != nil {
+						callbacks.OnAccessRequest(s.T(), strings.TrimPrefix(instruction, "Request ID: "))
+					}
+					return []string{}, nil
+				}
+				return nil, fmt.Errorf("test bug: unexpected keyboard-interactive instruction: %s", instruction)
 			}),
 		},
 		HostKeyCallback: gossh.FixedHostKey(newPublicKey(s.T(), s.ServerHostKey.Public())),
 	}
+}
+
+func (s *SSHTestSuite) newClientConfig(loginName string, route string, userEmail string) *gossh.ClientConfig {
+	return s.newClientConfigWithCallbacks(loginName, route, userEmail, nil)
 }
 
 func (s *SSHTestSuite) dialFrom127002(cc *gossh.ClientConfig) (*gossh.Client, error) {
@@ -817,7 +852,7 @@ allow:
           - "{{ routeUserEmail 1 }}"
 `, func(api RouteTestAPI) {
 		s.Run("authorized via email", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -826,7 +861,7 @@ allow:
 			client.Close()
 		})
 		s.Run("email unauthorized", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
@@ -844,7 +879,7 @@ allow:
           - "{{ routeUserEmail 1 }}"
 `, func(api RouteTestAPI) {
 		s.Run("authorized via email and public key", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -853,7 +888,7 @@ allow:
 			client.Close()
 		})
 		s.Run("public key unauthorized", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
@@ -875,7 +910,7 @@ allow:
           - "{{ routeUserEmail 3 }}"
 `, func(api RouteTestAPI) {
 		s.Run("authorized via email and public key", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -884,7 +919,7 @@ allow:
 			client.Close()
 		})
 		s.Run("public key matches criteria but email is unauthorized", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
@@ -892,7 +927,7 @@ allow:
 		})
 		s.Run("public key accepted after retry", func() {
 			randomKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(3))
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
 			cc.Auth = nil
 			verify := expectAuthSequence(s.T(), cc,
 				seqPublicKeyAcceptedAfter1RetryThenKbdInit(s.T(),
@@ -908,7 +943,7 @@ allow:
 		})
 		s.Run("public key accepted after retry but email is unauthorized", func() {
 			randomKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(4))
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
 			cc.Auth = nil
 			verify := expectAuthSequence(s.T(), cc,
 				seqPublicKeyAcceptedAfter1RetryThenKbdInit(s.T(),
@@ -932,14 +967,14 @@ deny:
     - source_ip: "127.0.0.1"
 `, func(api RouteTestAPI) {
 			s.Run("source ip unauthorized", func() {
-				cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+				cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 				verify := expectAuthSequence(s.T(), cc, seqDeniedImmediately(s.T()))
 				defer verify()
 				_, err := s.upstream.Dial(cc)
 				s.ErrorContains(err, "Permission Denied")
 			})
 			s.Run("source ip not unauthorized", func() {
-				cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+				cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 				verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 				defer verify()
 
@@ -969,7 +1004,7 @@ deny:
 			s.ErrorContains(err, "Permission Denied")
 		})
 		s.Run("ssh username not denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -978,14 +1013,14 @@ deny:
 			client.Close()
 		})
 		s.Run("ssh public key denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(3))
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
 			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
 		})
 		s.Run("ssh public key not denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(4))
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -1000,11 +1035,11 @@ deny:
 allow:
   and:
     - source_ip: "127.0.0.2"
-    - ssh_username: "username"
+    - ssh_username: "shared"
     - authenticated_user: {}
 `, func(api RouteTestAPI) {
 			s.Run("source ip not allowed", func() {
-				cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+				cc := s.newClientConfig("shared", api.RouteName(), api.RouteUserEmail(1))
 				verify := expectAuthSequence(s.T(), cc, seqDeniedImmediately(s.T()))
 				defer verify()
 				_, err := s.upstream.Dial(cc)
@@ -1018,7 +1053,7 @@ allow:
 				s.ErrorContains(err, "Permission Denied")
 			})
 			s.Run("source ip and username allowed", func() {
-				cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(3))
+				cc := s.newClientConfig("shared", api.RouteName(), api.RouteUserEmail(3))
 				verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 				defer verify()
 
@@ -1048,14 +1083,14 @@ deny:
     - ssh_publickey: "{{ routeUserPublicKey 3 }}"
 `, func(api RouteTestAPI) {
 		s.Run("public key not allowed", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
 			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
 		})
 		s.Run("public key allowed and not denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -1064,7 +1099,7 @@ deny:
 			client.Close()
 		})
 		s.Run("public key denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(3))
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
@@ -1079,14 +1114,14 @@ allow:
     - authenticated_user: {}
 `, func(api RouteTestAPI) {
 		s.Run("public key not allowed", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
 			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
 		})
 		s.Run("public key allowed", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			client, err := s.upstream.Dial(cc)
@@ -1105,14 +1140,14 @@ allow:
 		// note: this policy is invalid, but that only becomes apparent after
 		// successfully authenticating with a public key
 		s.Run("public key unauthorized", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
 			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
 		})
 		s.Run("public key accepted, but unauthorized due to missing session criteria", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			if !future {
 				// Enable only the publickey handler here. In the current version this is equivalent to
 				// "allow any authenticated user" so if the kbdint handler is enabled, it will just be used
@@ -1146,7 +1181,7 @@ allow:
     - accept: {}
 `, func(api RouteTestAPI) {
 		s.Run("unauthorized due to invalid route", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			if !future {
 				// see above
 				cc.Auth = []gossh.AuthMethod{cc.Auth[0]}
@@ -1174,18 +1209,24 @@ allow:
 allow:
   and:
     - ssh_ca: "{{ .ClientCAKey }}"
-    - email: "{{ routeUserEmail 1 }}"
+    - email:
+        in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 2 }}"
+          - "{{ routeUserEmail 3 }}"
 `, func(api RouteTestAPI) {
 		s.Run("authorized cert key", func() {
 			user := s.lookupUser(api.RouteUserEmail(1))
-			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
-			certKey := s.toCertKey(randomUserKey)
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
-			cc.Auth = []gossh.AuthMethod{
-				gossh.PublicKeys(certKey),
-				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
-					return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
-				}),
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), user.Email)
+			if user.PublicKeyType != CertKey {
+				newRandomKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
+				certKey := s.toCertKey(newRandomKey, []string{api.RouteUserName(1)})
+				cc.Auth = []gossh.AuthMethod{
+					gossh.PublicKeys(certKey),
+					gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
+						return s.challengeImpl.Do(s.env.Context(), instruction, user.Email)
+					}),
+				}
 			}
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
@@ -1200,17 +1241,18 @@ allow:
 			randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			wrongCaSigner := newSignerFromKey(s.T(), newSSHKey(s.T()))
 			cert := &gossh.Certificate{
-				CertType:    gossh.UserCert,
-				Key:         randomUserKey.PublicKey(),
-				ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-				ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+				CertType:        gossh.UserCert,
+				Key:             randomUserKey.PublicKey(),
+				ValidPrincipals: []string{api.RouteUserName(2)},
+				ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+				ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 			}
-			cert.SignCert(rand.Reader, wrongCaSigner)
+			s.Require().NoError(cert.SignCert(rand.Reader, wrongCaSigner))
 
 			certKey, err := gossh.NewCertSigner(cert, randomUserKey)
 			s.Require().NoError(err)
 
-			cc := s.newClientConfig("username", api.RouteName(), user.Email)
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), user.Email)
 			cc.Auth = []gossh.AuthMethod{
 				gossh.PublicKeys(certKey),
 				gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
@@ -1221,6 +1263,29 @@ allow:
 			defer verify()
 			_, err = s.upstream.Dial(cc)
 			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
+		})
+
+		s.Run("cert key with invalid principal", func() {
+			user := s.lookupUser(api.RouteUserEmail(3))
+			wrongUsername := api.RouteUserName(2)
+			if user.PublicKeyType == CertKey {
+				cc := s.newClientConfig(wrongUsername, api.RouteName(), user.Email)
+				verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
+				defer verify()
+				_, err := s.upstream.Dial(cc)
+				s.ErrorContains(err, sshErrMsgPublicKeyAuthFailedNoMethodsRemain)
+			} else {
+				randomUserKey := newSignerFromKey(s.T(), newSSHKey(s.T()))
+				certKey := s.toCertKey(randomUserKey, []string{api.RouteUserName(3)})
+				cc := s.newClientConfig(wrongUsername, api.RouteName(), user.Email)
+				cc.Auth = []gossh.AuthMethod{
+					gossh.PublicKeys(certKey),
+				}
+				verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
+				defer verify()
+				_, err := s.upstream.Dial(cc)
+				s.ErrorContains(err, sshErrMsgPublicKeyAuthFailedNoMethodsRemain)
+			}
 		})
 	})
 
@@ -1285,14 +1350,14 @@ deny:
     - email: "{{ routeUserEmail 1 }}"
 `, func(api RouteTestAPI) {
 		s.Run("email allowed and denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
 			s.ErrorContains(err, "Permission Denied")
 		})
 		s.Run("email neither allowed nor denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
@@ -1323,14 +1388,14 @@ deny:
 
 	accessRequestTest := func(api RouteTestAPI) {
 		s.Run("request approved", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			client, err := dialAndApproveRequest(cc)
 			s.Require().NoError(err)
 			VerifyWorkingShell(s.T(), client)
 			client.Close()
 		})
 		s.Run("request denied", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			requestID := make(chan string, 1)
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdIntThenTwoPersonAuth(s.T(), requestID))
 			defer verify()
@@ -1388,7 +1453,7 @@ deny:
 	})
 
 	misconfiguredAccessRequestIgnoredTest := func(api RouteTestAPI) {
-		cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 		defer verify()
 		client, err := s.upstream.Dial(cc)
@@ -1438,7 +1503,7 @@ deny:
   and:
     - ssh_access_request_approved: {}
 `, func(api RouteTestAPI) {
-		cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 		requestID := make(chan string, 1)
 		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdIntThenTwoPersonAuth(s.T(), requestID))
 		defer verify()
@@ -1464,7 +1529,7 @@ allow:
     - ssh_access_request_approved: {}
     - ssh_access_request_approved: {}
 `, func(api RouteTestAPI) {
-		cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 		client, err := dialAndApproveRequest(cc)
 		s.Require().NoError(err)
 		VerifyWorkingShell(s.T(), client)
@@ -1481,7 +1546,7 @@ deny:
   nor:
     - ssh_access_request_approved: {}
 `, func(api RouteTestAPI) {
-		cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 		client, err := dialAndApproveRequest(cc)
 		s.Require().NoError(err)
 		VerifyWorkingShell(s.T(), client)
@@ -1502,7 +1567,7 @@ allow:
     - ssh_access_request_approved: {}
 `, func(api RouteTestAPI) {
 		s.Run("recording override enable", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_recording_override": "enabled",
 			})
@@ -1510,7 +1575,7 @@ allow:
 			s.ErrorContains(err, "authorization server requested an unknown channel filter: 'session_recording'")
 		})
 		s.Run("mirroring enabled", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_mirroring_receiver": "fake-cluster-id;127.0.0.1:12345",
 			})
@@ -1519,21 +1584,21 @@ allow:
 		})
 		// various internal error cases
 		s.Run("receiver string is invalid", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(3))
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_mirroring_receiver": "invalid-format",
 			})
 			s.ErrorContains(err, "malformed receiver string")
 		})
 		s.Run("receiver port missing", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(4))
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_mirroring_receiver": "fake-cluster-id;127.0.0.1",
 			})
 			s.ErrorContains(err, "address 127.0.0.1: missing port in address")
 		})
 		s.Run("receiver port invalid", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(5))
+			cc := s.newClientConfig(api.RouteUserName(5), api.RouteName(), api.RouteUserEmail(5))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_mirroring_receiver": "fake-cluster-id;127.0.0.1:70000",
 			})
@@ -1550,7 +1615,7 @@ allow:
     - ssh_access_request_approved: {}
 `, func(api RouteTestAPI) {
 		s.Run("recording override disable", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(1))
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			client, err := dialAndApproveRequest(cc, map[string]string{
 				"session_recording_override": "disabled",
 			})
@@ -1560,7 +1625,7 @@ allow:
 			client.Close()
 		})
 		s.Run("mirroring enabled", func() {
-			cc := s.newClientConfig("username", api.RouteName(), api.RouteUserEmail(2))
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
 			_, err := dialAndApproveRequest(cc, map[string]string{
 				"session_recording_override": "disabled",
 				"session_mirroring_receiver": "fake-cluster-id;127.0.0.1:12345",
@@ -1576,7 +1641,7 @@ allow:
 	rt.Start()
 
 	s.Run("internal cli", func() {
-		cc := s.newClientConfig("username", "", "userA@example.com")
+		cc := s.newClientConfig("userA", "", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 		defer verify()
 		client, err := s.upstream.Dial(cc)
@@ -1659,7 +1724,7 @@ allow:
 	// Log into the internal CLI first to create the session
 
 	{
-		cc := s.newClientConfig("username", "", "userA@example.com")
+		cc := s.newClientConfig("userA", "", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 		client, err := s.upstream.Dial(cc)
 		s.Require().NoError(err)
@@ -1672,7 +1737,7 @@ allow:
 
 	// Log in a few times to a route which this session is authorized for
 	for range 5 {
-		cc := s.newClientConfig("username", "route1", "userA@example.com")
+		cc := s.newClientConfig("userA", "route1", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, publicKeyMethodOnly)
 		client, err := s.upstream.Dial(cc)
 		s.Require().NoError(err)
@@ -1683,7 +1748,7 @@ allow:
 
 	// Log into a different route with the same session
 	{
-		cc := s.newClientConfig("username", "route2", "userA@example.com")
+		cc := s.newClientConfig("userA", "route2", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, publicKeyMethodOnly)
 		client, err := s.upstream.Dial(cc)
 		s.Require().NoError(err)
@@ -1694,7 +1759,7 @@ allow:
 
 	// Try to log into other routes which are not authorized for this session
 	{
-		cc := s.newClientConfig("username", "route3", "userA@example.com")
+		cc := s.newClientConfig("userA", "route3", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, publicKeyMethodFailure)
 		_, err := s.upstream.Dial(cc)
 		if !future {
@@ -1705,7 +1770,7 @@ allow:
 		verify()
 	}
 	{
-		cc := s.newClientConfig("username", "route4", "userA@example.com")
+		cc := s.newClientConfig("userA", "route4", "userA@example.com")
 		verify := expectAuthSequence(s.T(), cc, publicKeyMethodOnly)
 		_, err := s.upstream.Dial(cc)
 		s.Require().ErrorContains(err, "Permission Denied")
@@ -1726,7 +1791,7 @@ allow:
 		},
 	})
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "route1", "route1-user1@example.com"))
+	client, err := s.upstream.Dial(s.newClientConfig("route1-user1", "route1", "route1-user1@example.com"))
 	s.Require().NoError(err)
 	defer client.Close()
 
@@ -1762,7 +1827,7 @@ allow:
 
 func (s *SSHTestSuite) TestAddRemoveRoutes() {
 	s.start([]RouteOptions{}) // start with 0 routes
-	cc := s.newClientConfig("username", "route1", "route1-user1@example.com")
+	cc := s.newClientConfig("route1-user1", "route1", "route1-user1@example.com")
 	_, err := s.upstream.Dial(cc)
 	s.Require().ErrorContains(err, "Permission Denied")
 
@@ -1816,13 +1881,13 @@ allow:
 	})
 
 	{
-		client, err := s.upstream.Dial(s.newClientConfig("username", "route1", "route1-user1@example.com"))
+		client, err := s.upstream.Dial(s.newClientConfig("route1-user1", "route1", "route1-user1@example.com"))
 		s.Require().NoError(err)
 		VerifyWorkingShell(s.T(), client)
 		_ = client.Close()
 	}
 
-	cc := s.newClientConfig("username", "route2", "route2-user1@example.com")
+	cc := s.newClientConfig("route2-user1", "route2", "route2-user1@example.com")
 	_, err := s.upstream.Dial(cc)
 	s.Require().ErrorContains(err, "Permission Denied")
 
@@ -1864,7 +1929,7 @@ allow:
 	}, 2*time.Second, 200*time.Millisecond, "expected error when connecting to removed route after config update")
 
 	{
-		client, err := s.upstream.Dial(s.newClientConfig("username", "route1", "route1-user2@example.com"))
+		client, err := s.upstream.Dial(s.newClientConfig("route1-user2", "route1", "route1-user2@example.com"))
 		s.Require().NoError(err)
 		VerifyWorkingShell(s.T(), client)
 		_ = client.Close()
@@ -1884,7 +1949,7 @@ allow:
 		},
 	})
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "route1", "route1-user1@example.com"))
+	client, err := s.upstream.Dial(s.newClientConfig("route1-user1", "route1", "route1-user1@example.com"))
 	s.Require().NoError(err)
 	waitC := make(chan error, 1)
 	go func() {
@@ -1931,7 +1996,7 @@ allow:
 		},
 	})
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "route2", "route2-user1@example.com"))
+	client, err := s.upstream.Dial(s.newClientConfig("route2-user1", "route2", "route2-user1@example.com"))
 	s.Require().NoError(err)
 	waitC := make(chan error, 1)
 	go func() {
@@ -1980,7 +2045,7 @@ allow:
 	for i := range len(randomKeys) {
 		randomKeys[i] = newSignerFromKey(s.T(), newSSHKey(s.T()))
 	}
-	cc := s.newClientConfig("username", "route1", "route1-user1@example.com")
+	cc := s.newClientConfig("route1-user1", "route1", "route1-user1@example.com")
 	cc.Auth = []gossh.AuthMethod{
 		gossh.PublicKeys(append(randomKeys, s.lookupUser("route1-user1@example.com").SSHKey)...),
 		gossh.KeyboardInteractive(func(_, instruction string, _ []string, _ []bool) (answers []string, err error) {
@@ -2022,7 +2087,7 @@ allow:
 	dbClient := s.env.NewDataBrokerServiceClient()
 	user := s.lookupUser("route1-user1@example.com")
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "route1", user.Email))
+	client, err := s.upstream.Dial(s.newClientConfig("route1-user1", "route1", user.Email))
 	s.Require().NoError(err)
 	defer client.Close()
 
@@ -2054,6 +2119,163 @@ allow:
 	case <-revoked:
 	case <-time.After(10 * time.Second):
 		s.Fail("timed out waiting for session to be revoked")
+	}
+}
+
+func (s *SSHTestSuite) TestRevokeSessionWhileWaitingForAccessRequestApproval() {
+	s.start([]RouteOptions{
+		{
+			Name: "route1",
+			PPLTemplate: `
+allow:
+  and:
+    - email: "route1-user1@example.com"
+    - ssh_access_request_approved: {}
+`,
+		},
+	})
+
+	dbClient := s.env.NewDataBrokerServiceClient()
+	user1 := s.lookupUser("route1-user1@example.com")
+
+	errC := make(chan error, 2)
+	requestID := make(chan string)
+	cc := s.newClientConfigWithCallbacks("username", "route1", user1.Email, &testClientAuthCallbacks{
+		onAccessRequest: requestID,
+	})
+	go func() {
+		_, err := s.upstream.Dial(cc)
+		errC <- err
+	}()
+	go func() {
+		_, err := s.upstream.Dial(cc)
+		errC <- err
+	}()
+
+	var idA, idB string // unordered
+	select {
+	case idA = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for first request ID")
+		return
+	}
+	select {
+	case idB = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for second request ID")
+		return
+	}
+
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   idA,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		record, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   idB,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+
+		var accessReq session.StreamAccessRequest
+		s.Require().NoError(record.GetRecord().Data.UnmarshalTo(&accessReq))
+		_, err = storage.DeleteDataBrokerRecord(s.env.Context(), dbClient,
+			"type.googleapis.com/session.Session", accessReq.Params.SessionId)
+		s.Require().NoError(err)
+		for i := range 2 {
+			select {
+			case err := <-errC:
+				s.ErrorContains(err, "Permission Denied")
+			case <-time.After(10 * time.Second):
+				s.Fail(fmt.Sprintf("timed out waiting for session %d to be revoked", i))
+			}
+		}
+		return
+	}
+}
+
+func (s *SSHTestSuite) TestRevokeSessionBindingWhileWaitingForAccessRequestApproval() {
+	s.start([]RouteOptions{
+		{
+			Name: "route1",
+			PPLTemplate: `
+allow:
+  and:
+    - email:
+        is: "route1-user1@example.com"
+    - ssh_access_request_approved: {}
+`,
+		},
+	})
+
+	dbClient := s.env.NewDataBrokerServiceClient()
+	user := s.lookupUser("route1-user1@example.com")
+
+	errC := make(chan error, 1)
+	requestID := make(chan string)
+	go func() {
+		_, err := s.upstream.Dial(s.newClientConfigWithCallbacks("username", "route1", user.Email, &testClientAuthCallbacks{
+			onAccessRequest: requestID,
+		}))
+		errC <- err
+	}()
+
+	var id string
+	select {
+	case id = <-requestID:
+	case <-time.After(10 * time.Second):
+		s.Fail("timed out waiting for request ID")
+		return
+	}
+
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.StreamAccessRequest",
+			Id:   id,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+	}
+
+	sessionBindingID := SessionBindingIDFromPublicKey(user.SSHKey.PublicKey())
+	for range 20 {
+		if !s.Len(errC, 0, "unexpected error received from client") {
+			s.FailNow((<-errC).Error())
+		}
+		_, err := dbClient.Get(s.env.Context(), &databroker.GetRequest{
+			Type: "type.googleapis.com/session.SessionBinding",
+			Id:   sessionBindingID,
+		})
+		if databroker.IsNotFound(err) {
+			time.Sleep(100 * time.Millisecond)
+			continue
+		}
+		_, err = storage.DeleteDataBrokerRecord(s.env.Context(), dbClient,
+			"type.googleapis.com/session.SessionBinding", sessionBindingID)
+
+		s.Require().NoError(err)
+		select {
+		case err := <-errC:
+			s.ErrorContains(err, "Permission Denied")
+		case <-time.After(10 * time.Second):
+			s.Fail("timed out waiting for session to be revoked")
+		}
+		return
 	}
 }
 
@@ -2338,7 +2560,7 @@ allow:
 		},
 	})
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "", "route1-user1@example.com"))
+	client, err := s.upstream.Dial(s.newClientConfig("route1-user1", "", "route1-user1@example.com"))
 	s.Require().NoError(err)
 	defer client.Close()
 
@@ -2354,7 +2576,7 @@ allow:
 func (s *SSHTestSuite) TestWhoami() {
 	s.start([]RouteOptions{})
 
-	client, err := s.upstream.Dial(s.newClientConfig("username", "", "userA@example.com"))
+	client, err := s.upstream.Dial(s.newClientConfig("userA", "", "userA@example.com"))
 	s.Require().NoError(err)
 	defer client.Close()
 
@@ -2417,7 +2639,7 @@ allow:
 		},
 	})
 
-	cc := s.newClientConfig("username", "route1", "route1-user1@example.com")
+	cc := s.newClientConfig("route1-user1", "route1", "route1-user1@example.com")
 	client1, err := s.upstream.Dial(cc)
 	s.Require().NoError(err)
 	defer client1.Close()

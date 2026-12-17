@@ -18,6 +18,7 @@ jobs:
   goreleaser:
     permissions:
       contents: write
+      id-token: write
       issues: read
       pull-requests: read
     runs-on: ubuntu-22.04
@@ -54,13 +55,13 @@ jobs:
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
         with:
           project_id: ${{ secrets.GCP_PRODUCTION_PROJECT_ID }}
-          credentials_json: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          workload_identity_provider: projects/95775604221/locations/global/workloadIdentityPools/github-actions/providers/github
 
       - name: gcloud sdk
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
 
       - name: Gcloud login
-        run: gcloud auth configure-docker gcr.io,us-central1-docker.pkg.dev
+        run: gcloud auth configure-docker us-central1-docker.pkg.dev
 
       - name: Get GoReleaser version
         id: goreleaser-version
@@ -86,28 +87,6 @@ jobs:
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
           echo "version=${TAG#v}" >> $GITHUB_OUTPUT
 
-      - name: Install Cloudsmith CLI
-        if: github.event_name == 'release' && !github.event.release.prerelease
-        run: |
-          pip3 install cloudsmith-cli
-
-      - name: Publish to Cloudsmith
-        if: github.event_name == 'release' && !github.event.release.prerelease
-        env:
-          CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
-          VERSION: ${{ steps.tagName.outputs.version }}
-        working-directory: dist/
-        run: |
-          RPMS="pomerium-${VERSION}-1.x86_64.rpm pomerium-${VERSION}-1.aarch64.rpm"
-          for pkg in $(echo $RPMS); do
-            cloudsmith push rpm pomerium/pomerium/el/any-version $pkg
-          done
-
-          DEBS="pomerium_${VERSION}-1_amd64.deb pomerium_${VERSION}-1_arm64.deb"
-          for pkg in $(echo $DEBS); do
-            cloudsmith push deb pomerium/pomerium/any-distro/any-version $pkg
-          done
-
       - name: Find latest tag
         if: github.event_name == 'release' && !github.event.release.prerelease
         id: latestTag
@@ -120,9 +99,6 @@ jobs:
         run: |
           docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:latest us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:arm64v8-${{ steps.tagName.outputs.tag }}
           docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:latest
-
-          docker tag gcr.io/pomerium-io/pomerium:${{ steps.tagName.outputs.tag }}-cloudrun gcr.io/pomerium-io/pomerium:latest-cloudrun
-          docker push gcr.io/pomerium-io/pomerium:latest-cloudrun
 
           docker manifest create -a us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot-amd64-${{ steps.tagName.outputs.tag }} us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot-arm64v8-${{ steps.tagName.outputs.tag }}
           docker manifest push us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:nonroot

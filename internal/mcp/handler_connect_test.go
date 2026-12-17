@@ -475,6 +475,14 @@ func (s *testConnectStorage) PutUpstreamOAuthClient(ctx context.Context, client 
 
 // Unused interface methods — panic if called unexpectedly.
 
+func (s *testConnectStorage) HasMCPClientConsent(context.Context, string, string, string) (bool, error) {
+	panic("unexpected call to HasMCPClientConsent")
+}
+
+func (s *testConnectStorage) PutMCPClientConsent(context.Context, string, string, string) error {
+	panic("unexpected call to PutMCPClientConsent")
+}
+
 func (s *testConnectStorage) RegisterClient(context.Context, *rfc7591v1.ClientRegistration) (string, error) {
 	panic("unexpected call to RegisterClient")
 }

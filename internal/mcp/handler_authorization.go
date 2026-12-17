@@ -170,6 +170,21 @@ func (srv *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	hostname := stripPort(r.Host)
 	info, infoOK := srv.hosts.GetServerHostInfo(hostname)
 	if infoOK && info.UpstreamURL != "" && info.RouteID != "" {
+		// The user must approve each client before it reaches the upstream flow.
+		consented, consentErr := srv.storage.HasMCPClientConsent(ctx, userID, info.RouteID, v.ClientId)
+		if consentErr != nil {
+			log.Ctx(ctx).Error().Err(consentErr).Msg("mcp/authorize: failed to check client consent")
+			if delErr := srv.storage.DeleteAuthorizationRequest(ctx, authReqID); delErr != nil {
+				log.Ctx(ctx).Error().Err(delErr).Str("id", authReqID).Msg("mcp/authorize: failed to clean up authorization request")
+			}
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !consented {
+			serveConsentPage(w, r, authReqID, v, client, info)
+			return
+		}
+
 		// Check existing upstream token — skip discovery if we already have a valid one.
 		token, tokenErr := srv.storage.GetUpstreamMCPToken(ctx, userID, info.RouteID, info.UpstreamURL)
 		if tokenErr != nil && status.Code(tokenErr) != codes.NotFound {

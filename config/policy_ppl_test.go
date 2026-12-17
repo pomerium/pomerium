@@ -86,7 +86,7 @@ domain_0 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := split(get_user_email(session, user, directory_user), "@")[1]
+	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	domain == "a.example.com"
 }
 
@@ -101,7 +101,7 @@ domain_1 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := split(get_user_email(session, user, directory_user), "@")[1]
+	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	domain == "b.example.com"
 }
 
@@ -116,7 +116,7 @@ domain_2 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := split(get_user_email(session, user, directory_user), "@")[1]
+	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	domain == "c.example.com"
 }
 
@@ -131,7 +131,7 @@ domain_3 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := split(get_user_email(session, user, directory_user), "@")[1]
+	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	domain == "d.example.com"
 }
 
@@ -146,7 +146,7 @@ domain_4 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := split(get_user_email(session, user, directory_user), "@")[1]
+	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	domain == "e.example.com"
 }
 
@@ -502,6 +502,10 @@ get_user_email(session, user, directory_user) := v if {
 
 else := v if {
 	v = user.email
+	some session_email_verified in object.get(object.get(session, "claims", {}), "email_verified", [true])
+	session_email_verified in {true, "true"}
+	some user_email_verified in object.get(object.get(user, "claims", {}), "email_verified", [true])
+	user_email_verified in {true, "true"}
 }
 
 else := ""

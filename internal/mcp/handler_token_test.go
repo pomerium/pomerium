@@ -99,7 +99,7 @@ func TestCreateTokenResponse(t *testing.T) {
 		require.NoError(t, err)
 
 		// Verify the access token can be decrypted and contains the session ID
-		decodedSessionID, err := srv.GetSessionIDFromAccessToken(resp.AccessToken)
+		decodedSessionID, _, err := srv.GetSessionAndVersionFromAccessToken(resp.AccessToken)
 		require.NoError(t, err)
 		assert.Equal(t, sessionID, decodedSessionID)
 	})
@@ -693,8 +693,7 @@ func TestRefreshTokenGrant(t *testing.T) {
 		w := httptest.NewRecorder()
 		srv.Token(w, req)
 
-		// Should return internal server error
-		assert.Equal(t, http.StatusInternalServerError, w.Code, "should return 500 when storage fails")
+		assertServerError(t, w)
 
 		// The old token should still be valid (not revoked) since we failed before revoking it
 		oldRecord, err := storage.GetMCPRefreshToken(ctx, refreshTokenRecord.Id)

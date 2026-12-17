@@ -24,7 +24,7 @@ before:
 
 builds:
   - id: pomerium
-    main: cmd/pomerium/main.go
+    main: ./cmd/pomerium
     binary: pomerium
     goarch:
       - amd64
@@ -34,11 +34,6 @@ builds:
 
     ldflags:
       - -s -w
-      - -X github.com/pomerium/pomerium/internal/version.Version={{.Version}}
-      - -X github.com/pomerium/pomerium/internal/version.GitCommit={{.ShortCommit}}
-      - -X github.com/pomerium/pomerium/internal/version.Timestamp={{.Timestamp}}
-      - -X github.com/pomerium/pomerium/internal/version.ProjectName=pomerium
-      - -X github.com/pomerium/pomerium/internal/version.ProjectURL=https://www.pomerium.com
       - -X github.com/pomerium/pomerium/internal/version.officialBuild=1
 
 archives:
@@ -124,24 +119,6 @@ dockers:
     build_flag_templates:
       - "--pull"
       - "--platform=linux/amd64"
-      - "--provenance=false"
-      - "--label=org.opencontainers.image.created={{.Date}}"
-      - "--label=org.opencontainers.image.title={{.ProjectName}}"
-      - "--label=org.opencontainers.image.licenses=LicenseRef-Pomerium-Community-Edition-1.0"
-      - "--label=org.opencontainers.image.revision={{.FullCommit}}"
-      - "--label=org.opencontainers.image.version={{.Version}}"
-      - "--label=org.opencontainers.image.source={{.GitURL}}"
-      - "--label=repository=http://github.com/pomerium/pomerium"
-      - "--label=homepage=http://www.pomerium.com"
-
-  - image_templates:
-      - "gcr.io/pomerium-io/pomerium:{{ .Tag }}-cloudrun"
-      - "gcr.io/pomerium-io/pomerium:v{{ .Major }}.{{ .Minor }}-cloudrun"
-    dockerfile: .github/Dockerfile-cloudrun
-    use: buildx
-    extra_files: *license_files
-    build_flag_templates:
-      - "--pull"
       - "--provenance=false"
       - "--label=org.opencontainers.image.created={{.Date}}"
       - "--label=org.opencontainers.image.title={{.ProjectName}}"
@@ -272,62 +249,3 @@ docker_manifests:
     image_templates:
       - us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-arm64v8-v{{ .Major }}.{{ .Minor }}
       - us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-amd64-v{{ .Major }}.{{ .Minor }}
-
-nfpms:
-  - id: pomerium
-
-    ids:
-      - pomerium
-
-    package_name: pomerium
-    vendor: Pomerium, Inc.
-    homepage: https://www.pomerium.com
-    description: Identity Aware Proxy
-    maintainer: Pomerium <info@pomerium.com>
-    license: LicenseRef-Pomerium-Community-Edition-1.0
-    epoch: 1
-    release: 1
-
-    formats:
-      - deb
-      - rpm
-
-    bindir: /usr/sbin
-
-    scripts:
-      preinstall: ospkg/preinstall.sh
-      postinstall: ospkg/postinstall.sh
-
-    contents:
-      - src: licenses/POMERIUM-COMMUNITY-LICENSE-1.0.txt
-        dst: /usr/share/pomerium/LICENSE
-
-      - src: ospkg/debian-copyright
-        dst: /usr/share/doc/pomerium/copyright
-        packager: deb
-
-      - src: licenses/POMERIUM-COMMUNITY-LICENSE-1.0.txt
-        dst: /usr/share/licenses/pomerium/LICENSE
-        type: license
-        packager: rpm
-
-      - dst: /etc/pomerium
-        type: dir
-
-      - src: ospkg/conf/config.yaml
-        dst: /etc/pomerium/config.yaml
-        type: config|noreplace
-
-      - src: ospkg/pomerium.service
-        dst: /usr/lib/systemd/system/pomerium.service
-
-    overrides:
-      deb:
-        dependencies:
-          - libsystemd0
-        file_name_template: "{{ .ProjectName }}_{{ .Version }}-{{ .Release }}_{{ .Arch }}"
-      rpm:
-        dependencies:
-          - systemd-libs
-        file_name_template: >-
-          {{ .ProjectName }}-{{ .Version }}-{{ .Release }}.{{ if eq .Arch "amd64" }}x86_64{{ else if eq .Arch "arm64" }}aarch64{{ else }}{{ .Arch }}{{ end }}

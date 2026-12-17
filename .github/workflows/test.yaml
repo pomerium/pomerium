@@ -9,6 +9,9 @@ on:
 
 jobs:
   integration:
+    permissions:
+      contents: read
+      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -44,11 +47,38 @@ jobs:
       - name: integration tests
         env:
           GOTESTSUM_FORMAT: github-actions
+          GOTESTSUM_JUNITFILE: junit.xml
         run: |
           (cd ./integration/clusters/${{matrix.deployment}}-${{matrix.authenticate-flow}} && docker compose logs -f &)
           go tool gotestsum --packages="./integration/..." -- -tags integration -v
 
+      - name: publish junit report
+        if: ${{ !cancelled() }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: junit.xml
+          check_name: JUnit integration (${{ matrix.deployment }}-${{ matrix.authenticate-flow }})
+          # fork PRs get a read-only token and cannot create check runs
+          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
+          include_passed: false
+          # gotestsum --rerun-fails records the failed attempt and the passing
+          # rerun as separate testcases; merge them so flakes don't fail the check
+          check_retries: true
+          flaky_summary: true
+
+      - name: upload junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: junit.xml
+          name: junit integration ${{ matrix.deployment }}-${{ matrix.authenticate-flow }}
+          retention-days: 7
+          if-no-files-found: ignore
+
   e2e:
+    permissions:
+      contents: read
+      checks: write
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -67,9 +97,36 @@ jobs:
       - name: e2e tests
         env:
           GOTESTSUM_FORMAT: github-actions
+          GOTESTSUM_JUNITFILE: junit.xml
         run: make test-e2e
 
+      - name: publish junit report
+        if: ${{ !cancelled() }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: junit.xml
+          check_name: JUnit e2e
+          # fork PRs get a read-only token and cannot create check runs
+          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
+          include_passed: false
+          # gotestsum --rerun-fails records the failed attempt and the passing
+          # rerun as separate testcases; merge them so flakes don't fail the check
+          check_retries: true
+          flaky_summary: true
+
+      - name: upload junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: junit.xml
+          name: junit e2e
+          retention-days: 7
+          if-no-files-found: ignore
+
   build:
+    permissions:
+      contents: read
+      checks: write
     strategy:
       fail-fast: false
       matrix:
@@ -100,7 +157,31 @@ jobs:
         timeout-minutes: 30
         env:
           GOTESTSUM_FORMAT: github-actions
+          GOTESTSUM_JUNITFILE: junit.xml
         run: make cover
+
+      - name: publish junit report
+        if: ${{ !cancelled() }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: junit.xml
+          check_name: JUnit test (${{ matrix.platform }})
+          # fork PRs get a read-only token and cannot create check runs
+          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
+          include_passed: false
+          # gotestsum --rerun-fails records the failed attempt and the passing
+          # rerun as separate testcases; merge them so flakes don't fail the check
+          check_retries: true
+          flaky_summary: true
+
+      - name: upload junit report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          path: junit.xml
+          name: junit test ${{ matrix.platform }}
+          retention-days: 7
+          if-no-files-found: ignore
 
       - uses: jandelgado/gcov2lcov-action@e4612787670fc5b5f49026b8c29c5569921de1db
         if: matrix.platform == 'ubuntu-latest'

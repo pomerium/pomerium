@@ -128,3 +128,12 @@ func GetTypeURL(msg proto.Message) string {
 	const urlPrefix = "type.googleapis.com/"
 	return urlPrefix + string(msg.ProtoReflect().Descriptor().FullName())
 }
+
+// GetTypeURLFor gets the TypeURL for a protobuf message type.
+func GetTypeURLFor[T any, TMsg interface {
+	*T
+	proto.Message
+}]() string {
+	var msg TMsg
+	return GetTypeURL(msg)
+}

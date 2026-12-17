@@ -16,7 +16,7 @@ import (
 func TestBuilder_BuildBootstrapAdmin(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	t.Run("valid", func(t *testing.T) {
 		cfg := config.New(&config.Options{
 			EnvoyAdminAddress: "localhost:9901",
@@ -34,7 +34,7 @@ func TestBuilder_BuildBootstrapAdmin(t *testing.T) {
 func TestBuilder_BuildBootstrapLayeredRuntime(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), true)
 	staticCfg, err := b.BuildBootstrapLayeredRuntime(t.Context(), config.New(nil))
 	assert.NoError(t, err)
 	testutil.AssertProtoJSONEqual(t, `
@@ -62,7 +62,7 @@ func TestBuilder_BuildBootstrapStaticResources(t *testing.T) {
 	t.Parallel()
 
 	t.Run("valid", func(t *testing.T) {
-		b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), nil, true)
+		b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), true)
 		staticCfg, err := b.BuildBootstrapStaticResources(t.Context(), config.New(nil), false)
 		assert.NoError(t, err)
 		testutil.AssertProtoJSONEqual(t, `
@@ -120,7 +120,7 @@ func TestBuilder_BuildBootstrapStaticResources(t *testing.T) {
 		`, staticCfg)
 	})
 	t.Run("bad gRPC address", func(t *testing.T) {
-		b := New("local-connect", "xyz:zyx", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), nil, true)
+		b := New("local-connect", "xyz:zyx", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), true)
 		_, err := b.BuildBootstrapStaticResources(t.Context(), config.New(nil), false)
 		assert.Error(t, err)
 	})
@@ -129,7 +129,7 @@ func TestBuilder_BuildBootstrapStaticResources(t *testing.T) {
 func TestBuilder_BuildBootstrapStatsConfig(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	t.Run("valid", func(t *testing.T) {
 		statsCfg, err := b.BuildBootstrapStatsConfig(config.New(&config.Options{
 			Services: "all",
@@ -149,7 +149,7 @@ func TestBuilder_BuildBootstrapStatsConfig(t *testing.T) {
 func TestBuilder_BuildBootstrap(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "localhost:1111", "localhost:2222", "localhost:3333", "localhost:4444", filemgr.NewManager(), true)
 	t.Run("OverloadManager", func(t *testing.T) {
 		bootstrap, err := b.BuildBootstrap(t.Context(), config.New(&config.Options{
 			EnvoyAdminAddress: "localhost:9901",

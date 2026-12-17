@@ -120,10 +120,6 @@ func TestWebsocketViaMiddleEnvoy(t *testing.T) {
 
 			mid := newMiddleEnvoy(up.Addr(), tc.middleAllowsUpgrade)
 
-			// up.Route() pre-appends the upstream's own address to the
-			// route's to-list, and PolicyRoute.To appends rather than
-			// replaces. Build the route directly so it has a single
-			// upstream pointing at the middle Envoy.
 			route := &testenv.PolicyRoute{}
 			route.From(env.SubdomainURL("ws-mid"))
 			route.To(values.Bind(mid.Addr(), func(a string) string { return "http://" + a }))

@@ -106,7 +106,7 @@ func deriveJWKS(sharedSecret []byte) (*jose.JSONWebKeySet, error) {
 	if _, err := io.ReadFull(r, seed[:]); err != nil {
 		return nil, err
 	}
-	signingKey, err := keygen.RSA(2048, seed[:])
+	signingKey, err := keygen.RSA(4096, seed[:])
 	if err != nil {
 		return nil, err
 	}

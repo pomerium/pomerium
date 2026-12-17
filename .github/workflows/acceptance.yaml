@@ -294,6 +294,12 @@ jobs:
       - name: Test summary generator
         run: node --test internal/acceptance/scripts/generate-summary.test.mjs
 
+      - name: Test suite Makefiles and helpers
+        run: |
+          node --test \
+            internal/acceptance/suites/suites.test.mjs \
+            internal/acceptance/suites/mcp/mcp-client/consent.test.mjs
+
       - name: Download harness results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:

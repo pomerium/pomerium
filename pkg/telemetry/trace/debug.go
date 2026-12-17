@@ -143,8 +143,27 @@ func (*stackTraceProcessor) OnEnd(sdktrace.ReadOnlySpan) {
 
 // OnStart implements trace.SpanProcessor.
 func (*stackTraceProcessor) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
-	_, file, line, _ := runtime.Caller(2)
+	file, line := spanStartCaller()
 	s.SetAttributes(attribute.String("caller", fmt.Sprintf("%s:%d", file, line)))
+}
+
+// spanStartCaller returns the location of the code that started the span: the
+// first stack frame outside of this processor and the otel sdk's trace package.
+// The number of sdk frames between Tracer.Start and OnStart varies between sdk
+// versions, so a fixed skip count can't be used.
+func spanStartCaller() (file string, line int) {
+	var pcs [32]uintptr
+	n := runtime.Callers(3, pcs[:]) // skip runtime.Callers, spanStartCaller, OnStart
+	frames := runtime.CallersFrames(pcs[:n])
+	for {
+		frame, more := frames.Next()
+		if !strings.HasPrefix(frame.Function, "go.opentelemetry.io/otel/sdk/trace.") {
+			return frame.File, frame.Line
+		}
+		if !more {
+			return frame.File, frame.Line
+		}
+	}
 }
 
 // Shutdown implements trace.SpanProcessor.
@@ -315,6 +334,35 @@ func (t *spanTracker) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
 // Only has an effect when the WarnOnIncompleteSpans debug flag is enabled.
 var ShutdownGracePeriod = 2 * time.Second
 
+// waitForInflightSpans waits up to ShutdownGracePeriod for in-flight spans to
+// end. It must be called before the tracer provider is shut down: once
+// TracerProvider.Shutdown starts, the sdk no longer calls OnEnd on its span
+// processors, so spans ending after that point are never observed here.
+func (t *spanTracker) waitForInflightSpans() {
+	if !t.debugFlags.Check(WarnOnIncompleteSpans) {
+		return
+	}
+	inflightCount := t.inflightSpanCount.Load()
+	if inflightCount <= 0 || ShutdownGracePeriod <= 0 {
+		return
+	}
+	endMsg(startMsg(fmt.Sprintf("Waiting up to %s for %d in-flight spans to complete\n", ShutdownGracePeriod.String(), inflightCount)))
+	pollInterval := 100 * time.Millisecond
+	start := time.Now()
+	for {
+		time.Sleep(pollInterval)
+		count := t.inflightSpanCount.Load()
+		if count == 0 {
+			endMsg(startMsg(fmt.Sprintf("All spans completed successfully in %s\n", time.Since(start).Round(pollInterval))))
+			return
+		}
+		if time.Since(start) >= ShutdownGracePeriod {
+			endMsg(startMsg(fmt.Sprintf("Timed out: %d/%d spans completed within the grace period\n", inflightCount-count, inflightCount)))
+			return
+		}
+	}
+}
+
 // Shutdown implements trace.SpanProcessor.
 func (t *spanTracker) Shutdown(_ context.Context) error {
 	if t.debugFlags == 0 {
@@ -346,24 +394,6 @@ func (t *spanTracker) Shutdown(_ context.Context) error {
 			}
 		}
 		if t.debugFlags.Check(WarnOnIncompleteSpans) {
-			inflightCount := t.inflightSpanCount.Load()
-			if inflightCount > 0 && ShutdownGracePeriod > 0 {
-				endMsg(startMsg(fmt.Sprintf("Waiting up to %s for %d in-flight spans to complete\n", ShutdownGracePeriod.String(), inflightCount)))
-				pollInterval := 100 * time.Millisecond
-				start := time.Now()
-				for {
-					time.Sleep(pollInterval)
-					count := t.inflightSpanCount.Load()
-					if count == 0 {
-						endMsg(startMsg(fmt.Sprintf("All spans completed successfully in %s\n", time.Since(start).Round(pollInterval))))
-						break
-					}
-					if time.Since(start) >= ShutdownGracePeriod {
-						endMsg(startMsg(fmt.Sprintf("Timed out: %d/%d spans completed within the grace period\n", inflightCount-count, inflightCount)))
-						break
-					}
-				}
-			}
 			if t.debugFlags.Check(TrackAllSpans) {
 				incompleteSpans := []*spanInfo{}
 				t.inflightSpansMu.LockAll()

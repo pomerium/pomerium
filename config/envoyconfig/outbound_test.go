@@ -9,7 +9,7 @@ import (
 func Test_buildOutboundRoutes(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
 	routes := b.buildOutboundRoutes()
 	testutil.AssertProtoJSONEqual(t, `[
 		{
@@ -27,6 +27,38 @@ func Test_buildOutboundRoutes(t *testing.T) {
 				"idleTimeout": "0s",
 				"timeout": "0s"
 			}
+		},
+		{
+			"match": {
+				"prefix": "/pomerium.extensions.ssh.StreamManagement/",
+				"grpc": {}
+			},
+			"route": {
+				"cluster": "pomerium-authorize",
+				"autoHostRewrite": true,
+				"timeout": "0s",
+				"idleTimeout": "0s"
+			},
+			"decorator": {
+				"operation": "Outbound (grpc): pomerium-authorize /pomerium.extensions.ssh.StreamManagement/"
+			},
+			"name": "pomerium-authorize"
+		},
+		{
+			"match": {
+				"prefix": "/envoy.extensions.health_check.event_sinks.grpc.HealthCheckEventSink/",
+				"grpc": {}
+			},
+			"route": {
+					"cluster": "pomerium-authorize",
+					"autoHostRewrite": true,
+					"timeout": "0s",
+					"idleTimeout": "0s"
+			},
+			"decorator": {
+				"operation": "Outbound (grpc): pomerium-authorize /envoy.extensions.health_check.event_sinks.grpc.HealthCheckEventSink/"
+			},
+			"name": "pomerium-authorize"
 		},
 		{
 			"match": {

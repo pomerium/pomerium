@@ -60,6 +60,10 @@ func TestPolicyEvaluator(t *testing.T) {
 		Id:     "s2",
 		UserId: "u2",
 	}
+	s3 := &session.Session{
+		Id:     "s3",
+		UserId: "u3",
+	}
 	u1 := &user.User{
 		Id:    "u1",
 		Email: "u1@example.com",
@@ -67,6 +71,10 @@ func TestPolicyEvaluator(t *testing.T) {
 	u2 := &user.User{
 		Id:    "u2",
 		Email: "u2@example.com",
+	}
+	u3 := &user.User{
+		Id:    "u3",
+		Email: `"u3@example.test"@example.com`,
 	}
 
 	t.Run("allowed", func(t *testing.T) {
@@ -266,6 +274,68 @@ func TestPolicyEvaluator(t *testing.T) {
 				Allow:  NewRuleResult(false),
 				Deny:   NewRuleResult(true, criteria.ReasonAccept, criteria.ReasonClientCertificateRequired),
 				Traces: []contextutil.PolicyEvaluationTrace{{Deny: true}, {ID: "p1", Deny: true}},
+			}, output)
+		})
+		t.Run("allow quoted literal email domain", func(t *testing.T) {
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+allow:
+  and:
+    - domain:
+        is: example.com
+`))
+			require.NoError(t, err)
+			p := &config.Policy{
+				From: "https://from.example.com",
+				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
+				SubPolicies: []config.SubPolicy{
+					{ID: "p1", Rego: []string{rego}},
+				},
+			}
+			output, err := eval(t,
+				p,
+				[]proto.Message{s3, u3},
+				&PolicyRequest{
+					HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
+					Session: RequestSession{ID: "s3"},
+
+					IsValidClientCertificate: true,
+				})
+			require.NoError(t, err)
+			assert.Equal(t, &PolicyResponse{
+				Allow:  NewRuleResult(true, criteria.ReasonDomainOK),
+				Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
+				Traces: []contextutil.PolicyEvaluationTrace{{}, {ID: "p1", Allow: true}},
+			}, output)
+		})
+		t.Run("deny quoted literal email domain", func(t *testing.T) {
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+allow:
+  and:
+    - domain:
+        is: example.test
+`))
+			require.NoError(t, err)
+			p := &config.Policy{
+				From: "https://from.example.com",
+				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
+				SubPolicies: []config.SubPolicy{
+					{ID: "p1", Rego: []string{rego}},
+				},
+			}
+			output, err := eval(t,
+				p,
+				[]proto.Message{s3, u3},
+				&PolicyRequest{
+					HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
+					Session: RequestSession{ID: "s3"},
+
+					IsValidClientCertificate: true,
+				})
+			require.NoError(t, err)
+			assert.Equal(t, &PolicyResponse{
+				Allow:  NewRuleResult(false, criteria.ReasonDomainUnauthorized),
+				Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
+				Traces: []contextutil.PolicyEvaluationTrace{{}, {ID: "p1", Allow: false}},
 			}, output)
 		})
 	})

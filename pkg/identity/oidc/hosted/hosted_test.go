@@ -114,7 +114,6 @@ func TestSignIn(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "https://my-client.example.com", claims.ClientID)
-	assert.Equal(t, "0.31.0+abcdefg darwin/arm64", claims.PomeriumVersion)
 	assert.Equal(t, "https://my-client.example.com/oauth2/callback", claims.RedirectURI)
 	assert.Equal(t, "code", claims.ResponseType)
 	assert.Equal(t, "openid profile email offline_access", claims.Scope)

@@ -7,6 +7,7 @@ import { useLayoutEffect } from "react";
 import ErrorPage from "./components/ErrorPage";
 import Footer from "./components/Footer";
 import Header from "./components/Header";
+import MCPConsentPage from "./components/MCPConsentPage";
 import RoutesPage from "./components/RoutesPage";
 import SessionBindingInfoPage from "./components/SessionBindingInfo";
 import SignedOutPage from "./components/SignedOutPage";
@@ -61,6 +62,9 @@ export default function App() {
       break;
     case "SessionBindingInfo":
       body = <SessionBindingInfoPage data={data} />;
+      break;
+    case "MCPConsent":
+      body = <MCPConsentPage data={data} />;
       break;
   }
 

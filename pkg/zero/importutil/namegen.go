@@ -304,8 +304,8 @@ func (t *domainTrie[T]) Walk(fn func(parents []string, node *domainTreeNode[T]))
 }
 
 func (n *domainTreeNode[T]) walk(prefix []string, fn func(parents []string, node *domainTreeNode[T])) {
+	fn(slices.Clone(prefix), n)
 	for key, child := range n.children {
-		fn(append(prefix, key), child)
 		child.walk(append(prefix, key), fn)
 	}
 }
@@ -317,12 +317,11 @@ func (t *domainTrie[T]) Insert(route T) {
 		return
 	}
 
-	hostname := u.Hostname()
-	if strings.HasPrefix(u.Scheme, "tcp+") || strings.HasPrefix(u.Scheme, "udp+") {
-		if domains := urlutil.GetDomainsForURL(u, false); len(domains) > 0 {
-			hostname = urlutil.StripPort(domains[0])
-		}
+	domains := urlutil.GetDomainsForURL(u, false)
+	if len(domains) == 0 {
+		return
 	}
+	hostname := urlutil.StripPort(domains[0])
 
 	parts := strings.Split(hostname, ".")
 	slices.Reverse(parts)

@@ -107,12 +107,13 @@ func TestRawFingerprintSHA256(t *testing.T) {
 	caSigner, err := gossh.NewSignerFromKey(clientCAKey)
 	require.NoError(t, err)
 	cert := &gossh.Certificate{
-		CertType:    gossh.UserCert,
-		Key:         sshKey.PublicKey(),
-		ValidAfter:  uint64(time.Now().Add(-1 * time.Minute).Unix()),
-		ValidBefore: uint64(time.Now().Add(1 * time.Hour).Unix()),
+		CertType:        gossh.UserCert,
+		Key:             sshKey.PublicKey(),
+		ValidPrincipals: []string{"username"},
+		ValidAfter:      uint64(time.Now().Add(-1 * time.Minute).Unix()),
+		ValidBefore:     uint64(time.Now().Add(1 * time.Hour).Unix()),
 	}
-	cert.SignCert(rand.Reader, caSigner)
+	require.NoError(t, cert.SignCert(rand.Reader, caSigner))
 
 	certKey, err := gossh.NewCertSigner(cert, sshKey)
 	require.NoError(t, err)
@@ -265,7 +266,7 @@ func (f *fakeIssuer) RevokeCode(context.Context, code.CodeID) error {
 	return fmt.Errorf("not implemented")
 }
 
-func (f *fakeIssuer) RevokeSessionBinding(context.Context, code.BindingID) error {
+func (f *fakeIssuer) RevokeSessionBinding(context.Context, *session.Handle, code.BindingID) error {
 	return fmt.Errorf("not implemented")
 }
 
@@ -273,6 +274,6 @@ func (f *fakeIssuer) RevokeSessionBindingBySession(context.Context, string) ([]*
 	return nil, fmt.Errorf("not implemented")
 }
 
-func (f *fakeIssuer) RevokeIdentityBinding(context.Context, code.BindingID) error {
+func (f *fakeIssuer) RevokeIdentityBinding(context.Context, *session.Handle, code.BindingID) error {
 	return fmt.Errorf("not implemented")
 }
