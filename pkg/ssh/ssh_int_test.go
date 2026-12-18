@@ -699,6 +699,7 @@ func (s *SSHTestSuite) fetchAndUpdateStreamAccessRequest(id string, f func(*data
 }
 
 func expectAuthSequence(t *testing.T, cc *gossh.ClientConfig, attemptListeners []func(ctx *gossh.ClientAuthContext) gossh.AuthMethod) (verify func()) {
+	t.Helper()
 	if !future {
 		return func() {}
 	}
@@ -714,6 +715,7 @@ func expectAuthSequence(t *testing.T, cc *gossh.ClientConfig, attemptListeners [
 		return m, nil
 	}
 	return func() {
+		t.Helper()
 		if !t.Failed() && len(attemptListeners) > 0 {
 			t.Errorf("auth sequence completed too early, %d additional steps did not occur", len(attemptListeners))
 		}
@@ -1166,7 +1168,8 @@ allow:
         - "{{ routeUserPublicKey 2 }}"
 `, func(api RouteTestAPI) {
 		// note: this policy is invalid, but that only becomes apparent after
-		// successfully authenticating with a public key
+		// successfully authenticating with a public key (to avoid giving up too
+		// much information about what the policy might be)
 		s.Run("public key unauthorized", func() {
 			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
@@ -1481,6 +1484,7 @@ deny:
 	})
 
 	misconfiguredAccessRequestIgnoredTest := func(api RouteTestAPI) {
+		s.T().Helper()
 		cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
 		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
 		defer verify()
@@ -1691,6 +1695,48 @@ allow:
 			},
 		)
 	}))
+
+	rt.AddRouteTest(`
+allow:
+  and:
+    - email:
+        in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 2 }}"
+`, func(api RouteTestAPI) {
+		s.Run("user 1 email accepted but public key denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
+		})
+		s.Run("user 2 email accepted and public key not denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.ShowErrorDetails = true
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				ID:   "enforced-1-id",
+				Name: "enforced-1-name",
+				SourcePPL: `
+deny:
+  and:
+    - ssh_publickey:
+        - "{{ routeUserPublicKey 1 }}"
+`,
+			},
+		)
+	}))
+
 	rt.AddRouteTest("", func(api RouteTestAPI) {
 		s.Run("log in with username matching email", func() {
 			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
@@ -1731,6 +1777,88 @@ allow:
   and:
     - email: "{{ routeUserEmail 2 }}"
     - ssh_username: other-username
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		s.Run("log in with user 1", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("log in with user 2", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				ID:   "enforced-1-id",
+				Name: "enforced-1-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 1 }}"
+    - ssh_access_request_approved: {}
+`,
+			},
+			config.SubPolicy{
+				ID:   "enforced-2-id",
+				Name: "enforced-2-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 2 }}"
+    - ssh_access_request_approved: {}
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		s.Run("deny from partial eval", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+		s.Run("log in with user 2", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				ID:   "enforced-1-id",
+				Name: "enforced-1-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 1 }}"
+    - ssh_publickey: "{{ routeUserPublicKey 2 }}"
+`,
+			},
+			config.SubPolicy{
+				ID:   "enforced-2-id",
+				Name: "enforced-2-name",
+				SourcePPL: `
+allow:
+  and:
+    - email: "{{ routeUserEmail 2 }}"
+    - ssh_publickey: "{{ routeUserPublicKey 2 }}"
 `,
 			},
 		)

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -36,7 +37,7 @@ import (
 )
 
 // Request contains the inputs needed for evaluation.
-type Request struct {
+type RequestWithoutSession struct {
 	IsInternal         bool
 	IsConsole          bool
 	Policy             *config.Policy
@@ -47,6 +48,10 @@ type Request struct {
 	BearerTokenFormat  configpb.BearerTokenFormat
 	EnvoyRouteChecksum uint64
 	EnvoyRouteID       string
+}
+type Request struct {
+	RequestWithoutSession
+	Session RequestSession
 }
 
 // RequestHTTP is the HTTP field in the request.
@@ -348,6 +353,29 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 	return res, nil
 }
 
+func (e *Evaluator) EvaluateWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
+	ctx, span := trace.Continue(ctx, "authorize.Evaluator.EvaluateWithoutSession")
+	defer span.End()
+
+	if req.IsInternal {
+		var policyOutput EvaluateWithoutSessionResponse
+		out, err := e.evaluateInternal(ctx, &Request{RequestWithoutSession: *req})
+		if err != nil {
+			return policyOutput, err
+		}
+		if out.Allow.Value {
+			policyOutput.Type = RequestAllowedWithoutSession
+			policyOutput.Reasons = policyOutput.Reasons
+		} else if len(out.Allow.Reasons) == 1 && out.Allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+			policyOutput.Type = Indeterminate
+		} else {
+			return policyOutput, errors.New("unimplemented")
+		}
+		return policyOutput, nil
+	}
+	return e.evaluatePolicyWithoutSession(ctx, req)
+}
+
 // Internal endpoints that require a logged-in user.
 var internalPathsNeedingLogin = set.From([]string{
 	endpoints.PathPomeriumJWT,
@@ -400,7 +428,8 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 	}
 
 	isValidClientCertificate, err := isValidClientCertificate(
-		clientCA, string(e.clientCRL), req.HTTP.ClientCertificate, e.clientCertConstraints)
+		clientCA, string(e.clientCRL), req.HTTP.ClientCertificate, e.clientCertConstraints,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("authorize: error validating client certificate: %w", err)
 	}
@@ -410,6 +439,47 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 		SSH:                      req.SSH,
 		MCP:                      req.MCP,
 		Session:                  req.Session,
+		IsValidClientCertificate: isValidClientCertificate,
+	})
+}
+
+func (e *Evaluator) evaluatePolicyWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
+	if req.Policy == nil {
+		return EvaluateWithoutSessionResponse{
+			Type:    RequestDeniedWithOrWithoutSession,
+			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
+		}, nil
+	}
+
+	id, err := req.Policy.RouteID()
+	if err != nil {
+		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error computing policy route id: %w", err)
+	}
+
+	policyEvaluator, ok := e.policyEvaluators[id]
+	if !ok {
+		return EvaluateWithoutSessionResponse{
+			Type:    RequestDeniedWithOrWithoutSession,
+			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
+		}, nil
+	}
+
+	clientCA, err := e.getClientCA(req.Policy)
+	if err != nil {
+		return EvaluateWithoutSessionResponse{}, err
+	}
+
+	isValidClientCertificate, err := isValidClientCertificate(
+		clientCA, string(e.clientCRL), req.HTTP.ClientCertificate, e.clientCertConstraints,
+	)
+	if err != nil {
+		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error validating client certificate: %w", err)
+	}
+
+	return policyEvaluator.EvaluateWithoutSession(ctx, &PolicyRequestNonSessionParams{
+		HTTP:                     req.HTTP,
+		SSH:                      req.SSH,
+		MCP:                      req.MCP,
 		IsValidClientCertificate: isValidClientCertificate,
 	})
 }

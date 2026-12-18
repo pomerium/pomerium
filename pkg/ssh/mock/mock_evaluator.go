@@ -120,3 +120,42 @@ func (c *MockSSHEvaluatorEvaluateUpstreamTunnelCall) DoAndReturn(f func(context.
 	c.Call = c.Call.DoAndReturn(f)
 	return c
 }
+
+// EvaluateWithoutSession mocks base method.
+func (m *MockSSHEvaluator) EvaluateWithoutSession(ctx context.Context, streamID uint64, req ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "EvaluateWithoutSession", ctx, streamID, req)
+	ret0, _ := ret[0].(evaluator.EvaluateWithoutSessionResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// EvaluateWithoutSession indicates an expected call of EvaluateWithoutSession.
+func (mr *MockSSHEvaluatorMockRecorder) EvaluateWithoutSession(ctx, streamID, req any) *MockSSHEvaluatorEvaluateWithoutSessionCall {
+	mr.mock.ctrl.T.Helper()
+	call := mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "EvaluateWithoutSession", reflect.TypeOf((*MockSSHEvaluator)(nil).EvaluateWithoutSession), ctx, streamID, req)
+	return &MockSSHEvaluatorEvaluateWithoutSessionCall{Call: call}
+}
+
+// MockSSHEvaluatorEvaluateWithoutSessionCall wrap *gomock.Call
+type MockSSHEvaluatorEvaluateWithoutSessionCall struct {
+	*gomock.Call
+}
+
+// Return rewrite *gomock.Call.Return
+func (c *MockSSHEvaluatorEvaluateWithoutSessionCall) Return(arg0 evaluator.EvaluateWithoutSessionResponse, arg1 error) *MockSSHEvaluatorEvaluateWithoutSessionCall {
+	c.Call = c.Call.Return(arg0, arg1)
+	return c
+}
+
+// Do rewrite *gomock.Call.Do
+func (c *MockSSHEvaluatorEvaluateWithoutSessionCall) Do(f func(context.Context, uint64, ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)) *MockSSHEvaluatorEvaluateWithoutSessionCall {
+	c.Call = c.Call.Do(f)
+	return c
+}
+
+// DoAndReturn rewrite *gomock.Call.DoAndReturn
+func (c *MockSSHEvaluatorEvaluateWithoutSessionCall) DoAndReturn(f func(context.Context, uint64, ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)) *MockSSHEvaluatorEvaluateWithoutSessionCall {
+	c.Call = c.Call.DoAndReturn(f)
+	return c
+}

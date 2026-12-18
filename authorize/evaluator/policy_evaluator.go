@@ -2,10 +2,12 @@ package evaluator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
 
+	"github.com/open-policy-agent/opa/ast"
 	"github.com/open-policy-agent/opa/rego"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
@@ -21,12 +23,16 @@ import (
 )
 
 // PolicyRequest is the input to policy evaluation.
+type PolicyRequestNonSessionParams struct {
+	HTTP                     RequestHTTP `json:"http"`
+	SSH                      RequestSSH  `json:"ssh"`
+	MCP                      RequestMCP  `json:"mcp"`
+	IsValidClientCertificate bool        `json:"is_valid_client_certificate"`
+}
+
 type PolicyRequest struct {
-	HTTP                     RequestHTTP    `json:"http"`
-	SSH                      RequestSSH     `json:"ssh"`
-	MCP                      RequestMCP     `json:"mcp"`
-	Session                  RequestSession `json:"session"`
-	IsValidClientCertificate bool           `json:"is_valid_client_certificate"`
+	PolicyRequestNonSessionParams
+	Session RequestSession `json:"session"`
 }
 
 // PolicyResponse is the result of evaluating a policy.
@@ -90,11 +96,12 @@ func MergeRuleResultsWithOr(results ...RuleResult) RuleResult {
 }
 
 type policyQuery struct {
-	rego.PreparedEvalQuery
-	script      string
-	id          string
-	explanation string
-	remediation string
+	preparedQuery        rego.PreparedEvalQuery
+	preparedPartialQuery rego.PreparedEvalQuery
+	script               string
+	id                   string
+	explanation          string
+	remediation          string
 }
 
 func (q policyQuery) checksum() string {
@@ -102,42 +109,36 @@ func (q policyQuery) checksum() string {
 }
 
 func (q *policyQuery) prepareQuery(ctx context.Context, store *store.Store) error {
-	log.Ctx(ctx).
-		Trace().
-		Str("script", q.script).
-		Msg("authorize: rego script for policy evaluation")
-
-	r := rego.New(
+	parsedModule, err := ast.ParseModule("pomerium.policy", q.script)
+	if err != nil && strings.Contains(err.Error(), "package expected") {
+		parsedModule, err = ast.ParseModule("pomerium.policy", "package pomerium.policy\n\n"+q.script)
+		if err != nil {
+			return err
+		}
+	}
+	regoOpts := []func(*rego.Rego){
 		rego.Store(store),
-		rego.Module("pomerium.policy", q.script),
-		rego.Query("result = data.pomerium.policy"),
+		rego.ParsedModule(parsedModule),
 		rego.EnablePrintStatements(true),
 		getGoogleCloudServerlessHeadersRegoOption,
 		criteria.SSHVerifyUserCert,
 		store.GetDataBrokerRecordOption(),
 		criteria.EmailDomainFunction,
+	}
+	r := rego.New(
+		append(
+			regoOpts,
+			rego.Query("result = data.pomerium.policy"),
+		)...,
 	)
 
 	pq, err := r.PrepareForEval(ctx)
-	// if no package is in the src, add it
-	if err != nil && strings.Contains(err.Error(), "package expected") {
-		r := rego.New(
-			rego.Store(store),
-			rego.Module("pomerium.policy", "package pomerium.policy\n\n"+q.script),
-			rego.Query("result = data.pomerium.policy"),
-			rego.EnablePrintStatements(true),
-			getGoogleCloudServerlessHeadersRegoOption,
-			criteria.SSHVerifyUserCert,
-			store.GetDataBrokerRecordOption(),
-			criteria.EmailDomainFunction,
-		)
-		pq, err = r.PrepareForEval(ctx)
-	}
 	if err != nil {
 		return err
 	}
 
-	q.PreparedEvalQuery = pq
+	q.preparedQuery = pq
+
 	return nil
 }
 
@@ -236,6 +237,127 @@ func (e *PolicyEvaluator) Evaluate(ctx context.Context, req *PolicyRequest) (*Po
 	}
 }
 
+// EvaluateWithoutSession evaluates the policy, omitting session information,
+// to determine which of the following cases apply:
+//   - the request would be allowed without any session
+//   - the request would be denied with or without a session for an unrelated
+//     reason
+//   - the request would be denied without a session because one is required,
+//     but the session info is required to determine the ultimate outcome
+type ResultType int
+
+const (
+	RequestAllowedWithoutSession ResultType = iota
+	RequestDeniedWithOrWithoutSession
+	Indeterminate
+)
+
+type EvaluateWithoutSessionResponse struct {
+	Type    ResultType
+	Reasons criteria.Reasons
+}
+
+func (e *PolicyEvaluator) EvaluateWithoutSession(ctx context.Context, req *PolicyRequestNonSessionParams) (EvaluateWithoutSessionResponse, error) {
+	if len(e.queries) == 0 {
+		return EvaluateWithoutSessionResponse{}, errors.New("no policies to evaluate")
+	}
+	pr := PolicyRequest{
+		PolicyRequestNonSessionParams: *req,
+	}
+	allowResults := make([]RuleResult, 0, len(e.queries))
+	denyResults := make([]RuleResult, 0, len(e.queries))
+	for _, query := range e.queries {
+		o, err := evaluateQuery(ctx, &pr, query)
+		if err != nil {
+			return EvaluateWithoutSessionResponse{}, err
+		}
+		allowResults = append(allowResults, o.Allow)
+		denyResults = append(denyResults, o.Deny)
+	}
+
+	hasAllowTrue := false
+	hasAllowIndeterminate := false
+	hasAllowFalse := false
+	allowWhyFalse := criteria.Reasons{}
+
+	for _, allow := range allowResults {
+		// Note: user-unauthenticated can appear when deny.Value=false or when
+		// allow.Value==true, e.g.
+		//   deny: { and: [{ email: ... }] }
+		// will return [false, {"user-unauthenticated"}] in partial eval, and
+		//   allow: { not: [{ email: ... }] }
+		// will return [true, {"user-unauthenticated"}] in partial eval
+		if len(allow.Reasons) == 1 && allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+			hasAllowIndeterminate = true
+		} else if allow.Value {
+			hasAllowTrue = true
+		} else {
+			hasAllowFalse = true
+			for reason := range allow.Reasons {
+				if reason == criteria.ReasonUserUnauthenticated {
+					continue
+				}
+				allowWhyFalse.Add(reason)
+			}
+		}
+	}
+
+	hasDenyTrue := false
+	denyWhyTrue := criteria.Reasons{}
+	hasDenyIndeterminate := false
+
+	for _, deny := range denyResults {
+		if len(deny.Reasons) == 1 && deny.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+			hasDenyIndeterminate = true
+		} else if deny.Value {
+			hasDenyTrue = true
+			for reason := range deny.Reasons {
+				if reason == criteria.ReasonUserUnauthenticated {
+					continue
+				}
+				denyWhyTrue.Add(reason)
+			}
+		}
+	}
+
+	if hasDenyTrue {
+		return EvaluateWithoutSessionResponse{
+			Type:    RequestDeniedWithOrWithoutSession,
+			Reasons: denyWhyTrue,
+		}, nil
+	}
+	if hasDenyIndeterminate {
+		if !hasAllowTrue && !hasAllowIndeterminate && hasAllowFalse {
+			return EvaluateWithoutSessionResponse{
+				Type:    RequestDeniedWithOrWithoutSession,
+				Reasons: allowWhyFalse,
+			}, nil
+		}
+		return EvaluateWithoutSessionResponse{
+			Type: Indeterminate,
+		}, nil
+	}
+	// request was not denied, now check if it is allowed
+
+	if hasAllowTrue {
+		return EvaluateWithoutSessionResponse{
+			Type: RequestAllowedWithoutSession,
+		}, nil
+	}
+	if hasAllowIndeterminate {
+		return EvaluateWithoutSessionResponse{
+			Type: Indeterminate,
+		}, nil
+	}
+	if hasAllowFalse {
+		return EvaluateWithoutSessionResponse{
+			Type:    RequestDeniedWithOrWithoutSession,
+			Reasons: allowWhyFalse,
+		}, nil
+	}
+	panic("unreachable")
+}
+
 func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQuery) (*PolicyResponse, error) {
 	res := NewPolicyResponse()
 	// run each query and merge the results
@@ -261,8 +383,12 @@ func evaluateQuery(ctx context.Context, req *PolicyRequest, query policyQuery) (
 	ctx, span := trace.Continue(ctx, "authorize.PolicyEvaluator.evaluateQuery")
 	defer span.End()
 	span.SetAttributes(attribute.String("script_checksum", query.checksum()))
+	log.Ctx(ctx).
+		Trace().
+		Str("script", query.script).
+		Msg("authorize: rego script for policy evaluation")
 
-	rs, err := safeEval(ctx, query.PreparedEvalQuery,
+	rs, err := safeEval(ctx, query.preparedQuery,
 		rego.EvalInput(req),
 		rego.EvalPrintHook(regoPrintHook{
 			logger: *log.Logger(),

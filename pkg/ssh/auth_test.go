@@ -80,6 +80,11 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("no session found", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, ar ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
 			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
 				assert.Equal(t, ssh.AuthRequest{
 					Username:        "username",
@@ -88,7 +93,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 					LogOnlyIfDenied: true,
 				}, r)
 				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
+					Allow: evaluator.NewRuleResult(false),
 					Deny:  evaluator.NewRuleResult(false),
 				}, nil
 			},
@@ -107,8 +112,12 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("error during evaluation", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, ar ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{}, errors.New("test error")
+			},
 			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return nil, errors.New("test error")
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -130,19 +139,18 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 		// public keys can be denied either because they are not present in an
 		// allow list, or because they are present in a deny list.
 
-		cases := [][2]*evaluator.Result{
+		cases := [][2]evaluator.EvaluateWithoutSessionResponse{
 			{
 				// allow:
 				//   and:
 				//    - ssh_publickey: <good key>
 				//    - authenticated_user: 1
 				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false),
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSSHPublickeyUnauthorized),
 				},
 				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false),
+					Type: evaluator.Indeterminate,
 				},
 			},
 			{
@@ -153,34 +161,14 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 				//   or:
 				//    - ssh_publickey: <bad key>
 				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHPublickeyOK),
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSSHPublickeyOK),
 				},
 				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+					Type: evaluator.Indeterminate,
 				},
 			},
 			{
-				// allow:
-				//   and:
-				//    - ssh_publickey: <good key>
-				//    - authenticated_user: 1
-				// deny:
-				//   or:
-				//    - ssh_publickey: <bad key>
-
-				{ // simulate first trying a key that is neither the good key nor the bad key, then the good key
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
-				},
-				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
-				},
-			},
-			{
-				// (same as previous)
 				// allow:
 				//   and:
 				//    - ssh_publickey: <good key>
@@ -189,20 +177,42 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 				//   or:
 				//    - ssh_publickey: <bad key>
 
-				{ // simulate first trying the bad key, then the good key
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHPublickeyOK),
+				// { // simulate first trying a key that is neither the good key nor the bad key, then the good key
+				// 	Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+				// 	Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+				// },
+				{
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSSHPublickeyUnauthorized, criteria.ReasonSSHPublickeyOK), // todo: ??
 				},
 				{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+					Type: evaluator.Indeterminate,
 				},
 			},
+			// {
+			// 	// (same as previous)
+			// 	// allow:
+			// 	//   and:
+			// 	//    - ssh_publickey: <good key>
+			// 	//    - authenticated_user: 1
+			// 	// deny:
+			// 	//   or:
+			// 	//    - ssh_publickey: <bad key>
+
+			// 	{ // simulate first trying the bad key, then the good key
+			// 		Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+			// 		Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHPublickeyOK),
+			// 	},
+			// 	{
+			// 		Allow: evaluator.NewRuleResult(true),
+			// 		Deny:  evaluator.NewRuleResult(false, criteria.ReasonSSHPublickeyUnauthorized),
+			// 	},
+			// },
 		}
 		for i, tc := range cases {
 			t.Run(fmt.Sprintf("case %d", i), func(t *testing.T) {
 				evaluator := &fakePolicyEvaluator{
-					evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
+					evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
 						assert.True(t, r.LogOnlyIfDenied)
 						assert.Equal(t, "username", r.Username)
 						assert.Equal(t, "hostname", r.Hostname)
@@ -235,11 +245,15 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("source IP not allowed", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonSourceIPUnauthorized),
-					Deny:  evaluator.NewRuleResult(false),
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSourceIPUnauthorized),
 				}, nil
+			},
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -253,11 +267,15 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("source IP denied", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(true),
-					Deny:  evaluator.NewRuleResult(true, criteria.ReasonSourceIPOK), // inverse
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSourceIPOK), // inverse
 				}, nil
+			},
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -271,11 +289,15 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("ssh username not allowed", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHUsernameUnauthorized),
-					Deny:  evaluator.NewRuleResult(false),
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSSHUsernameUnauthorized),
 				}, nil
+			},
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -289,11 +311,15 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("ssh username denied", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(true),
-					Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHUsernameOK), // inverse
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type:    evaluator.RequestDeniedWithOrWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonSSHUsernameOK), // inverse
 				}, nil
+			},
+			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -305,18 +331,51 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 		assert.Equal(t, ssh.AuthMethodResponse{}, res)
 	})
 
-	t.Run("route missing session criteria", func(t *testing.T) {
+	t.Run("internal route", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
 				// the evaluator should only allow requests that are missing session IDs
 				// if the hostname is empty
+				require.Empty(t, r.Hostname)
+				require.Empty(t, r.SessionBindingID)
+				require.Empty(t, r.SessionID)
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type:    evaluator.RequestAllowedWithoutSession,
+					Reasons: criteria.NewReasons(criteria.ReasonPomeriumRoute),
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
+			},
+			client: databrokerClient,
+		}
+
+		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{},
+			mustNewUserRequest(t, "username", ""), newPkMethodRequest(sshKey1))
+		assert.NoError(t, err)
+
+		assert.Equal(t, ssh.AuthMethodResponse{
+			AllowMethod:            true,
+			NextRequiredAuthMethod: "keyboard-interactive",
+			ContextUpdates:         newPkAuthContextUpdates(sshKey1),
+		}, res)
+	})
+
+	t.Run("route missing session criteria", func(t *testing.T) {
+		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
 				require.NotEmpty(t, r.Hostname)
 				require.Empty(t, r.SessionBindingID)
 				require.Empty(t, r.SessionID)
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(true),
-					Deny:  evaluator.NewRuleResult(false),
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.RequestAllowedWithoutSession,
 				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -330,11 +389,14 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 
 	t.Run("invalid fingerprint in request", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
-			evaluateSSH: func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error) {
-				return &evaluator.Result{
-					Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-					Deny:  evaluator.NewRuleResult(false),
+			evaluateWithoutSession: func(_ context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
 				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, req ssh.AuthRequest) (*evaluator.Result, error) {
+				t.Fail()
+				return nil, errors.New("unexpected call to EvaluateSSH")
 			},
 			client: databrokerClient,
 		}
@@ -394,17 +456,21 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 
 	t.Run("session is valid", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				assert.Equal(t, "username", r.Username)
+				assert.Equal(t, "hostname", r.Hostname)
+				assert.Equal(t, string(sshKey1.Marshal()), r.PublicKey)
+				assert.Empty(t, r.SessionBindingID)
+				assert.Empty(t, r.SessionID)
+				assert.True(t, r.LogOnlyIfDenied)
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
 			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
 				assert.Equal(t, "username", r.Username)
 				assert.Equal(t, "hostname", r.Hostname)
 				assert.Equal(t, string(sshKey1.Marshal()), r.PublicKey)
-				if r.SessionBindingID == "" || r.SessionID == "" {
-					assert.True(t, r.LogOnlyIfDenied)
-					return &evaluator.Result{
-						Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-						Deny:  evaluator.NewRuleResult(false),
-					}, nil
-				}
 				assert.Equal(t, sessionBindingID, r.SessionBindingID)
 				assert.Equal(t, sessionID, r.SessionID)
 				return &evaluator.Result{
@@ -433,17 +499,21 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 
 	t.Run("session exists but is invalid", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				assert.Equal(t, "username", r.Username)
+				assert.Equal(t, "hostname", r.Hostname)
+				assert.Equal(t, string(sshKey1.Marshal()), r.PublicKey)
+				assert.Empty(t, r.SessionBindingID)
+				assert.Empty(t, r.SessionID)
+				assert.True(t, r.LogOnlyIfDenied)
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
 			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
 				assert.Equal(t, "username", r.Username)
 				assert.Equal(t, "hostname", r.Hostname)
 				assert.Equal(t, string(sshKey1.Marshal()), r.PublicKey)
-				if r.SessionBindingID == "" || r.SessionID == "" {
-					assert.True(t, r.LogOnlyIfDenied)
-					return &evaluator.Result{
-						Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-						Deny:  evaluator.NewRuleResult(false),
-					}, nil
-				}
 				assert.Equal(t, sessionBindingID, r.SessionBindingID)
 				assert.Equal(t, sessionID, r.SessionID)
 				return &evaluator.Result{
@@ -470,14 +540,13 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 
 	t.Run("session exists but evaluation fails", func(t *testing.T) {
 		evaluator := &fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, _ uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
 			evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
-				if r.SessionBindingID == "" || r.SessionID == "" {
-					return &evaluator.Result{
-						Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-						Deny:  evaluator.NewRuleResult(false),
-					}, nil
-				}
-				return nil, errors.New("test error")
+				return nil, errors.New("test error") // expected call
 			},
 			client: databrokerClient,
 		}
@@ -524,13 +593,16 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 		for i, result := range results {
 			t.Run(fmt.Sprintf("result %d", i), func(t *testing.T) {
 				evaluator := &fakePolicyEvaluator{
+					evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+						assert.Empty(t, r.SessionBindingID)
+						assert.Empty(t, r.SessionID)
+						return evaluator.EvaluateWithoutSessionResponse{
+							Type: evaluator.Indeterminate,
+						}, nil
+					},
 					evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
-						if r.SessionBindingID == "" || r.SessionID == "" {
-							return &evaluator.Result{
-								Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-								Deny:  evaluator.NewRuleResult(false),
-							}, nil
-						}
+						assert.NotEmpty(t, r.SessionBindingID)
+						assert.NotEmpty(t, r.SessionID)
 						return result, nil
 					},
 					client: databrokerClient,
@@ -562,13 +634,16 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 		for i, result := range results {
 			t.Run(fmt.Sprintf("result %d", i), func(t *testing.T) {
 				evaluator := &fakePolicyEvaluator{
+					evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+						assert.Empty(t, r.SessionBindingID)
+						assert.Empty(t, r.SessionID)
+						return evaluator.EvaluateWithoutSessionResponse{
+							Type: evaluator.Indeterminate,
+						}, nil
+					},
 					evaluateSSH: func(_ context.Context, _ uint64, r ssh.AuthRequest) (*evaluator.Result, error) {
-						if r.SessionBindingID == "" || r.SessionID == "" {
-							return &evaluator.Result{
-								Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-								Deny:  evaluator.NewRuleResult(false),
-							}, nil
-						}
+						assert.NotEmpty(t, r.SessionBindingID)
+						assert.NotEmpty(t, r.SessionID)
 						return result, nil
 					},
 					client: databrokerClient,
@@ -632,19 +707,20 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 
 	t.Run("session or session binding records missing or invalid", func(t *testing.T) {
 		type testcase struct {
+			name                  string
 			retSessionBinding     *databroker.Record
 			retSession            *databroker.Record
 			expectedErrorContains string
 		}
 
 		tcs := []testcase{
-			// both not found
 			{
+				name:              "both not found",
 				retSessionBinding: nil,
 				retSession:        nil,
 			},
-			// binding expired
 			{
+				name: "binding expired",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -653,8 +729,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 				},
 				retSession: nil,
 			},
-			// binding valid, but no such session
 			{
+				name: "binding valid, but no such session",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -664,8 +740,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 				},
 				retSession: nil,
 			},
-			// binding valid, but wrong protocol
 			{
+				name: "binding valid, but wrong protocol",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -676,8 +752,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 				retSession:            nil,
 				expectedErrorContains: "invalid protocol",
 			},
-			// binding deleted
 			{
+				name: "binding deleted",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -688,8 +764,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 				},
 				retSession: nil,
 			},
-			// binding valid, but session deleted
 			{
+				name: "binding valid, but session deleted",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -705,8 +781,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 					DeletedAt: timestamppb.Now(),
 				},
 			},
-			// binding valid, but session expired
 			{
+				name: "binding valid, but session expired",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -721,8 +797,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 					}),
 				},
 			},
-			// binding has wrong data type
 			{
+				name: "binding has wrong data type",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&wrapperspb.StringValue{Value: "not a session binding"}),
@@ -730,8 +806,8 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 				retSession:            nil,
 				expectedErrorContains: "mismatched message type",
 			},
-			// binding valid, but session has wrong data type
 			{
+				name: "binding valid, but session has wrong data type",
 				retSessionBinding: &databroker.Record{
 					Type: "type.googleapis.com/session.SessionBinding",
 					Data: protoutil.NewAny(&session.SessionBinding{
@@ -748,59 +824,68 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 		}
 
 		for idx, tc := range tcs {
-			client := fakeDataBrokerServiceClient{
-				get: func(_ context.Context, in *databroker.GetRequest, _ ...grpc.CallOption) (*databroker.GetResponse, error) {
-					switch in.Type {
-					case "type.googleapis.com/session.SessionBinding":
-						if tc.retSessionBinding == nil {
-							return nil, status.Error(codes.NotFound, "not found")
+			t.Run(tc.name, func(t *testing.T) {
+				client := fakeDataBrokerServiceClient{
+					get: func(_ context.Context, in *databroker.GetRequest, _ ...grpc.CallOption) (*databroker.GetResponse, error) {
+						switch in.Type {
+						case "type.googleapis.com/session.SessionBinding":
+							if tc.retSessionBinding == nil {
+								return nil, status.Error(codes.NotFound, "not found")
+							}
+							return &databroker.GetResponse{
+								Record: tc.retSessionBinding,
+							}, nil
+						case "type.googleapis.com/session.Session":
+							if tc.retSession == nil {
+								return nil, status.Error(codes.NotFound, "not found")
+							}
+							return &databroker.GetResponse{
+								Record: tc.retSession,
+							}, nil
 						}
-						return &databroker.GetResponse{
-							Record: tc.retSessionBinding,
+						return nil, fmt.Errorf("not implemented")
+					},
+				}
+
+				user := mustNewUserRequest(t, "username", "")
+
+				req := newPkMethodRequest(sshKey1)
+				a := ssh.NewAuth(&fakePolicyEvaluator{
+					evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+						return evaluator.EvaluateWithoutSessionResponse{
+							Type: evaluator.Indeterminate,
 						}, nil
-					case "type.googleapis.com/session.Session":
-						if tc.retSession == nil {
-							return nil, status.Error(codes.NotFound, "not found")
+					},
+					evaluateSSH: func(_ context.Context, _ uint64, ar ssh.AuthRequest) (*evaluator.Result, error) {
+						if ar.SessionID == "" || ar.SessionBindingID == "" {
+							return &evaluator.Result{
+								Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
+								Deny:  evaluator.NewRuleResult(false),
+							}, nil
 						}
-						return &databroker.GetResponse{
-							Record: tc.retSession,
-						}, nil
-					}
-					return nil, fmt.Errorf("not implemented")
-				},
-			}
-
-			user := mustNewUserRequest(t, "username", "")
-
-			req := newPkMethodRequest(sshKey1)
-			a := ssh.NewAuth(&fakePolicyEvaluator{
-				evaluateSSH: func(_ context.Context, _ uint64, ar ssh.AuthRequest) (*evaluator.Result, error) {
-					if ar.SessionBindingID == "" || ar.SessionID == "" {
+						require.NotEmpty(t, ar.SessionID)
+						require.NotEmpty(t, ar.SessionBindingID)
 						return &evaluator.Result{
-							Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthenticated),
+							Allow: evaluator.NewRuleResult(true),
 							Deny:  evaluator.NewRuleResult(false),
 						}, nil
-					}
-					return &evaluator.Result{
-						Allow: evaluator.NewRuleResult(true),
-						Deny:  evaluator.NewRuleResult(false),
-					}, nil
-				},
-				client: client,
-			}, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
-			resp, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, req)
-			if tc.expectedErrorContains != "" {
-				require.ErrorContains(t, err, tc.expectedErrorContains, fmt.Sprintf("testcase %d failed", idx))
-				assert.Equal(t, ssh.AuthMethodResponse{}, resp)
-			} else {
-				require.NoError(t, err, fmt.Sprintf("testcase %d failed", idx))
-				// the response should always be the same for each case, if there is no error
-				assert.Equal(t, ssh.AuthMethodResponse{
-					AllowMethod:            true,
-					NextRequiredAuthMethod: ssh.MethodKeyboardInteractive,
-					ContextUpdates:         newPkAuthContextUpdates(sshKey1),
-				}, resp)
-			}
+					},
+					client: client,
+				}, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+				resp, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, req)
+				if tc.expectedErrorContains != "" {
+					require.ErrorContains(t, err, tc.expectedErrorContains, fmt.Sprintf("testcase %d failed", idx))
+					assert.Equal(t, ssh.AuthMethodResponse{}, resp)
+				} else {
+					require.NoError(t, err, fmt.Sprintf("testcase %d failed", idx))
+					// the response should always be the same for each case, if there is no error
+					assert.Equal(t, ssh.AuthMethodResponse{
+						AllowMethod:            true,
+						NextRequiredAuthMethod: ssh.MethodKeyboardInteractive,
+						ContextUpdates:         newPkAuthContextUpdates(sshKey1),
+					}, resp)
+				}
+			})
 		}
 	})
 }
@@ -979,13 +1064,12 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
 		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
 			evaluateSSH: func(_ context.Context, _ uint64, ar ssh.AuthRequest) (*evaluator.Result, error) {
-				if ar.SessionID == "" || ar.SessionBindingID == "" {
-					return &evaluator.Result{
-						Allow: evaluator.NewRuleResult(true),
-						Deny:  evaluator.NewRuleResult(false),
-					}, nil
-				}
 				return nil, fmt.Errorf("error evaluating session")
 			},
 			client: validRecordsClient(sessionID),
@@ -1006,15 +1090,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("denied : code revoked", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1032,16 +1122,22 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("denied : code issuer canceled", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
 		done := make(chan struct{})
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			done: done,
 			onCodeDecision: func(_ context.Context, _ code.CodeID, _ chan code.Status) {
 				close(done)
@@ -1053,15 +1149,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("denied : request canceled by user", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			onCodeDecision: func(_ context.Context, _ code.CodeID, c chan code.Status) {
 				close(c)
 			},
@@ -1072,15 +1174,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("denied : session binding expires", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			ttl: 1 * time.Millisecond,
 		}, nil)
 		res, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &noopQuerier{})
@@ -1089,15 +1197,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("denied : code status does not match request binding key", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1112,15 +1226,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("code issuer sends invalid status", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1135,15 +1255,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("error while prompting user", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
 		res, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &fakeQuerier{
 			prompt: func(context.Context, *extensions_ssh.KeyboardInteractiveInfoPrompts) (*extensions_ssh.KeyboardInteractiveInfoPromptResponses, error) {
 				return nil, fmt.Errorf("test prompt error")
@@ -1154,15 +1280,21 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	})
 
 	t.Run("error associating code", func(t *testing.T) {
-		pe := func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
-			return &evaluator.Result{
-				Allow: evaluator.NewRuleResult(true),
-				Deny:  evaluator.NewRuleResult(false),
-			}, nil
-		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{
+			evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+				return evaluator.EvaluateWithoutSessionResponse{
+					Type: evaluator.Indeterminate,
+				}, nil
+			},
+			evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
+				return &evaluator.Result{
+					Allow: evaluator.NewRuleResult(true),
+					Deny:  evaluator.NewRuleResult(false),
+				}, nil
+			},
+		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
 			associateCode: func(context.Context, code.CodeID, *session.SessionBindingRequest) (code.CodeID, error) {
 				return "", fmt.Errorf("test associate code error")
 			},

@@ -55,6 +55,8 @@ type SSHEvaluator interface {
 	// Evaluates whether a user can connect to this route
 	EvaluateSSH(ctx context.Context, streamID uint64, req AuthRequest, initialAuthComplete bool) (*evaluator.Result, error)
 
+	EvaluateWithoutSession(ctx context.Context, streamID uint64, req AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)
+
 	// Evaluates whether a user can attach an upstream tunnel to this route
 	EvaluateUpstreamTunnel(ctx context.Context, req AuthRequest, route *config.Policy) (*evaluator.Result, error)
 }
@@ -182,57 +184,68 @@ func (a *Auth) handlePublicKeyMethodRequest(
 ) (AuthMethodResponse, error) {
 	pendingAuthContextUpdates := &extensions_ssh.AuthContext{}
 
+	lg := log.Ctx(ctx).With().
+		Str("route", "ssh://"+user.Hostname()).
+		Str("client", streamInfo.SourceAddress).
+		Uint64("stream-id", streamInfo.StreamID).
+		Str("public-key", fmt.Sprintf("%s %s", req.PublicKeyAlg, fingerprintAsStrAttribute(req.PublicKeyFingerprintSha256))).
+		Logger()
+
 	// First, try authenticating with the public key only, to see if it is allowed
-	res, err := a.evaluator.EvaluateSSH(ctx, streamInfo.StreamID, AuthRequest{
+	partialRes, err := a.evaluator.EvaluateWithoutSession(ctx, streamInfo.StreamID, AuthRequest{
 		Username:        user.Username(),
 		Hostname:        user.Hostname(),
 		PublicKey:       string(req.PublicKey),
 		SourceAddress:   streamInfo.SourceAddress,
 		LogOnlyIfDenied: true,
-	}, streamInfo.InitialAuthComplete)
+	})
 	if err != nil {
 		return AuthMethodResponse{}, err
 	}
 
-	// Check for non-retriable deny reasons
-	if resultNonRetriable(res) {
+	switch partialRes.Type {
+	case evaluator.Indeterminate:
+		// continue
+	case evaluator.RequestAllowedWithoutSession:
+		if len(partialRes.Reasons) != 1 || !partialRes.Reasons.Has(criteria.ReasonPomeriumRoute) {
+			// If the policy is missing any criteria that require a session, then it is
+			// misconfigured. Log an error and deny the request since there is no way to
+			// continue
+			lg.Error().Msg("warning: denying access to ssh route which is missing session criteria in its policy")
+			return AuthMethodResponse{}, nil
+		}
+		// continue
+	case evaluator.RequestDeniedWithOrWithoutSession:
+		if partialRes.Reasons.Has(criteria.ReasonRouteNotFound) {
+			lg.Info().Msg("denying access to nonexistent ssh route")
+			return AuthMethodResponse{}, nil
+		}
+		if partialRes.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) ||
+			partialRes.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
+			// If the public key itself is not allowed, let the client try a different
+			// public key
+			return AuthMethodResponse{
+				AllowMethod:            false,
+				NextRequiredAuthMethod: MethodPublicKey,
+			}, nil
+		}
+		lg.Debug().Strs("reasons", partialRes.Reasons.Strings()).Msg("denying access to ssh route")
 		return AuthMethodResponse{}, nil
+	default:
+		panic(fmt.Sprintf("unexpected evaluator.ResultType: %#v", partialRes.Type))
 	}
-	if resultPublicKeyRetriable(res) {
-		// If the public key itself is not allowed, let the client try a different
-		// public key
-		return AuthMethodResponse{
-			AllowMethod:            false,
-			NextRequiredAuthMethod: MethodPublicKey,
-		}, nil
-	}
+
+	// if len(partialRes.Allow.Reasons) > 0 || len(partialRes.Deny.Reasons) > 0 {
+	// 	if !twoPersonAuthRequired(partialRes) {
+	// 		return AuthMethodResponse{}, nil
+	// 	}
+	// 	// two-person auth is the only remaining deny reason
+	// }
 
 	// The public key is acceptable
 	pendingAuthContextUpdates.PublicKey = req.PublicKey
 	pendingAuthContextUpdates.PublicKeyAlg = req.PublicKeyAlg
 	pendingAuthContextUpdates.PublicKeyFingerprintSha256 = req.PublicKeyFingerprintSha256
-
-	isPomeriumInternalRoute := res.HasReason(criteria.ReasonPomeriumRoute)
-	if !res.HasReason(criteria.ReasonUserUnauthenticated) && !isPomeriumInternalRoute {
-		lg := log.Ctx(ctx).With().
-			Str("route", "ssh://"+user.Hostname()).
-			Str("client", streamInfo.SourceAddress).
-			Uint64("stream-id", streamInfo.StreamID).
-			Str("public-key", fmt.Sprintf("%s %s", req.PublicKeyAlg, fingerprintAsStrAttribute(req.PublicKeyFingerprintSha256))).
-			Logger()
-
-		// Check if the route was not found
-		if res.HasReason(criteria.ReasonRouteNotFound) {
-			lg.Info().Msg("denying access to nonexistent ssh route")
-			return AuthMethodResponse{}, nil
-		}
-
-		// If the policy is missing any criteria that require a session, then it is
-		// misconfigured. Log an error and deny the request since there is no way to
-		// continue
-		lg.Error().Msg("warning: denying access to ssh route which is missing session criteria in its policy")
-		return AuthMethodResponse{}, nil
-	}
 
 	// First check if there is a session for this public key
 	sessionBindingID, err := sessionIDFromFingerprint(req.PublicKeyFingerprintSha256)
@@ -254,7 +267,7 @@ func (a *Auth) handlePublicKeyMethodRequest(
 	}
 
 	// Evaluate again, this time with the session info populated.
-	res, err = a.evaluator.EvaluateSSH(ctx, streamInfo.StreamID, AuthRequest{
+	res, err := a.evaluator.EvaluateSSH(ctx, streamInfo.StreamID, AuthRequest{
 		Username:      user.Username(),
 		Hostname:      user.Hostname(),
 		PublicKey:     string(req.PublicKey),
@@ -304,38 +317,38 @@ func resultPublicKeyRetriable(res *evaluator.Result) bool {
 	return false
 }
 
-func resultNonRetriable(res *evaluator.Result) bool {
-	if !res.Allow.Value {
-		if res.Allow.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSourceIPOK) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-			return true
-		}
-	}
-	if res.Deny.Value {
-		if res.Deny.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSourceIPOK) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-			return true
-		}
-	}
+// func resultNonRetriable(res *evaluator.Result) bool {
+// 	if !res.Allow.Value {
+// 		if res.Allow.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
+// 			return true
+// 		}
+// 		if res.Allow.Reasons.Has(criteria.ReasonSourceIPOK) {
+// 			return true
+// 		}
+// 		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
+// 			return true
+// 		}
+// 		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameOK) {
+// 			return true
+// 		}
+// 	}
+// 	if res.Deny.Value {
+// 		if res.Deny.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
+// 			return true
+// 		}
+// 		if res.Deny.Reasons.Has(criteria.ReasonSourceIPOK) {
+// 			return true
+// 		}
+// 		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
+// 			return true
+// 		}
+// 		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameOK) {
+// 			return true
+// 		}
+// 	}
 
-	return false
-}
+// 	return false
+// }
 
 func (a *Auth) HandleKeyboardInteractiveMethodRequest(
 	ctx context.Context,

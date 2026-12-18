@@ -25,7 +25,7 @@ func (sshAccessRequestApprovedCriterion) Name() string {
 }
 
 func (c sshAccessRequestApprovedCriterion) GenerateRule(_ string, _ parser.Value) (*ast.Rule, []*ast.Rule, error) {
-	rule := NewCriterionRule(c.g, c.Name(),
+	rule := NewCriterionSessionRule(c.g, c.Name(),
 		ReasonSSHAccessRequestOK, ReasonSSHAccessRequestRequired,
 		accessRequestApprovedBody)
 	return rule, nil, nil
