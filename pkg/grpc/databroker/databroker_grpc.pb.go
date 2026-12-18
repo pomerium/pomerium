@@ -24,6 +24,7 @@ const (
 	DataBrokerService_Clear_FullMethodName        = "/databroker.DataBrokerService/Clear"
 	DataBrokerService_Get_FullMethodName          = "/databroker.DataBrokerService/Get"
 	DataBrokerService_GetOptions_FullMethodName   = "/databroker.DataBrokerService/GetOptions"
+	DataBrokerService_ListLeases_FullMethodName   = "/databroker.DataBrokerService/ListLeases"
 	DataBrokerService_ListTypes_FullMethodName    = "/databroker.DataBrokerService/ListTypes"
 	DataBrokerService_Put_FullMethodName          = "/databroker.DataBrokerService/Put"
 	DataBrokerService_Patch_FullMethodName        = "/databroker.DataBrokerService/Patch"
@@ -50,6 +51,8 @@ type DataBrokerServiceClient interface {
 	Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error)
 	// GetOptions gets the options for a type in the databroker.
 	GetOptions(ctx context.Context, in *GetOptionsRequest, opts ...grpc.CallOption) (*GetOptionsResponse, error)
+	// ListLeases lists all the leases.
+	ListLeases(ctx context.Context, in *ListLeasesRequest, opts ...grpc.CallOption) (*ListLeasesResponse, error)
 	// ListTypes lists all the known record types.
 	ListTypes(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ListTypesResponse, error)
 	// Put saves a record.
@@ -114,6 +117,16 @@ func (c *dataBrokerServiceClient) GetOptions(ctx context.Context, in *GetOptions
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetOptionsResponse)
 	err := c.cc.Invoke(ctx, DataBrokerService_GetOptions_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *dataBrokerServiceClient) ListLeases(ctx context.Context, in *ListLeasesRequest, opts ...grpc.CallOption) (*ListLeasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListLeasesResponse)
+	err := c.cc.Invoke(ctx, DataBrokerService_ListLeases_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -252,6 +265,8 @@ type DataBrokerServiceServer interface {
 	Get(context.Context, *GetRequest) (*GetResponse, error)
 	// GetOptions gets the options for a type in the databroker.
 	GetOptions(context.Context, *GetOptionsRequest) (*GetOptionsResponse, error)
+	// ListLeases lists all the leases.
+	ListLeases(context.Context, *ListLeasesRequest) (*ListLeasesResponse, error)
 	// ListTypes lists all the known record types.
 	ListTypes(context.Context, *emptypb.Empty) (*ListTypesResponse, error)
 	// Put saves a record.
@@ -292,6 +307,9 @@ func (UnimplementedDataBrokerServiceServer) Get(context.Context, *GetRequest) (*
 }
 func (UnimplementedDataBrokerServiceServer) GetOptions(context.Context, *GetOptionsRequest) (*GetOptionsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetOptions not implemented")
+}
+func (UnimplementedDataBrokerServiceServer) ListLeases(context.Context, *ListLeasesRequest) (*ListLeasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListLeases not implemented")
 }
 func (UnimplementedDataBrokerServiceServer) ListTypes(context.Context, *emptypb.Empty) (*ListTypesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListTypes not implemented")
@@ -411,6 +429,24 @@ func _DataBrokerService_GetOptions_Handler(srv interface{}, ctx context.Context,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(DataBrokerServiceServer).GetOptions(ctx, req.(*GetOptionsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _DataBrokerService_ListLeases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListLeasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DataBrokerServiceServer).ListLeases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DataBrokerService_ListLeases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DataBrokerServiceServer).ListLeases(ctx, req.(*ListLeasesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -603,6 +639,10 @@ var DataBrokerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetOptions",
 			Handler:    _DataBrokerService_GetOptions_Handler,
+		},
+		{
+			MethodName: "ListLeases",
+			Handler:    _DataBrokerService_ListLeases_Handler,
 		},
 		{
 			MethodName: "ListTypes",

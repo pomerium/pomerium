@@ -123,6 +123,26 @@ func (mr *MockDataBrokerServiceClientMockRecorder) GetOptions(ctx, in any, opts 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOptions", reflect.TypeOf((*MockDataBrokerServiceClient)(nil).GetOptions), varargs...)
 }
 
+// ListLeases mocks base method.
+func (m *MockDataBrokerServiceClient) ListLeases(ctx context.Context, in *databroker.ListLeasesRequest, opts ...grpc.CallOption) (*databroker.ListLeasesResponse, error) {
+	m.ctrl.T.Helper()
+	varargs := []any{ctx, in}
+	for _, a := range opts {
+		varargs = append(varargs, a)
+	}
+	ret := m.ctrl.Call(m, "ListLeases", varargs...)
+	ret0, _ := ret[0].(*databroker.ListLeasesResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListLeases indicates an expected call of ListLeases.
+func (mr *MockDataBrokerServiceClientMockRecorder) ListLeases(ctx, in any, opts ...any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	varargs := append([]any{ctx, in}, opts...)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLeases", reflect.TypeOf((*MockDataBrokerServiceClient)(nil).ListLeases), varargs...)
+}
+
 // ListTypes mocks base method.
 func (m *MockDataBrokerServiceClient) ListTypes(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*databroker.ListTypesResponse, error) {
 	m.ctrl.T.Helper()
@@ -405,6 +425,21 @@ func (m *MockDataBrokerServiceServer) GetOptions(arg0 context.Context, arg1 *dat
 func (mr *MockDataBrokerServiceServerMockRecorder) GetOptions(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOptions", reflect.TypeOf((*MockDataBrokerServiceServer)(nil).GetOptions), arg0, arg1)
+}
+
+// ListLeases mocks base method.
+func (m *MockDataBrokerServiceServer) ListLeases(arg0 context.Context, arg1 *databroker.ListLeasesRequest) (*databroker.ListLeasesResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListLeases", arg0, arg1)
+	ret0, _ := ret[0].(*databroker.ListLeasesResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListLeases indicates an expected call of ListLeases.
+func (mr *MockDataBrokerServiceServerMockRecorder) ListLeases(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLeases", reflect.TypeOf((*MockDataBrokerServiceServer)(nil).ListLeases), arg0, arg1)
 }
 
 // ListTypes mocks base method.

@@ -1391,6 +1391,81 @@ func (*SyncLatestResponse_Versions) isSyncLatestResponse_Response() {}
 
 func (*SyncLatestResponse_Options) isSyncLatestResponse_Response() {}
 
+// A Lease is a time-bound, renewable, exclusive lock.
+type Lease struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name is the name of the lease. Only a single client can acquire a lease
+	// for the given name at a time.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// ID is a generated identifier for the lease. It is used for renewing and
+	// releasing leases.
+	Id string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	// Expires At indicates when the lease will expire unless it is renewed.
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Metadata is arbitrary additional data associated with the lease.
+	Metadata      *structpb.Struct `protobuf:"bytes,4,opt,name=metadata,proto3,oneof" json:"metadata,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Lease) Reset() {
+	*x = Lease{}
+	mi := &file_databroker_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Lease) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Lease) ProtoMessage() {}
+
+func (x *Lease) ProtoReflect() protoreflect.Message {
+	mi := &file_databroker_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Lease.ProtoReflect.Descriptor instead.
+func (*Lease) Descriptor() ([]byte, []int) {
+	return file_databroker_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *Lease) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Lease) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Lease) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *Lease) GetMetadata() *structpb.Struct {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
 type AcquireLeaseRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Name is the name of the lease. Only a single client can hold the lease on
@@ -1398,14 +1473,16 @@ type AcquireLeaseRequest struct {
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// Duration is the duration of the lease. After the duration is reached the
 	// lease can be acquired by other clients.
-	Duration      *durationpb.Duration `protobuf:"bytes,2,opt,name=duration,proto3" json:"duration,omitempty"`
+	Duration *durationpb.Duration `protobuf:"bytes,2,opt,name=duration,proto3" json:"duration,omitempty"`
+	// Metadata is arbitrary additional data associated with the lease.
+	Metadata      *structpb.Struct `protobuf:"bytes,3,opt,name=metadata,proto3,oneof" json:"metadata,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AcquireLeaseRequest) Reset() {
 	*x = AcquireLeaseRequest{}
-	mi := &file_databroker_proto_msgTypes[23]
+	mi := &file_databroker_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1417,7 +1494,7 @@ func (x *AcquireLeaseRequest) String() string {
 func (*AcquireLeaseRequest) ProtoMessage() {}
 
 func (x *AcquireLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[23]
+	mi := &file_databroker_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1430,7 +1507,7 @@ func (x *AcquireLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcquireLeaseRequest.ProtoReflect.Descriptor instead.
 func (*AcquireLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{23}
+	return file_databroker_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *AcquireLeaseRequest) GetName() string {
@@ -1447,6 +1524,13 @@ func (x *AcquireLeaseRequest) GetDuration() *durationpb.Duration {
 	return nil
 }
 
+func (x *AcquireLeaseRequest) GetMetadata() *structpb.Struct {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
 type AcquireLeaseResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Id is the id of the acquired lease. Subsequent calls to release or renew
@@ -1458,7 +1542,7 @@ type AcquireLeaseResponse struct {
 
 func (x *AcquireLeaseResponse) Reset() {
 	*x = AcquireLeaseResponse{}
-	mi := &file_databroker_proto_msgTypes[24]
+	mi := &file_databroker_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1470,7 +1554,7 @@ func (x *AcquireLeaseResponse) String() string {
 func (*AcquireLeaseResponse) ProtoMessage() {}
 
 func (x *AcquireLeaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[24]
+	mi := &file_databroker_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1483,7 +1567,7 @@ func (x *AcquireLeaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcquireLeaseResponse.ProtoReflect.Descriptor instead.
 func (*AcquireLeaseResponse) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{24}
+	return file_databroker_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *AcquireLeaseResponse) GetId() string {
@@ -1491,6 +1575,86 @@ func (x *AcquireLeaseResponse) GetId() string {
 		return x.Id
 	}
 	return ""
+}
+
+type ListLeasesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLeasesRequest) Reset() {
+	*x = ListLeasesRequest{}
+	mi := &file_databroker_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLeasesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLeasesRequest) ProtoMessage() {}
+
+func (x *ListLeasesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_databroker_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLeasesRequest.ProtoReflect.Descriptor instead.
+func (*ListLeasesRequest) Descriptor() ([]byte, []int) {
+	return file_databroker_proto_rawDescGZIP(), []int{26}
+}
+
+type ListLeasesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Leases        []*Lease               `protobuf:"bytes,1,rep,name=leases,proto3" json:"leases,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListLeasesResponse) Reset() {
+	*x = ListLeasesResponse{}
+	mi := &file_databroker_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListLeasesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListLeasesResponse) ProtoMessage() {}
+
+func (x *ListLeasesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_databroker_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListLeasesResponse.ProtoReflect.Descriptor instead.
+func (*ListLeasesResponse) Descriptor() ([]byte, []int) {
+	return file_databroker_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ListLeasesResponse) GetLeases() []*Lease {
+	if x != nil {
+		return x.Leases
+	}
+	return nil
 }
 
 type ReleaseLeaseRequest struct {
@@ -1503,7 +1667,7 @@ type ReleaseLeaseRequest struct {
 
 func (x *ReleaseLeaseRequest) Reset() {
 	*x = ReleaseLeaseRequest{}
-	mi := &file_databroker_proto_msgTypes[25]
+	mi := &file_databroker_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1515,7 +1679,7 @@ func (x *ReleaseLeaseRequest) String() string {
 func (*ReleaseLeaseRequest) ProtoMessage() {}
 
 func (x *ReleaseLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[25]
+	mi := &file_databroker_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1528,7 +1692,7 @@ func (x *ReleaseLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseLeaseRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{25}
+	return file_databroker_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ReleaseLeaseRequest) GetName() string {
@@ -1556,7 +1720,7 @@ type RenewLeaseRequest struct {
 
 func (x *RenewLeaseRequest) Reset() {
 	*x = RenewLeaseRequest{}
-	mi := &file_databroker_proto_msgTypes[26]
+	mi := &file_databroker_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1568,7 +1732,7 @@ func (x *RenewLeaseRequest) String() string {
 func (*RenewLeaseRequest) ProtoMessage() {}
 
 func (x *RenewLeaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[26]
+	mi := &file_databroker_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1581,7 +1745,7 @@ func (x *RenewLeaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewLeaseRequest.ProtoReflect.Descriptor instead.
 func (*RenewLeaseRequest) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{26}
+	return file_databroker_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *RenewLeaseRequest) GetName() string {
@@ -1615,7 +1779,7 @@ type Checkpoint struct {
 
 func (x *Checkpoint) Reset() {
 	*x = Checkpoint{}
-	mi := &file_databroker_proto_msgTypes[27]
+	mi := &file_databroker_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1627,7 +1791,7 @@ func (x *Checkpoint) String() string {
 func (*Checkpoint) ProtoMessage() {}
 
 func (x *Checkpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[27]
+	mi := &file_databroker_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1640,7 +1804,7 @@ func (x *Checkpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Checkpoint.ProtoReflect.Descriptor instead.
 func (*Checkpoint) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{27}
+	return file_databroker_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *Checkpoint) GetServerVersion() uint64 {
@@ -1665,7 +1829,7 @@ type GetCheckpointRequest struct {
 
 func (x *GetCheckpointRequest) Reset() {
 	*x = GetCheckpointRequest{}
-	mi := &file_databroker_proto_msgTypes[28]
+	mi := &file_databroker_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1677,7 +1841,7 @@ func (x *GetCheckpointRequest) String() string {
 func (*GetCheckpointRequest) ProtoMessage() {}
 
 func (x *GetCheckpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[28]
+	mi := &file_databroker_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1690,7 +1854,7 @@ func (x *GetCheckpointRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCheckpointRequest.ProtoReflect.Descriptor instead.
 func (*GetCheckpointRequest) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{28}
+	return file_databroker_proto_rawDescGZIP(), []int{31}
 }
 
 type GetCheckpointResponse struct {
@@ -1703,7 +1867,7 @@ type GetCheckpointResponse struct {
 
 func (x *GetCheckpointResponse) Reset() {
 	*x = GetCheckpointResponse{}
-	mi := &file_databroker_proto_msgTypes[29]
+	mi := &file_databroker_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1715,7 +1879,7 @@ func (x *GetCheckpointResponse) String() string {
 func (*GetCheckpointResponse) ProtoMessage() {}
 
 func (x *GetCheckpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[29]
+	mi := &file_databroker_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1728,7 +1892,7 @@ func (x *GetCheckpointResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCheckpointResponse.ProtoReflect.Descriptor instead.
 func (*GetCheckpointResponse) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{29}
+	return file_databroker_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GetCheckpointResponse) GetCheckpoint() *Checkpoint {
@@ -1754,7 +1918,7 @@ type SetCheckpointRequest struct {
 
 func (x *SetCheckpointRequest) Reset() {
 	*x = SetCheckpointRequest{}
-	mi := &file_databroker_proto_msgTypes[30]
+	mi := &file_databroker_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1766,7 +1930,7 @@ func (x *SetCheckpointRequest) String() string {
 func (*SetCheckpointRequest) ProtoMessage() {}
 
 func (x *SetCheckpointRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[30]
+	mi := &file_databroker_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1779,7 +1943,7 @@ func (x *SetCheckpointRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCheckpointRequest.ProtoReflect.Descriptor instead.
 func (*SetCheckpointRequest) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{30}
+	return file_databroker_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *SetCheckpointRequest) GetCheckpoint() *Checkpoint {
@@ -1797,7 +1961,7 @@ type SetCheckpointResponse struct {
 
 func (x *SetCheckpointResponse) Reset() {
 	*x = SetCheckpointResponse{}
-	mi := &file_databroker_proto_msgTypes[31]
+	mi := &file_databroker_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1809,7 +1973,7 @@ func (x *SetCheckpointResponse) String() string {
 func (*SetCheckpointResponse) ProtoMessage() {}
 
 func (x *SetCheckpointResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_databroker_proto_msgTypes[31]
+	mi := &file_databroker_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1822,7 +1986,7 @@ func (x *SetCheckpointResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetCheckpointResponse.ProtoReflect.Descriptor instead.
 func (*SetCheckpointResponse) Descriptor() ([]byte, []int) {
-	return file_databroker_proto_rawDescGZIP(), []int{31}
+	return file_databroker_proto_rawDescGZIP(), []int{34}
 }
 
 var File_databroker_proto protoreflect.FileDescriptor
@@ -1923,12 +2087,24 @@ const file_databroker_proto_rawDesc = "" +
 	"\bversions\x18\x02 \x01(\v2\x14.databroker.VersionsH\x00R\bversions\x124\n" +
 	"\aoptions\x18\x03 \x01(\v2\x18.databroker.TypedOptionsH\x00R\aoptionsB\n" +
 	"\n" +
-	"\bresponse\"`\n" +
+	"\bresponse\"\xad\x01\n" +
+	"\x05Lease\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
+	"\x02id\x18\x02 \x01(\tR\x02id\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x128\n" +
+	"\bmetadata\x18\x04 \x01(\v2\x17.google.protobuf.StructH\x00R\bmetadata\x88\x01\x01B\v\n" +
+	"\t_metadata\"\xa7\x01\n" +
 	"\x13AcquireLeaseRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x125\n" +
-	"\bduration\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\bduration\"&\n" +
+	"\bduration\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\bduration\x128\n" +
+	"\bmetadata\x18\x03 \x01(\v2\x17.google.protobuf.StructH\x00R\bmetadata\x88\x01\x01B\v\n" +
+	"\t_metadata\"&\n" +
 	"\x14AcquireLeaseResponse\x12\x0e\n" +
-	"\x02id\x18\x01 \x01(\tR\x02id\"9\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\"\x13\n" +
+	"\x11ListLeasesRequest\"?\n" +
+	"\x12ListLeasesResponse\x12)\n" +
+	"\x06leases\x18\x01 \x03(\v2\x11.databroker.LeaseR\x06leases\"9\n" +
 	"\x13ReleaseLeaseRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"n\n" +
@@ -1950,13 +2126,15 @@ const file_databroker_proto_rawDesc = "" +
 	"\n" +
 	"checkpoint\x18\x01 \x01(\v2\x16.databroker.CheckpointR\n" +
 	"checkpoint\"\x17\n" +
-	"\x15SetCheckpointResponse2\xcc\a\n" +
+	"\x15SetCheckpointResponse2\x99\b\n" +
 	"\x11DataBrokerService\x12Q\n" +
 	"\fAcquireLease\x12\x1f.databroker.AcquireLeaseRequest\x1a .databroker.AcquireLeaseResponse\x12:\n" +
 	"\x05Clear\x12\x16.google.protobuf.Empty\x1a\x19.databroker.ClearResponse\x126\n" +
 	"\x03Get\x12\x16.databroker.GetRequest\x1a\x17.databroker.GetResponse\x12K\n" +
 	"\n" +
-	"GetOptions\x12\x1d.databroker.GetOptionsRequest\x1a\x1e.databroker.GetOptionsResponse\x12B\n" +
+	"GetOptions\x12\x1d.databroker.GetOptionsRequest\x1a\x1e.databroker.GetOptionsResponse\x12K\n" +
+	"\n" +
+	"ListLeases\x12\x1d.databroker.ListLeasesRequest\x1a\x1e.databroker.ListLeasesResponse\x12B\n" +
 	"\tListTypes\x12\x16.google.protobuf.Empty\x1a\x1d.databroker.ListTypesResponse\x126\n" +
 	"\x03Put\x12\x16.databroker.PutRequest\x1a\x17.databroker.PutResponse\x12<\n" +
 	"\x05Patch\x12\x18.databroker.PatchRequest\x1a\x19.databroker.PatchResponse\x12<\n" +
@@ -1987,7 +2165,7 @@ func file_databroker_proto_rawDescGZIP() []byte {
 	return file_databroker_proto_rawDescData
 }
 
-var file_databroker_proto_msgTypes = make([]protoimpl.MessageInfo, 32)
+var file_databroker_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_databroker_proto_goTypes = []any{
 	(*Record)(nil),                // 0: databroker.Record
 	(*Versions)(nil),              // 1: databroker.Versions
@@ -2012,35 +2190,38 @@ var file_databroker_proto_goTypes = []any{
 	(*SyncResponse)(nil),          // 20: databroker.SyncResponse
 	(*SyncLatestRequest)(nil),     // 21: databroker.SyncLatestRequest
 	(*SyncLatestResponse)(nil),    // 22: databroker.SyncLatestResponse
-	(*AcquireLeaseRequest)(nil),   // 23: databroker.AcquireLeaseRequest
-	(*AcquireLeaseResponse)(nil),  // 24: databroker.AcquireLeaseResponse
-	(*ReleaseLeaseRequest)(nil),   // 25: databroker.ReleaseLeaseRequest
-	(*RenewLeaseRequest)(nil),     // 26: databroker.RenewLeaseRequest
-	(*Checkpoint)(nil),            // 27: databroker.Checkpoint
-	(*GetCheckpointRequest)(nil),  // 28: databroker.GetCheckpointRequest
-	(*GetCheckpointResponse)(nil), // 29: databroker.GetCheckpointResponse
-	(*SetCheckpointRequest)(nil),  // 30: databroker.SetCheckpointRequest
-	(*SetCheckpointResponse)(nil), // 31: databroker.SetCheckpointResponse
-	(*anypb.Any)(nil),             // 32: google.protobuf.Any
-	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),   // 34: google.protobuf.Duration
-	(*structpb.Struct)(nil),       // 35: google.protobuf.Struct
-	(*fieldmaskpb.FieldMask)(nil), // 36: google.protobuf.FieldMask
-	(*emptypb.Empty)(nil),         // 37: google.protobuf.Empty
+	(*Lease)(nil),                 // 23: databroker.Lease
+	(*AcquireLeaseRequest)(nil),   // 24: databroker.AcquireLeaseRequest
+	(*AcquireLeaseResponse)(nil),  // 25: databroker.AcquireLeaseResponse
+	(*ListLeasesRequest)(nil),     // 26: databroker.ListLeasesRequest
+	(*ListLeasesResponse)(nil),    // 27: databroker.ListLeasesResponse
+	(*ReleaseLeaseRequest)(nil),   // 28: databroker.ReleaseLeaseRequest
+	(*RenewLeaseRequest)(nil),     // 29: databroker.RenewLeaseRequest
+	(*Checkpoint)(nil),            // 30: databroker.Checkpoint
+	(*GetCheckpointRequest)(nil),  // 31: databroker.GetCheckpointRequest
+	(*GetCheckpointResponse)(nil), // 32: databroker.GetCheckpointResponse
+	(*SetCheckpointRequest)(nil),  // 33: databroker.SetCheckpointRequest
+	(*SetCheckpointResponse)(nil), // 34: databroker.SetCheckpointResponse
+	(*anypb.Any)(nil),             // 35: google.protobuf.Any
+	(*timestamppb.Timestamp)(nil), // 36: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),   // 37: google.protobuf.Duration
+	(*structpb.Struct)(nil),       // 38: google.protobuf.Struct
+	(*fieldmaskpb.FieldMask)(nil), // 39: google.protobuf.FieldMask
+	(*emptypb.Empty)(nil),         // 40: google.protobuf.Empty
 }
 var file_databroker_proto_depIdxs = []int32{
-	32, // 0: databroker.Record.data:type_name -> google.protobuf.Any
-	33, // 1: databroker.Record.modified_at:type_name -> google.protobuf.Timestamp
-	33, // 2: databroker.Record.deleted_at:type_name -> google.protobuf.Timestamp
-	34, // 3: databroker.Options.ttl:type_name -> google.protobuf.Duration
+	35, // 0: databroker.Record.data:type_name -> google.protobuf.Any
+	36, // 1: databroker.Record.modified_at:type_name -> google.protobuf.Timestamp
+	36, // 2: databroker.Record.deleted_at:type_name -> google.protobuf.Timestamp
+	37, // 3: databroker.Options.ttl:type_name -> google.protobuf.Duration
 	2,  // 4: databroker.TypedOptions.options:type_name -> databroker.Options
 	0,  // 5: databroker.GetResponse.record:type_name -> databroker.Record
-	35, // 6: databroker.QueryRequest.filter:type_name -> google.protobuf.Struct
+	38, // 6: databroker.QueryRequest.filter:type_name -> google.protobuf.Struct
 	0,  // 7: databroker.QueryResponse.records:type_name -> databroker.Record
 	0,  // 8: databroker.PutRequest.records:type_name -> databroker.Record
 	0,  // 9: databroker.PutResponse.records:type_name -> databroker.Record
 	0,  // 10: databroker.PatchRequest.records:type_name -> databroker.Record
-	36, // 11: databroker.PatchRequest.field_mask:type_name -> google.protobuf.FieldMask
+	39, // 11: databroker.PatchRequest.field_mask:type_name -> google.protobuf.FieldMask
 	0,  // 12: databroker.PatchResponse.records:type_name -> databroker.Record
 	2,  // 13: databroker.GetOptionsResponse.options:type_name -> databroker.Options
 	2,  // 14: databroker.SetOptionsRequest.options:type_name -> databroker.Options
@@ -2050,47 +2231,53 @@ var file_databroker_proto_depIdxs = []int32{
 	0,  // 18: databroker.SyncLatestResponse.record:type_name -> databroker.Record
 	1,  // 19: databroker.SyncLatestResponse.versions:type_name -> databroker.Versions
 	3,  // 20: databroker.SyncLatestResponse.options:type_name -> databroker.TypedOptions
-	34, // 21: databroker.AcquireLeaseRequest.duration:type_name -> google.protobuf.Duration
-	34, // 22: databroker.RenewLeaseRequest.duration:type_name -> google.protobuf.Duration
-	27, // 23: databroker.GetCheckpointResponse.checkpoint:type_name -> databroker.Checkpoint
-	27, // 24: databroker.SetCheckpointRequest.checkpoint:type_name -> databroker.Checkpoint
-	23, // 25: databroker.DataBrokerService.AcquireLease:input_type -> databroker.AcquireLeaseRequest
-	37, // 26: databroker.DataBrokerService.Clear:input_type -> google.protobuf.Empty
-	5,  // 27: databroker.DataBrokerService.Get:input_type -> databroker.GetRequest
-	15, // 28: databroker.DataBrokerService.GetOptions:input_type -> databroker.GetOptionsRequest
-	37, // 29: databroker.DataBrokerService.ListTypes:input_type -> google.protobuf.Empty
-	10, // 30: databroker.DataBrokerService.Put:input_type -> databroker.PutRequest
-	12, // 31: databroker.DataBrokerService.Patch:input_type -> databroker.PatchRequest
-	8,  // 32: databroker.DataBrokerService.Query:input_type -> databroker.QueryRequest
-	25, // 33: databroker.DataBrokerService.ReleaseLease:input_type -> databroker.ReleaseLeaseRequest
-	26, // 34: databroker.DataBrokerService.RenewLease:input_type -> databroker.RenewLeaseRequest
-	37, // 35: databroker.DataBrokerService.ServerInfo:input_type -> google.protobuf.Empty
-	17, // 36: databroker.DataBrokerService.SetOptions:input_type -> databroker.SetOptionsRequest
-	19, // 37: databroker.DataBrokerService.Sync:input_type -> databroker.SyncRequest
-	21, // 38: databroker.DataBrokerService.SyncLatest:input_type -> databroker.SyncLatestRequest
-	28, // 39: databroker.CheckpointService.GetCheckpoint:input_type -> databroker.GetCheckpointRequest
-	30, // 40: databroker.CheckpointService.SetCheckpoint:input_type -> databroker.SetCheckpointRequest
-	24, // 41: databroker.DataBrokerService.AcquireLease:output_type -> databroker.AcquireLeaseResponse
-	4,  // 42: databroker.DataBrokerService.Clear:output_type -> databroker.ClearResponse
-	6,  // 43: databroker.DataBrokerService.Get:output_type -> databroker.GetResponse
-	16, // 44: databroker.DataBrokerService.GetOptions:output_type -> databroker.GetOptionsResponse
-	7,  // 45: databroker.DataBrokerService.ListTypes:output_type -> databroker.ListTypesResponse
-	11, // 46: databroker.DataBrokerService.Put:output_type -> databroker.PutResponse
-	13, // 47: databroker.DataBrokerService.Patch:output_type -> databroker.PatchResponse
-	9,  // 48: databroker.DataBrokerService.Query:output_type -> databroker.QueryResponse
-	37, // 49: databroker.DataBrokerService.ReleaseLease:output_type -> google.protobuf.Empty
-	37, // 50: databroker.DataBrokerService.RenewLease:output_type -> google.protobuf.Empty
-	14, // 51: databroker.DataBrokerService.ServerInfo:output_type -> databroker.ServerInfoResponse
-	18, // 52: databroker.DataBrokerService.SetOptions:output_type -> databroker.SetOptionsResponse
-	20, // 53: databroker.DataBrokerService.Sync:output_type -> databroker.SyncResponse
-	22, // 54: databroker.DataBrokerService.SyncLatest:output_type -> databroker.SyncLatestResponse
-	29, // 55: databroker.CheckpointService.GetCheckpoint:output_type -> databroker.GetCheckpointResponse
-	31, // 56: databroker.CheckpointService.SetCheckpoint:output_type -> databroker.SetCheckpointResponse
-	41, // [41:57] is the sub-list for method output_type
-	25, // [25:41] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	36, // 21: databroker.Lease.expires_at:type_name -> google.protobuf.Timestamp
+	38, // 22: databroker.Lease.metadata:type_name -> google.protobuf.Struct
+	37, // 23: databroker.AcquireLeaseRequest.duration:type_name -> google.protobuf.Duration
+	38, // 24: databroker.AcquireLeaseRequest.metadata:type_name -> google.protobuf.Struct
+	23, // 25: databroker.ListLeasesResponse.leases:type_name -> databroker.Lease
+	37, // 26: databroker.RenewLeaseRequest.duration:type_name -> google.protobuf.Duration
+	30, // 27: databroker.GetCheckpointResponse.checkpoint:type_name -> databroker.Checkpoint
+	30, // 28: databroker.SetCheckpointRequest.checkpoint:type_name -> databroker.Checkpoint
+	24, // 29: databroker.DataBrokerService.AcquireLease:input_type -> databroker.AcquireLeaseRequest
+	40, // 30: databroker.DataBrokerService.Clear:input_type -> google.protobuf.Empty
+	5,  // 31: databroker.DataBrokerService.Get:input_type -> databroker.GetRequest
+	15, // 32: databroker.DataBrokerService.GetOptions:input_type -> databroker.GetOptionsRequest
+	26, // 33: databroker.DataBrokerService.ListLeases:input_type -> databroker.ListLeasesRequest
+	40, // 34: databroker.DataBrokerService.ListTypes:input_type -> google.protobuf.Empty
+	10, // 35: databroker.DataBrokerService.Put:input_type -> databroker.PutRequest
+	12, // 36: databroker.DataBrokerService.Patch:input_type -> databroker.PatchRequest
+	8,  // 37: databroker.DataBrokerService.Query:input_type -> databroker.QueryRequest
+	28, // 38: databroker.DataBrokerService.ReleaseLease:input_type -> databroker.ReleaseLeaseRequest
+	29, // 39: databroker.DataBrokerService.RenewLease:input_type -> databroker.RenewLeaseRequest
+	40, // 40: databroker.DataBrokerService.ServerInfo:input_type -> google.protobuf.Empty
+	17, // 41: databroker.DataBrokerService.SetOptions:input_type -> databroker.SetOptionsRequest
+	19, // 42: databroker.DataBrokerService.Sync:input_type -> databroker.SyncRequest
+	21, // 43: databroker.DataBrokerService.SyncLatest:input_type -> databroker.SyncLatestRequest
+	31, // 44: databroker.CheckpointService.GetCheckpoint:input_type -> databroker.GetCheckpointRequest
+	33, // 45: databroker.CheckpointService.SetCheckpoint:input_type -> databroker.SetCheckpointRequest
+	25, // 46: databroker.DataBrokerService.AcquireLease:output_type -> databroker.AcquireLeaseResponse
+	4,  // 47: databroker.DataBrokerService.Clear:output_type -> databroker.ClearResponse
+	6,  // 48: databroker.DataBrokerService.Get:output_type -> databroker.GetResponse
+	16, // 49: databroker.DataBrokerService.GetOptions:output_type -> databroker.GetOptionsResponse
+	27, // 50: databroker.DataBrokerService.ListLeases:output_type -> databroker.ListLeasesResponse
+	7,  // 51: databroker.DataBrokerService.ListTypes:output_type -> databroker.ListTypesResponse
+	11, // 52: databroker.DataBrokerService.Put:output_type -> databroker.PutResponse
+	13, // 53: databroker.DataBrokerService.Patch:output_type -> databroker.PatchResponse
+	9,  // 54: databroker.DataBrokerService.Query:output_type -> databroker.QueryResponse
+	40, // 55: databroker.DataBrokerService.ReleaseLease:output_type -> google.protobuf.Empty
+	40, // 56: databroker.DataBrokerService.RenewLease:output_type -> google.protobuf.Empty
+	14, // 57: databroker.DataBrokerService.ServerInfo:output_type -> databroker.ServerInfoResponse
+	18, // 58: databroker.DataBrokerService.SetOptions:output_type -> databroker.SetOptionsResponse
+	20, // 59: databroker.DataBrokerService.Sync:output_type -> databroker.SyncResponse
+	22, // 60: databroker.DataBrokerService.SyncLatest:output_type -> databroker.SyncLatestResponse
+	32, // 61: databroker.CheckpointService.GetCheckpoint:output_type -> databroker.GetCheckpointResponse
+	34, // 62: databroker.CheckpointService.SetCheckpoint:output_type -> databroker.SetCheckpointResponse
+	46, // [46:63] is the sub-list for method output_type
+	29, // [29:46] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_databroker_proto_init() }
@@ -2111,13 +2298,15 @@ func file_databroker_proto_init() {
 		(*SyncLatestResponse_Versions)(nil),
 		(*SyncLatestResponse_Options)(nil),
 	}
+	file_databroker_proto_msgTypes[23].OneofWrappers = []any{}
+	file_databroker_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_databroker_proto_rawDesc), len(file_databroker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   32,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
