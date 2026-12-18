@@ -110,6 +110,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
 					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
+					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"
 				},
@@ -134,6 +142,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-RSA-AES128-GCM-SHA256",
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
+					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -168,6 +184,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-RSA-AES128-GCM-SHA256",
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
+					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -205,6 +229,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-RSA-AES128-GCM-SHA256",
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
+					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"
@@ -344,6 +376,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
 					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
+					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"
 				},
@@ -369,6 +409,14 @@ func Test_buildDownstreamTLSContext(t *testing.T) {
 						"ECDHE-RSA-AES128-GCM-SHA256",
 						"ECDHE-ECDSA-CHACHA20-POLY1305",
 						"ECDHE-RSA-CHACHA20-POLY1305"
+					],
+					"ecdhCurves": [
+						"X25519MLKEM768",
+						"X25519",
+						"P-256",
+						"P-384",
+						"P-521",
+						"MLKEM1024"
 					],
 					"tlsMinimumProtocolVersion": "TLSv1_2",
 					"tlsMaximumProtocolVersion": "TLSv1_3"

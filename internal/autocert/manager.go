@@ -109,8 +109,9 @@ func newManager(
 		Logger: logger,
 	})
 	mgr.certmagic = certmagic.New(cache, certmagic.Config{
-		Logger:  logger,
-		Storage: certmagicStorage,
+		Logger:    logger,
+		Storage:   certmagicStorage,
+		KeySource: certmagic.StandardKeyGenerator{KeyType: certmagic.P384},
 	})
 
 	err = mgr.update(ctx, src.GetConfig())
