@@ -63,6 +63,8 @@ func Test_PolicyValidate(t *testing.T) {
 		{"https+unix To URLs", Policy{From: "https://example.com", To: mustParseWeightedURLs(t, "https+unix:///var/run/docker.sock")}, false},
 		{"mix of unix and non-unix To URLs", Policy{From: "https://example.com", To: mustParseWeightedURLs(t, "unix:///var/run/docker.sock", "https://example.com")}, true},
 		{"too many depends_on hosts", Policy{From: "https://httpbin.corp.example", To: mustParseWeightedURLs(t, "https://httpbin.corp.notatld"), DependsOn: []string{"a", "b", "c", "d", "e", "f"}}, true},
+		{"mcp server wildcard from", Policy{From: "https://*.corp.example", To: mustParseWeightedURLs(t, "https://mcp.corp.notatld"), MCP: &MCP{Server: &MCPServer{}}}, true},
+		{"mcp client wildcard from", Policy{From: "https://*.corp.example", To: mustParseWeightedURLs(t, "https://mcp.corp.notatld"), MCP: &MCP{Client: &MCPClient{}}}, true},
 	}
 
 	for _, tt := range tests {
