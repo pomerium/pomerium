@@ -171,6 +171,7 @@ type Result struct {
 	HeadersToRemove     []string
 	DynamicMetadata     map[string]*structpb.Value
 	Traces              []contextutil.PolicyEvaluationTrace
+	RawPolicyOutput     PolicyResponses
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
 
@@ -310,15 +311,23 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 
 	eg, ctx := errgroup.WithContext(ctx)
 
-	var policyOutput *PolicyResponse
+	var policyOutput PolicyResponses
 	eg.Go(func() error {
-		var err error
 		if req.IsInternal {
-			policyOutput, err = e.evaluateInternal(ctx, req)
+			resp, err := e.evaluateInternal(ctx, req)
+			if err != nil {
+				return err
+			}
+			policyOutput = PolicyResponses{resp}
+			return nil
 		} else {
+			var err error
 			policyOutput, err = e.evaluatePolicy(ctx, req)
+			if err != nil {
+				return err
+			}
+			return nil
 		}
-		return err
 	})
 
 	var headersOutput *HeadersResponse
@@ -333,21 +342,24 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 		return nil, err
 	}
 
+	merged := policyOutput.Merge()
+
 	e.evaluationCount.Add(ctx, 1)
-	if policyOutput.Deny.Value {
+	if merged.Deny.Value {
 		e.denyCount.Add(ctx, 1)
-	} else if policyOutput.Allow.Value {
+	} else if merged.Allow.Value {
 		e.allowCount.Add(ctx, 1)
 	}
 	e.evaluationDuration.Record(ctx, time.Since(start).Milliseconds())
 
 	res := &Result{
-		Allow:               policyOutput.Allow,
-		Deny:                policyOutput.Deny,
+		Allow:               merged.Allow,
+		Deny:                merged.Deny,
 		Headers:             headersOutput.Headers,
 		HeadersToRemove:     headersOutput.HeadersToRemove,
 		DynamicMetadata:     headersOutput.DynamicMetadata,
-		Traces:              policyOutput.Traces,
+		Traces:              merged.Traces,
+		RawPolicyOutput:     policyOutput,
 		AdditionalLogFields: headersOutput.AdditionalLogFields,
 	}
 	return res, nil
@@ -365,7 +377,7 @@ func (e *Evaluator) EvaluateWithoutSession(ctx context.Context, req *RequestWith
 		}
 		if out.Allow.Value {
 			policyOutput.Type = RequestAllowedWithoutSession
-			policyOutput.Reasons = policyOutput.Reasons
+			policyOutput.Reasons = out.Allow.Reasons
 		} else if len(out.Allow.Reasons) == 1 && out.Allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
 			policyOutput.Type = Indeterminate
 		} else {
@@ -403,10 +415,12 @@ func (e *Evaluator) evaluateInternal(_ context.Context, req *Request) (*PolicyRe
 	}, nil
 }
 
-func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyResponse, error) {
+func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (PolicyResponses, error) {
 	if req.Policy == nil {
-		return &PolicyResponse{
-			Deny: NewRuleResult(true, criteria.ReasonRouteNotFound),
+		return PolicyResponses{
+			&PolicyResponse{
+				Deny: NewRuleResult(true, criteria.ReasonRouteNotFound),
+			},
 		}, nil
 	}
 
@@ -417,8 +431,10 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 
 	policyEvaluator, ok := e.policyEvaluators[id]
 	if !ok {
-		return &PolicyResponse{
-			Deny: NewRuleResult(true, criteria.ReasonRouteNotFound),
+		return PolicyResponses{
+			&PolicyResponse{
+				Deny: NewRuleResult(true, criteria.ReasonRouteNotFound),
+			},
 		}, nil
 	}
 

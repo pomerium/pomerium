@@ -5,6 +5,7 @@ import (
 
 	"github.com/pomerium/pomerium/pkg/policy/generator"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
+	"github.com/pomerium/pomerium/pkg/policy/rules"
 )
 
 var accessRequestApprovedBody = ast.Body{
@@ -28,7 +29,7 @@ func (c sshAccessRequestApprovedCriterion) GenerateRule(_ string, _ parser.Value
 	rule := NewCriterionSessionRule(c.g, c.Name(),
 		ReasonSSHAccessRequestOK, ReasonSSHAccessRequestRequired,
 		accessRequestApprovedBody)
-	return rule, nil, nil
+	return rule, []*ast.Rule{rules.GetSession()}, nil
 }
 
 func SSHAccessRequestApprovedCriterion(generator *Generator) Criterion {

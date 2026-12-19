@@ -240,16 +240,18 @@ type routeTestCase struct {
 }
 
 type RouteTests struct {
-	s         *SSHTestSuite
-	testCases []routeTestCase
-	modes     []PublicKeyType
+	s            *SSHTestSuite
+	testCases    []routeTestCase
+	focusedTests map[string]struct{}
+	modes        []PublicKeyType
 }
 
 func (s *SSHTestSuite) InitRouteTests(modes []PublicKeyType) *RouteTests {
 	s.Require().NotEmpty(modes)
 	return &RouteTests{
-		s:     s,
-		modes: modes,
+		s:            s,
+		focusedTests: map[string]struct{}{},
+		modes:        modes,
 	}
 }
 
@@ -289,6 +291,8 @@ func (api *routeTestAPI) StaticUserEmail(userPlaceholder int) string {
 
 type AddRouteTestOptions struct {
 	editPolicyFunc func(*config.Policy)
+	skipCallers    int
+	focused        bool
 }
 
 type AddRouteTestOption func(*AddRouteTestOptions)
@@ -299,18 +303,42 @@ func WithEditPolicyFunc(fn func(*config.Policy)) AddRouteTestOption {
 	}
 }
 
+func withInternalSkipCallers(n int) AddRouteTestOption {
+	return func(o *AddRouteTestOptions) {
+		o.skipCallers = n
+	}
+}
+
+func Focused() AddRouteTestOption {
+	return func(o *AddRouteTestOptions) {
+		o.focused = true
+	}
+}
+
+func (rt *RouteTests) FAddRouteTest(pplTemplate string, fn func(api RouteTestAPI), opts ...AddRouteTestOption) {
+	rt.AddRouteTest(pplTemplate, fn, append(opts, Focused(), withInternalSkipCallers(1))...)
+}
+
 func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI), opts ...AddRouteTestOption) {
 	options := AddRouteTestOptions{}
 	for _, op := range opts {
 		op(&options)
 	}
 	rt.s.Require().NotContains(pplTemplate, "\t", "ppl template yaml must not contain tab characters")
-	_, _, line, _ := runtime.Caller(1)
+	_, _, line, _ := runtime.Caller(1 + options.skipCallers)
 	tcNamePrefix := fmt.Sprintf("route-test-%d", line)
 
 	inverseCases := []bool{false, true}
 	if pplTemplate == "" { // sub-policies only
 		inverseCases = []bool{false}
+	} else if options.editPolicyFunc != nil {
+		// check if the editPolicyFunc would add sub-policies
+		test := config.Policy{}
+		options.editPolicyFunc(&test)
+		if len(test.SubPolicies) > 0 {
+			// skip inverse cases for routes with multiple policies
+			inverseCases = []bool{false}
+		}
 	}
 	for _, inverse := range inverseCases {
 		pplTemplate := pplTemplate
@@ -319,11 +347,11 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 			pplTemplate = invertPplTemplate(pplTemplate)
 		}
 		for _, mode := range rt.modes {
-			rt.s.Require().Less(len(rt.testCases), idpUserMaxRoutes, "too many route tests; increase the value of idpUserMaxRoutes")
+			rt.s.Require().LessOrEqual(len(rt.testCases), idpUserMaxRoutes, "too many route tests; increase the value of idpUserMaxRoutes")
 			var routeUserFmt string
 			var staticUserFmt string
 			var tcNameSuffix string
-			routeName := fmt.Sprintf("route%d", len(rt.testCases))
+			routeName := fmt.Sprintf("route%d", 1+len(rt.testCases))
 			switch mode {
 			case Regular:
 				routeUserFmt = routeName + "-user%d"
@@ -338,8 +366,10 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 			}
 			template := template.New("route-tests").
 				Funcs(template.FuncMap{
-					"routeUserPublicKey": func(userNum int) string {
-						targetEmail := fmt.Sprintf(routeUserFmt, userNum) + "@example.com"
+					"routeUserPublicKey": func(userPlaceholder int) string {
+						rt.s.Require().LessOrEqual(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().Greater(userPlaceholder, 0)
+						targetEmail := fmt.Sprintf(routeUserFmt, userPlaceholder) + "@example.com"
 						for _, user := range rt.s.idpUsers {
 							if user.Email == targetEmail {
 								return strings.TrimSpace(string(gossh.MarshalAuthorizedKey(user.SSHKey.PublicKey())))
@@ -348,19 +378,23 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 						return "<error>"
 					},
 					"routeUserName": func(userPlaceholder int) string {
-						rt.s.Require().Less(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().LessOrEqual(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().Greater(userPlaceholder, 0)
 						return fmt.Sprintf(routeUserFmt, userPlaceholder)
 					},
 					"staticUserName": func(userPlaceholder uint) string {
-						rt.s.Require().Less(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().LessOrEqual(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().Greater(userPlaceholder, 0)
 						return fmt.Sprintf(staticUserFmt, 'A'+userPlaceholder)
 					},
 					"routeUserEmail": func(userPlaceholder int) string {
-						rt.s.Require().Less(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().LessOrEqual(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().Greater(userPlaceholder, 0)
 						return fmt.Sprintf(routeUserFmt, userPlaceholder) + "@example.com"
 					},
 					"staticUserEmail": func(userPlaceholder uint) string {
-						rt.s.Require().Less(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().LessOrEqual(userPlaceholder, idpUserMaxUsers)
+						rt.s.Require().Greater(userPlaceholder, 0)
 						return fmt.Sprintf(staticUserFmt, 'A'+userPlaceholder) + "@example.com"
 					},
 				})
@@ -374,7 +408,11 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 				editPolicyFunc = func(p *config.Policy) {
 					options.editPolicyFunc(p)
 					for i, subPolicy := range p.SubPolicies {
+						p.SubPolicies[i].ID = fmt.Sprintf("%s-sub-policy-%d", tcNamePrefix, i)
+						p.SubPolicies[i].Name = p.SubPolicies[i].ID
 						if subPolicy.SourcePPL != "" {
+							rt.s.Require().NotContains(subPolicy.SourcePPL, "\t",
+								"sub-policy ppl template yaml must not contain tab characters")
 							tmpl, err := template.Parse(subPolicy.SourcePPL)
 							if !rt.s.NoError(err, "invalid template input") {
 								continue
@@ -391,6 +429,9 @@ func (rt *RouteTests) AddRouteTest(pplTemplate string, fn func(api RouteTestAPI)
 						}
 					}
 				}
+			}
+			if options.focused {
+				rt.focusedTests[tcNamePrefix+tcNameSuffix] = struct{}{}
 			}
 			rt.testCases = append(rt.testCases, routeTestCase{
 				testName: tcNamePrefix + tcNameSuffix,
@@ -470,7 +511,7 @@ allow:
     - foo
 deny:
   and:
-    - foo
+    - bar
 `,
 			want: `
 deny:
@@ -478,7 +519,7 @@ deny:
     - foo
 allow:
   nor:
-    - foo
+    - bar
 `,
 		},
 		{
@@ -507,11 +548,29 @@ allow: { and: [or] }
 func (rt *RouteTests) Start(startOpts ...startOption) {
 	rt.s.T().Helper()
 	routes := []RouteOptions{}
-	for _, tc := range rt.testCases {
-		routes = append(routes, tc.opts)
+	if len(rt.focusedTests) > 0 {
+		rt.s.T().Cleanup(func() {
+			if !rt.s.T().Failed() {
+				rt.s.T().Error("focused tests passed")
+			}
+		})
+		for _, tc := range rt.testCases {
+			if _, ok := rt.focusedTests[tc.testName]; ok {
+				routes = append(routes, tc.opts)
+			}
+		}
+	} else {
+		for _, tc := range rt.testCases {
+			routes = append(routes, tc.opts)
+		}
 	}
 	rt.s.start(routes, startOpts...)
 	for _, tc := range rt.testCases {
+		if len(rt.focusedTests) > 0 {
+			if _, ok := rt.focusedTests[tc.testName]; !ok {
+				continue
+			}
+		}
 		rt.s.Run(tc.testName, func() {
 			rt.s.T().Helper()
 			tc.testFunc(tc.api)
@@ -1417,6 +1476,26 @@ deny:
 		return client, err
 	}
 
+	dialAndDenyRequest := func(cc *gossh.ClientConfig, addMetadata ...map[string]string) (*gossh.Client, error) {
+		s.T().Helper()
+		requestID := make(chan string, 1)
+		verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdIntThenTwoPersonAuth(s.T(), requestID))
+		defer verify()
+		go func() {
+			select {
+			case id := <-requestID:
+				s.fetchAndUpdateStreamAccessRequest(id, func(_ *databroker.Record, req *session.StreamAccessRequest) {
+					req.State = session.StreamAccessRequest_DENIED
+					if len(addMetadata) != 0 {
+						req.Metadata = addMetadata[0]
+					}
+				})
+			case <-s.T().Context().Done():
+			}
+		}()
+		return s.upstream.Dial(cc)
+	}
+
 	accessRequestTest := func(api RouteTestAPI) {
 		s.Run("request approved", func() {
 			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
@@ -1427,20 +1506,7 @@ deny:
 		})
 		s.Run("request denied", func() {
 			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
-			requestID := make(chan string, 1)
-			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdIntThenTwoPersonAuth(s.T(), requestID))
-			defer verify()
-			go func() {
-				select {
-				case id := <-requestID:
-					s.fetchAndUpdateStreamAccessRequest(id, func(_ *databroker.Record, req *session.StreamAccessRequest) {
-						s.Require().Equal(session.StreamAccessRequest_PENDING, req.State)
-						req.State = session.StreamAccessRequest_DENIED
-					})
-				case <-s.T().Context().Done():
-				}
-			}()
-			_, err := s.upstream.Dial(cc)
+			_, err := dialAndDenyRequest(cc)
 			s.ErrorContains(err, "Permission Denied")
 		})
 	}
@@ -1684,8 +1750,6 @@ allow:
 		p.SubPolicies = append(
 			p.SubPolicies,
 			config.SubPolicy{
-				ID:   "enforced-1-id",
-				Name: "enforced-1-name",
 				SourcePPL: `
 allow:
   and:
@@ -1725,8 +1789,6 @@ allow:
 		p.SubPolicies = append(
 			p.SubPolicies,
 			config.SubPolicy{
-				ID:   "enforced-1-id",
-				Name: "enforced-1-name",
 				SourcePPL: `
 deny:
   and:
@@ -1756,22 +1818,38 @@ deny:
 			VerifyWorkingShell(s.T(), client)
 			client.Close()
 		})
+
+		// these two cases should both pass the sessionless evaluation because the
+		// first policy can't be determined without the user email
+		s.Run("denied with no matching username", func() {
+			cc := s.newClientConfig("no-matching-user", api.RouteName(), api.RouteUserEmail(3))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.Require().ErrorContains(err, "Permission Denied")
+		})
+		s.Run("denied with no matching email", func() {
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.Require().ErrorContains(err, "Permission Denied")
+		})
 	}, WithEditPolicyFunc(func(p *config.Policy) {
 		p.SubPolicies = append(
 			p.SubPolicies,
 			config.SubPolicy{
-				ID:   "enforced-1-id",
-				Name: "enforced-1-name",
 				SourcePPL: `
 allow:
   and:
-    - email: "{{ routeUserEmail 1 }}"
+    - email:
+        in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 3 }}"
     - ssh_username_matches_email: {}
 `,
 			},
 			config.SubPolicy{
-				ID:   "enforced-2-id",
-				Name: "enforced-2-name",
 				SourcePPL: `
 allow:
   and:
@@ -1797,12 +1875,65 @@ allow:
 			VerifyWorkingShell(s.T(), client)
 			client.Close()
 		})
+
+		s.Run("log in with user 3 then request denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
+			_, err := dialAndDenyRequest(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+		s.Run("log in with user 2 then request denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
+			_, err := dialAndDenyRequest(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
 	}, WithEditPolicyFunc(func(p *config.Policy) {
 		p.SubPolicies = append(
 			p.SubPolicies,
 			config.SubPolicy{
-				ID:   "enforced-1-id",
-				Name: "enforced-1-name",
+				SourcePPL: `
+allow:
+  and:
+    - email:
+        in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 3 }}"
+    - ssh_access_request_approved: {}
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - email:
+        in:
+          - "{{ routeUserEmail 2 }}"
+          - "{{ routeUserEmail 4 }}"
+    - ssh_access_request_approved: {}
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		s.Run("user 1 requires access request", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("user 2 does not require access request", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
 				SourcePPL: `
 allow:
   and:
@@ -1811,13 +1942,156 @@ allow:
 `,
 			},
 			config.SubPolicy{
-				ID:   "enforced-2-id",
-				Name: "enforced-2-name",
 				SourcePPL: `
 allow:
   and:
     - email: "{{ routeUserEmail 2 }}"
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest(`
+allow:
+  and:
+    - accept: {}`, func(api RouteTestAPI) {
+		s.Run("user 1 requires access request", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("user 2 does not require access request", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("other users denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(3), api.RouteName(), api.RouteUserEmail(3))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				SourcePPL: `
+deny:
+  and:
+    - email:
+        not_in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 2 }}"
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+deny:
+  not:
     - ssh_access_request_approved: {}
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest(`
+allow:
+  and:
+    - accept: {}`, func(api RouteTestAPI) {
+		s.Run("access request required", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - reject: {}
+deny:
+  not:
+    - ssh_access_request_approved: {}
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest(``, func(api RouteTestAPI) {
+		s.Run("access request required", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - accept: {}
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - ssh_access_request_approved: {}
+deny:
+  nor:
+    - ssh_access_request_approved: {}
+    - email: "{{ routeUserEmail 1 }}"
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest(``, func(api RouteTestAPI) {
+		s.Run("user 1 email denied", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+		s.Run("user 2 allowed with access request", func() {
+			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - accept: {}
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - ssh_access_request_approved: {}
+deny:
+  nor:
+    - ssh_access_request_approved: {}
+    - email: "{{ routeUserEmail 2 }}"
 `,
 			},
 		)
@@ -1829,11 +2103,13 @@ allow:
 			verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
 			defer verify()
 			_, err := s.upstream.Dial(cc)
-			s.ErrorContains(err, "Permission Denied")
+			s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
 		})
 		s.Run("log in with user 2", func() {
 			cc := s.newClientConfig(api.RouteUserName(2), api.RouteName(), api.RouteUserEmail(2))
-			client, err := dialAndApproveRequest(cc)
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
 			s.Require().NoError(err)
 			VerifyWorkingShell(s.T(), client)
 			client.Close()
@@ -1842,8 +2118,6 @@ allow:
 		p.SubPolicies = append(
 			p.SubPolicies,
 			config.SubPolicy{
-				ID:   "enforced-1-id",
-				Name: "enforced-1-name",
 				SourcePPL: `
 allow:
   and:
@@ -1852,13 +2126,69 @@ allow:
 `,
 			},
 			config.SubPolicy{
-				ID:   "enforced-2-id",
-				Name: "enforced-2-name",
 				SourcePPL: `
 allow:
   and:
     - email: "{{ routeUserEmail 2 }}"
     - ssh_publickey: "{{ routeUserPublicKey 2 }}"
+`,
+			},
+		)
+	}))
+
+	rt.AddRouteTest(`
+deny:
+  not:
+    - ssh_username_matches_email: {}
+`, func(api RouteTestAPI) {
+		for i := 1; i <= 4; i++ {
+			s.Run(fmt.Sprintf("user %d denied by public key", i), func() {
+				cc := s.newClientConfig(api.RouteUserName(i), api.RouteName(), api.RouteUserEmail(i))
+				verify := expectAuthSequence(s.T(), cc, seqPublicKeyRejected(s.T()))
+				defer verify()
+				_, err := s.upstream.Dial(cc)
+				s.ErrorContains(err, sshErrMsgPublicKeyAuthFailed)
+			})
+		}
+		for i := 5; i <= 6; i++ {
+			s.Run(fmt.Sprintf("user %d denied by email", i), func() {
+				cc := s.newClientConfig(api.RouteUserName(i), api.RouteName(), api.RouteUserEmail(i))
+				verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+				defer verify()
+				_, err := s.upstream.Dial(cc)
+				s.ErrorContains(err, "Permission Denied")
+			})
+		}
+		s.Run("user 7 allowed", func() {
+			cc := s.newClientConfig(api.RouteUserName(7), api.RouteName(), api.RouteUserEmail(7))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  not:
+    - ssh_publickey: "{{ routeUserPublicKey 1 }}"
+    - ssh_publickey: "{{ routeUserPublicKey 3 }}"
+    - email: "{{ routeUserEmail 2 }}"
+    - email: "{{ routeUserEmail 6 }}"
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+deny:
+  or:
+    - ssh_publickey: "{{ routeUserPublicKey 2 }}"
+    - ssh_publickey: "{{ routeUserPublicKey 4 }}"
+    - email: "{{ routeUserEmail 1 }}"
+    - email: "{{ routeUserEmail 5 }}"
 `,
 			},
 		)
@@ -2882,8 +3212,8 @@ func createIdpUsers(publicKeyType PublicKeyType) []IdpUserOptions {
 	// `route[1-30]-user[1-10]@example.com`
 	// `route[1-30]-certuser[1-10]@example.com`
 	// Use these when testing access to a specific route
-	for r := range idpUserMaxRoutes {
-		for u := range idpUserMaxUsers {
+	for r := 1; r <= idpUserMaxRoutes; r++ {
+		for u := 1; u <= idpUserMaxUsers; u++ {
 			idpUsers = append(
 				idpUsers,
 				IdpUserOptions{

@@ -44,7 +44,11 @@ func TestPolicyEvaluator(t *testing.T) {
 		store.UpdateSigningKey(privateJWK)
 		e, err := NewPolicyEvaluator(ctx, store, policy, addDefaultClientCertificateRule)
 		require.NoError(t, err)
-		return e.Evaluate(ctx, input)
+		responses, err := e.Evaluate(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		return responses.Merge(), nil
 	}
 
 	p1 := &config.Policy{

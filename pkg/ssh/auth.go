@@ -511,53 +511,73 @@ func processSessionEvaluateResult(
 	return AuthMethodResponse{}, nil
 }
 
-func twoPersonAuthRequired(res *evaluator.Result) bool {
+func twoPersonAuthRequired(result *evaluator.Result) bool {
+	// if !result.Allow.Reasons.Has(criteria.ReasonSSHAccessRequestRequired) &&
+	// 	!result.Deny.Reasons.Has(criteria.ReasonSSHAccessRequestRequired) {
+	// 	return false
+	// }
+
 	// Note that the same "ssh-access-request-required" reason is checked in both
 	// allow and deny reasons, contrary to the way ssh_publickey and source_ip
 	// reasons are handled. This criteria only makes sense when used with
 	// allow+and/or or deny+not/nor, which will have the same failure reason.
-	//
 
-	allowed := res.Allow.Value
-	denied := res.Deny.Value
-	isRemainingAllowReason := len(res.Allow.Reasons) == 1 &&
-		res.Allow.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
-	isRemainingDenyReason := len(res.Deny.Reasons) == 1 &&
-		res.Deny.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
+	hasUnrelatedDeny := false
+	required := false
+	for _, res := range result.RawPolicyOutput {
+		allowed := res.Allow.Value
+		denied := res.Deny.Value
+		isRemainingAllowReason := len(res.Allow.Reasons) == 1 &&
+			res.Allow.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
+		isRemainingDenyReason := len(res.Deny.Reasons) == 1 &&
+			res.Deny.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
 
-	// there are 9 possibilities here:
-	// 1. allowed && !denied (false)
-	// 2. allowed && denied && isRemainingDenyReason (true)
-	// 3. allowed && denied && !isRemainingDenyReason (false)
-	// 4. !allowed && !denied && isRemainingAllowReason (true)
-	// 5. !allowed && !denied && !isRemainingAllowReason (false)
-	// 6. !allowed && denied && isRemainingAllowReason && isRemainingDenyReason (true)
-	// 7. !allowed && denied && isRemainingAllowReason && !isRemainingDenyReason (false)
-	// 8. !allowed && denied && !isRemainingAllowReason && isRemainingDenyReason (false)
-	// 9. !allowed && denied && !isRemainingAllowReason && !isRemainingDenyReason (false)
+		// there are 9 possibilities here:
+		// 1. allowed && !denied (false)
+		// 2. allowed && denied && isRemainingDenyReason (true)
+		// 3. allowed && denied && !isRemainingDenyReason (false)
+		// 4. !allowed && !denied && isRemainingAllowReason (true)
+		// 5. !allowed && !denied && !isRemainingAllowReason (false)
+		// 6. !allowed && denied && isRemainingAllowReason && isRemainingDenyReason (true)
+		// 7. !allowed && denied && isRemainingAllowReason && !isRemainingDenyReason (false)
+		// 8. !allowed && denied && !isRemainingAllowReason && isRemainingDenyReason (false)
+		// 9. !allowed && denied && !isRemainingAllowReason && !isRemainingDenyReason (false)
 
-	switch {
-	case allowed && denied && isRemainingDenyReason:
-		// The request was otherwise allowed, and has ssh_access_request_approved
-		// in the deny block
-		return true
-	case !allowed && !denied && isRemainingAllowReason:
-		// The request was not denied, and has ssh_access_request_approved in the
-		// allow block
-		return true
-	case !allowed && denied && isRemainingAllowReason && isRemainingDenyReason:
-		// This handles the unusual case of redundant criteria, as in:
-		//
-		//  allow:
-		//    and:
-		//      - ssh_access_request_approved: {}
-		//  deny:
-		//    not:
-		//      - ssh_access_request_approved: {}
-		return true
-	default:
-		return false
+		switch {
+		case allowed && !denied:
+		case allowed && denied && isRemainingDenyReason:
+			// The request was otherwise allowed, and has ssh_access_request_approved
+			// in the deny block
+			required = true
+		case allowed && denied && !isRemainingDenyReason:
+			hasUnrelatedDeny = true
+		case !allowed && !denied && isRemainingAllowReason:
+			// The request was not denied, and has ssh_access_request_approved in the
+			// allow block
+			required = true
+		case !allowed && !denied && !isRemainingAllowReason:
+		case !allowed && denied && isRemainingAllowReason && isRemainingDenyReason:
+			// This handles the unusual case of redundant criteria, as in:
+			//
+			//  allow:
+			//    and:
+			//      - ssh_access_request_approved: {}
+			//  deny:
+			//    not:
+			//      - ssh_access_request_approved: {}
+			required = true
+		case !allowed && denied && isRemainingAllowReason && !isRemainingDenyReason:
+			hasUnrelatedDeny = true
+		case !allowed && denied && !isRemainingAllowReason && isRemainingDenyReason:
+			required = true
+		case !allowed && denied && !isRemainingAllowReason && !isRemainingDenyReason:
+			hasUnrelatedDeny = true
+		default:
+			panic("unreachable")
+		}
 	}
+
+	return required && !hasUnrelatedDeny
 }
 
 func (a *Auth) handleTwoPersonApproval(

@@ -2,9 +2,11 @@ package evaluator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"strings"
 
 	"github.com/open-policy-agent/opa/ast"
@@ -39,6 +41,18 @@ type PolicyRequest struct {
 type PolicyResponse struct {
 	Allow, Deny RuleResult
 	Traces      []contextutil.PolicyEvaluationTrace
+}
+
+type PolicyResponses []*PolicyResponse
+
+func (prs PolicyResponses) Merge() *PolicyResponse {
+	res := NewPolicyResponse()
+	for _, pr := range prs {
+		res.Allow = MergeRuleResultsWithOr(res.Allow, pr.Allow)
+		res.Deny = MergeRuleResultsWithOr(res.Deny, pr.Deny)
+		res.Traces = append(res.Traces, pr.Traces...)
+	}
+	return res
 }
 
 // NewPolicyResponse creates a new PolicyResponse.
@@ -226,7 +240,7 @@ func NewPolicyEvaluator(
 }
 
 // Evaluate evaluates the policy rego scripts.
-func (e *PolicyEvaluator) Evaluate(ctx context.Context, req *PolicyRequest) (*PolicyResponse, error) {
+func (e *PolicyEvaluator) Evaluate(ctx context.Context, req *PolicyRequest) (PolicyResponses, error) {
 	switch req.SSH.EvalMode {
 	case EvalModeDefault:
 		return evaluateQueries(ctx, req, e.queries)
@@ -287,17 +301,23 @@ func (e *PolicyEvaluator) EvaluateWithoutSession(ctx context.Context, req *Polic
 		// will return [false, {"user-unauthenticated"}] in partial eval, and
 		//   allow: { not: [{ email: ... }] }
 		// will return [true, {"user-unauthenticated"}] in partial eval
-		if len(allow.Reasons) == 1 && allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
-			hasAllowIndeterminate = true
-		} else if allow.Value {
-			hasAllowTrue = true
+		if allow.Value {
+			if allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+				hasAllowIndeterminate = true
+			} else {
+				hasAllowTrue = true
+			}
 		} else {
-			hasAllowFalse = true
-			for reason := range allow.Reasons {
-				if reason == criteria.ReasonUserUnauthenticated {
-					continue
+			if len(allow.Reasons) == 1 && allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+				hasAllowIndeterminate = true
+			} else {
+				hasAllowFalse = true
+				for reason := range allow.Reasons {
+					if reason == criteria.ReasonUserUnauthenticated {
+						continue
+					}
+					allowWhyFalse.Add(reason)
 				}
-				allowWhyFalse.Add(reason)
 			}
 		}
 	}
@@ -358,35 +378,35 @@ func (e *PolicyEvaluator) EvaluateWithoutSession(ctx context.Context, req *Polic
 	panic("unreachable")
 }
 
-func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQuery) (*PolicyResponse, error) {
-	res := NewPolicyResponse()
-	// run each query and merge the results
+func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQuery) (PolicyResponses, error) {
+	responses := make(PolicyResponses, 0, len(queries))
 	for _, query := range queries {
-		o, err := evaluateQuery(ctx, req, query)
+		r, err := evaluateQuery(ctx, req, query)
 		if err != nil {
 			return nil, err
 		}
-		res.Allow = MergeRuleResultsWithOr(res.Allow, o.Allow)
-		res.Deny = MergeRuleResultsWithOr(res.Deny, o.Deny)
-		res.Traces = append(res.Traces, contextutil.PolicyEvaluationTrace{
+		r.Traces = append(r.Traces, contextutil.PolicyEvaluationTrace{
 			ID:          query.id,
 			Explanation: query.explanation,
 			Remediation: query.remediation,
-			Allow:       o.Allow.Value,
-			Deny:        o.Deny.Value,
+			Allow:       r.Allow.Value,
+			Deny:        r.Deny.Value,
 		})
+		responses = append(responses, r)
 	}
-	return res, nil
+	return responses, nil
 }
 
 func evaluateQuery(ctx context.Context, req *PolicyRequest, query policyQuery) (*PolicyResponse, error) {
 	ctx, span := trace.Continue(ctx, "authorize.PolicyEvaluator.evaluateQuery")
 	defer span.End()
 	span.SetAttributes(attribute.String("script_checksum", query.checksum()))
-	log.Ctx(ctx).
-		Trace().
-		Str("script", query.script).
-		Msg("authorize: rego script for policy evaluation")
+	// log.Ctx(ctx).
+	// 	Trace().
+	// 	Str("script", query.script).
+	// 	Msg("authorize: rego script for policy evaluation")
+	reqData, _ := json.MarshalIndent(req, "", " ")
+	fmt.Fprintf(os.Stdout, "===%s\n---\n%s\n===\n", query.script, string(reqData))
 
 	rs, err := safeEval(ctx, query.preparedQuery,
 		rego.EvalInput(req),

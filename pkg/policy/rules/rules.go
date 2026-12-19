@@ -52,15 +52,16 @@ get_user(session) := v if {
 func GetUserEmail() *ast.Rule {
 	return MustParse(`
 get_user_email(session, user, directory_user) := v if {
-	v = object.get(directory_user, "email", "")
+	v := directory_user.email
 	v != ""
 } else := v if {
-	v = user.email
+	v := user.email
+	v != ""
 	some session_email_verified in object.get(object.get(session, "claims", {}), "email_verified", [true])
 	session_email_verified in {true, "true"}
 	some user_email_verified in object.get(object.get(user, "claims", {}), "email_verified", [true])
 	user_email_verified in {true, "true"}
-} else := ""
+}
 `)
 }
 

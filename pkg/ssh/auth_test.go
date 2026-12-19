@@ -617,21 +617,75 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 
 	t.Run("session is valid but access request is required", func(t *testing.T) {
 		results := []*evaluator.Result{
+			// 1
 			{
 				Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
 				Deny:  evaluator.NewRuleResult(false),
+				RawPolicyOutput: evaluator.PolicyResponses{
+					&evaluator.PolicyResponse{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
+						Deny:  evaluator.NewRuleResult(false),
+					},
+				},
 			},
+			{
+				Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired, criteria.ReasonEmailUnauthorized),
+				Deny:  evaluator.NewRuleResult(false),
+				RawPolicyOutput: evaluator.PolicyResponses{
+					&evaluator.PolicyResponse{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
+						Deny:  evaluator.NewRuleResult(false),
+					},
+					&evaluator.PolicyResponse{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonEmailUnauthorized),
+						Deny:  evaluator.NewRuleResult(false),
+					},
+				},
+			},
+			{
+				Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired, criteria.ReasonEmailUnauthorized),
+				Deny:  evaluator.NewRuleResult(false),
+				RawPolicyOutput: evaluator.PolicyResponses{
+					&evaluator.PolicyResponse{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
+						Deny:  evaluator.NewRuleResult(false),
+					},
+					&evaluator.PolicyResponse{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired, criteria.ReasonEmailUnauthorized),
+						Deny:  evaluator.NewRuleResult(false),
+					},
+				},
+			},
+
+			// 2
 			{
 				Allow: evaluator.NewRuleResult(true, criteria.ReasonUserOK),
 				Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHAccessRequestRequired),
+				RawPolicyOutput: evaluator.PolicyResponses{
+					{
+						Allow: evaluator.NewRuleResult(true, criteria.ReasonUserOK),
+						Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHAccessRequestRequired),
+					},
+				},
 			},
+
+			// 3
 			{
 				Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
 				Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHAccessRequestRequired),
+				RawPolicyOutput: evaluator.PolicyResponses{
+					{
+						Allow: evaluator.NewRuleResult(false, criteria.ReasonSSHAccessRequestRequired),
+						Deny:  evaluator.NewRuleResult(true, criteria.ReasonSSHAccessRequestRequired),
+					},
+				},
 			},
 		}
 
 		for i, result := range results {
+			merged := result.RawPolicyOutput.Merge()
+			require.Equal(t, result.Allow, merged.Allow)
+			require.Equal(t, result.Deny, merged.Deny)
 			t.Run(fmt.Sprintf("result %d", i), func(t *testing.T) {
 				evaluator := &fakePolicyEvaluator{
 					evaluateWithoutSession: func(ctx context.Context, u uint64, r ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
