@@ -44,54 +44,6 @@ func TestPKCELogin(t *testing.T) {
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 }
 
-func TestPKCEMultiTab(t *testing.T) {
-	env := testenv.New(t)
-
-	env.Add(scenarios.NewIDP(
-		[]*scenarios.User{{Email: "user1@example.com"}, {Email: "user2@example.com"}},
-		scenarios.WithEnablePKCE(true),
-	))
-
-	upA := upstreams.HTTP(nil)
-	upA.Handle("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "upstream-a")
-	})
-	routeA := upA.Route().
-		From(env.SubdomainURL("app-a")).
-		To(values.Bind(upA.Addr(), func(addr string) string {
-			return fmt.Sprintf("http://%s", addr)
-		})).
-		Policy(func(p *config.Policy) { p.AllowAnyAuthenticatedUser = true })
-	env.AddUpstream(upA)
-
-	upB := upstreams.HTTP(nil)
-	upB.Handle("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, "upstream-b")
-	})
-	routeB := upB.Route().
-		From(env.SubdomainURL("app-b")).
-		To(values.Bind(upB.Addr(), func(addr string) string {
-			return fmt.Sprintf("http://%s", addr)
-		})).
-		Policy(func(p *config.Policy) { p.AllowAnyAuthenticatedUser = true })
-	env.AddUpstream(upB)
-
-	env.Start()
-	snippets.WaitStartupComplete(env)
-
-	// Two separate clients (simulating two browser tabs) login with
-	// distinct states. Both should succeed with PKCE per-state isolation.
-	respA, err := upA.Get(routeA, upstreams.AuthenticateAs("user1@example.com"))
-	require.NoError(t, err)
-	respA.Body.Close()
-	assert.Equal(t, http.StatusOK, respA.StatusCode)
-
-	respB, err := upB.Get(routeB, upstreams.AuthenticateAs("user2@example.com"))
-	require.NoError(t, err)
-	respB.Body.Close()
-	assert.Equal(t, http.StatusOK, respB.StatusCode)
-}
-
 func TestPKCEDisabledForNonAdvertisingIdP(t *testing.T) {
 	env := testenv.New(t)
 

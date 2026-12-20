@@ -1,0 +1,37 @@
+# Configuration of the pomerium-reload service. tests/authz/policy-reload.spec.ts
+# replaces the revision and the team policy while the service is running.
+
+address: :8443
+authenticate_service_url: https://reload-authenticate.localhost.pomerium.io:8444
+
+idp_provider: oidc
+idp_provider_url: http://keycloak.localhost.pomerium.io:8080/realms/pomerium-e2e
+idp_client_id: pomerium
+idp_client_secret: pomerium-e2e-secret
+idp_scopes: [openid, profile, email, groups, offline_access]
+
+certificate_file: /certs/pomerium.crt
+certificate_key_file: /certs/pomerium.key
+
+# Test-only values - NEVER use in production
+cookie_secret: dj5y7E03ULP9YebCgHNIXmxWnWfYlVXCgwbm9IEdysI=
+shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
+
+routes:
+  - from: https://reload-team.localhost.pomerium.io:8444
+    path: /revision
+    response:
+      status: 200
+      body: seed
+    allow_public_unauthenticated_access: true
+
+  - from: https://reload-team.localhost.pomerium.io:8444
+    to: http://websocket-server:8080
+    policy:
+      - allow:
+          or:
+            - claim/groups: engineering
+
+  - from: https://reload-other.localhost.pomerium.io:8444
+    to: http://websocket-server:8080
+    allow_any_authenticated_user: true

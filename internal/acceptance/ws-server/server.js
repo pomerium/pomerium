@@ -1,159 +1,117 @@
 /**
- * Simple WebSocket echo server for E2E acceptance tests.
- * Echoes back any message received.
- * Also handles CORS preflight requests for testing cors_allow_preflight.
+ * Upstream applications for the acceptance tests.
+ *
+ * Every app answers any request with a small description of what it received,
+ * so a test can tell which app answered and what Pomerium forwarded. Requests
+ * are also kept in a journal (GET /_requests?id=...) so a test can show that a
+ * denied request never arrived. PUT /_outage and DELETE /_outage stop and start
+ * the outage app, so a test can watch an application fail and return.
+ *
+ * Cookie values, tokens, and assertions are never echoed, journaled, or logged.
+ * Apps with an audience verify the Pomerium assertion and report only its claims.
  */
 
 const http = require("http");
+const { createRemoteJWKSet, jwtVerify } = require("jose");
 const { WebSocketServer } = require("ws");
 
-const PORT = process.env.PORT || 8080;
+const apps = [
+  { name: "echo", port: 8080, audience: "app.localhost.pomerium.io" },
+  { name: "reports", port: 9001, audience: "reports.localhost.pomerium.io" },
+  { name: "finance", port: 9002, audience: "finance.localhost.pomerium.io" },
+  { name: "outage", port: 9003 },
+];
 
-/**
- * Standard CORS headers for testing.
- */
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Custom-Header, X-Pomerium-Jwt-Assertion",
-  "Access-Control-Allow-Credentials": "true",
-  "Access-Control-Max-Age": "86400",
-  "Access-Control-Expose-Headers": "X-Pomerium-Jwt-Assertion",
-};
+const jwks = createRemoteJWKSet(new URL(process.env.JWKS_URL));
+const journal = [];
 
-/**
- * Add CORS headers to response.
- */
-function addCorsHeaders(res, origin) {
-  // If a specific origin is provided, use it; otherwise use wildcard
-  if (origin && origin !== "null") {
-    res.setHeader("Access-Control-Allow-Origin", origin);
-  } else {
-    res.setHeader("Access-Control-Allow-Origin", "*");
-  }
-  res.setHeader("Access-Control-Allow-Methods", corsHeaders["Access-Control-Allow-Methods"]);
-  res.setHeader("Access-Control-Allow-Headers", corsHeaders["Access-Control-Allow-Headers"]);
-  res.setHeader("Access-Control-Allow-Credentials", corsHeaders["Access-Control-Allow-Credentials"]);
-  res.setHeader("Access-Control-Max-Age", corsHeaders["Access-Control-Max-Age"]);
-  res.setHeader("Access-Control-Expose-Headers", corsHeaders["Access-Control-Expose-Headers"]);
+function record(app, req) {
+  journal.push(`${req.method} ${app.name}${req.url}`);
 }
 
-// Create HTTP server for health checks and CORS testing
-const server = http.createServer((req, res) => {
-  const origin = req.headers["origin"];
+async function verifyIdentity(app, req) {
+  const assertion = req.headers["x-pomerium-jwt-assertion"];
+  if (!assertion) return { verified: false, reason: "missing assertion" };
+  try {
+    const { payload } = await jwtVerify(assertion, jwks, {
+      issuer: app.audience,
+      audience: app.audience,
+      requiredClaims: ["exp", "sub"],
+    });
+    const { iss, aud, sub, email, groups } = payload;
+    return { verified: true, claims: { iss, aud, sub, email, groups } };
+  } catch (err) {
+    return { verified: false, reason: err.code ?? err.message };
+  }
+}
 
-  // Handle CORS preflight (OPTIONS)
-  if (req.method === "OPTIONS") {
-    addCorsHeaders(res, origin);
-    res.writeHead(204);
-    res.end();
-    return;
+function sendJson(res, body) {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.end(JSON.stringify(body));
+}
+
+async function handle(app, req, res) {
+  const url = new URL(req.url, "http://upstream");
+  if (url.pathname === "/health") return sendJson(res, { status: "ok" });
+  if (url.pathname === "/_requests") {
+    const id = url.searchParams.get("id");
+    return sendJson(res, journal.filter((entry) => entry.includes(id)));
   }
 
-  // Health check endpoints
-  if (req.url === "/health" || req.url === "/") {
-    addCorsHeaders(res, origin);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ status: "ok", service: "websocket-server" }));
-    return;
-  }
-
-  // CORS test endpoint - echoes back request info
-  if (req.url && req.url.startsWith("/cors")) {
-    addCorsHeaders(res, origin);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({
-      path: req.url,
-      method: req.method,
-      origin: origin,
-      headers: req.headers,
-    }));
-    return;
-  }
-
-  // Host rewrite test endpoints - echo back the raw upstream request
-  if (
-    req.url &&
-    [
-      "/auto-host-rewrite",
-      "/host-rewrite",
-      "/host-rewrite-preserve",
-      "/host-rewrite-no-xfh",
-    ].some((path) => req.url.startsWith(path))
-  ) {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        path: req.url,
-        method: req.method,
-        host: req.headers.host,
-        headers: req.headers,
-      })
-    );
-    return;
-  }
-
-  // Echo endpoint - returns the raw upstream path and headers for
-  // path/header normalization tests.
-  if (req.url && req.url.startsWith("/echo")) {
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(
-      JSON.stringify({
-        path: req.url,
-        method: req.method,
-        host: req.headers.host,
-        headers: req.headers,
-      })
-    );
-    return;
-  }
-
-  res.writeHead(404);
-  res.end();
-});
-
-// Create WebSocket server
-const wss = new WebSocketServer({ server });
-
-wss.on("connection", (ws, req) => {
-  console.log(`New WebSocket connection from ${req.socket.remoteAddress}`);
-  console.log(`Headers:`, JSON.stringify(req.headers, null, 2));
-
-  // Send a welcome message
-  ws.send(
-    JSON.stringify({
-      type: "connected",
-      message: "WebSocket connection established",
-      host: req.headers.host || "",
-    })
-  );
-
-  ws.on("message", (data, isBinary) => {
-    const message = isBinary ? data : data.toString();
-    console.log(`Received: ${message}`);
-
-    // Echo the message back
-    if (isBinary) {
-      ws.send(data);
-    } else {
-      try {
-        const parsed = JSON.parse(message);
-        ws.send(JSON.stringify({ type: "echo", data: parsed }));
-      } catch {
-        ws.send(JSON.stringify({ type: "echo", data: message }));
-      }
+  if (url.pathname === "/_outage") {
+    const { server, port } = apps.find(({ name }) => name === "outage");
+    if (req.method === "PUT") {
+      server.close(() => sendJson(res, { listening: false }));
+      return server.closeAllConnections();
     }
+    if (server.listening) return sendJson(res, { listening: true });
+    return server.listen(port, () => sendJson(res, { listening: true }));
+  }
+
+  record(app, req);
+  res.setHeader("X-Test-Location", "http://internal.example/report");
+  if (req.headers.origin) {
+    res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
+    res.setHeader("Access-Control-Allow-Credentials", "true");
+    res.setHeader("Access-Control-Allow-Headers", "X-Custom-Header");
+  }
+  if (req.method === "OPTIONS") return res.writeHead(204).end();
+
+  const received = {
+    app: app.name,
+    path: req.url,
+    host: req.headers.host,
+    headers: Object.fromEntries(
+      Object.entries(req.headers).filter(
+        ([name]) =>
+          name === "x-forwarded-host" || name.startsWith("x-pomerium-claim-") || name.startsWith("x-test-")
+      )
+    ),
+    cookies: (req.headers.cookie ?? "").split("; ").filter(Boolean).map((c) => c.split("=")[0]),
+  };
+  if (app.audience) received.identity = await verifyIdentity(app, req);
+
+  if (!req.headers.accept?.includes("text/html")) return sendJson(res, received);
+  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  const json = JSON.stringify(received, null, 2).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  res.end(`<!doctype html><title>${app.name}</title><h1>${app.name}</h1><pre id="received">${json}</pre>`);
+}
+
+for (const app of apps) {
+  app.server = http.createServer((req, res) => {
+    handle(app, req, res).catch((err) => {
+      console.error(`${app.name}: ${err.message}`);
+      res.writeHead(500).end();
+    });
   });
 
-  ws.on("close", (code, reason) => {
-    console.log(`WebSocket closed: code=${code}, reason=${reason}`);
+  new WebSocketServer({ server: app.server }).on("connection", (ws, req) => {
+    record(app, req);
+    ws.on("error", (err) => console.error(`${app.name}: ${err.message}`));
+    ws.on("message", (data, isBinary) =>
+      ws.send(isBinary ? data : `${req.headers.host} got ${data}`)
+    );
   });
 
-  ws.on("error", (err) => {
-    console.error("WebSocket error:", err);
-  });
-});
-
-server.listen(PORT, () => {
-  console.log(`WebSocket server listening on port ${PORT}`);
-});
+  app.server.listen(app.port, () => console.log(`${app.name} listening on ${app.port}`));
+}

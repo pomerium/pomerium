@@ -29,9 +29,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   GenericContainer,
   Network,
+  StartupCheckStrategy,
   Wait,
   type StartedTestContainer,
   type StartedNetwork,
+  type StartupStatus,
 } from "testcontainers";
 import { ensureCerts, type CertPaths } from "./certs.js";
 import {
@@ -241,13 +243,6 @@ export async function stopBaseStack(): Promise<void> {
   await network.stop().catch(() => {});
 }
 
-export interface PomeriumOptions {
-  /** Host path of the config file to mount at /pomerium/config.yaml. */
-  configFile: string;
-  /** Extra environment variables. */
-  env?: Record<string, string>;
-}
-
 export interface StartedPomerium {
   stop(): Promise<void>;
 }
@@ -257,29 +252,15 @@ let currentPomerium: StartedPomerium | undefined;
 // Build a Pomerium container on the shared network (config + certs mounted).
 // Callers add their own divergent concerns: the serving instance adds network
 // aliases + the 8443 host port + an HTTP wait; the config-error instance adds
-// neither (so it never serves nor shadows the serving instance's aliases). Pass
-// `lines` to capture stdout/stderr - only the config-error path reads them back;
-// the healthy path passes nothing (and streams only when LOGS is set).
-function pomeriumContainer(
-  networkName: string,
-  configFile: string,
-  env: Record<string, string>,
-  lines?: string[],
-): GenericContainer {
-  const container = new GenericContainer(POMERIUM_IMAGE)
-    .withNetworkMode(networkName)
-    .withEnvironment(env)
-    .withBindMounts([
+// neither (so it never serves nor shadows the serving instance's aliases).
+function pomeriumContainer(networkName: string, configFile: string): GenericContainer {
+  return withLogs(
+    new GenericContainer(POMERIUM_IMAGE).withNetworkMode(networkName).withBindMounts([
       { source: configFile, target: "/pomerium/config.yaml", mode: "ro" },
       { source: certs().certsDir, target: "/certs", mode: "ro" },
-    ]);
-  if (!lines && !LOGS) return container;
-  return container.withLogConsumer((stream) => {
-    stream.on("data", (line: string) => {
-      lines?.push(line);
-      if (LOGS) process.stdout.write(`[pomerium] ${line}`);
-    });
-  });
+    ]),
+    "pomerium",
+  );
 }
 
 function requireNetwork(): string {
@@ -297,11 +278,11 @@ function requireNetwork(): string {
  * Called once from global setup; any previous instance is stopped first for
  * safety. Reaches the shared network via the name exported by startBaseStack.
  */
-export async function startPomerium(opts: PomeriumOptions): Promise<StartedPomerium> {
+export async function startPomerium(configFile: string): Promise<StartedPomerium> {
   const networkName = requireNetwork();
   if (currentPomerium) await currentPomerium.stop();
 
-  const container = pomeriumContainer(networkName, opts.configFile, opts.env ?? {})
+  const container = pomeriumContainer(networkName, configFile)
     .withNetworkAliases(AUTHENTICATE_HOSTNAME, ...ALL_ROUTE_HOSTNAMES)
     .withExposedPorts({ container: 8443, host: 8443 })
     // /healthz is exempt from route policy, so this probe needs no auth. Keep
@@ -339,40 +320,33 @@ export async function stopCurrentPomerium(): Promise<void> {
   if (currentPomerium) await currentPomerium.stop();
 }
 
+/** Ready once the process has exited by itself with a nonzero status. */
+class NonzeroExitStrategy extends StartupCheckStrategy {
+  async checkStartupState(
+    ...[docker, id]: Parameters<StartupCheckStrategy["checkStartupState"]>
+  ): Promise<StartupStatus> {
+    const { State } = await docker.getContainer(id).inspect();
+    if (State.Status !== "exited") return "PENDING";
+    return State.ExitCode === 0 ? "FAIL" : "SUCCESS";
+  }
+}
+
 /**
- * Start a Pomerium container that is EXPECTED to fail config validation on
- * boot (log.Fatal + exit). Returns the captured log lines once the error
- * pattern is seen (or the container exits). Deliberately binds NO host port, so
- * it never contends for 8443 with a healthy per-spec instance.
+ * Boot a Pomerium that must refuse its config, and return its complete output.
+ * start() throws, and removes the container, if Pomerium exits with status 0 or
+ * is still running at the timeout. It binds no host port and takes no alias, so
+ * it never contends with the shared instance.
  */
-export async function startPomeriumExpectingConfigError(opts: {
-  configFile: string;
-  errorPattern: RegExp;
-  env?: Record<string, string>;
-}): Promise<string[]> {
-  const networkName = requireNetwork();
-  const lines: string[] = [];
-  // No aliases and no host port (never calls withNetworkAliases/withExposedPorts):
-  // this container never serves, so it can't shadow the shared Pomerium's
-  // aliases nor contend for 8443.
-  const container = pomeriumContainer(networkName, opts.configFile, opts.env ?? {}, lines)
-    .withWaitStrategy(Wait.forLogMessage(opts.errorPattern))
-    .withStartupTimeout(CONFIG_ERROR_TIMEOUT_MS);
-
-  // Either outcome is valid for a fatal-config container: start() resolves if
-  // the error line is seen before exit, or rejects if the log stream ends
-  // first. Capture lines regardless and stop the container if it lingered.
+export async function startPomeriumExpectingConfigError(configFile: string): Promise<string> {
+  const container = await pomeriumContainer(requireNetwork(), configFile)
+    .withWaitStrategy(new NonzeroExitStrategy())
+    .withStartupTimeout(CONFIG_ERROR_TIMEOUT_MS)
+    .start();
   try {
-    const c = await container.start();
-    await c.stop().catch(() => {});
-  } catch {
-    /* expected: container exits fatally, stream may end before the match */
+    let output = "";
+    for await (const chunk of await container.logs()) output += chunk;
+    return output;
+  } finally {
+    await container.stop();
   }
-
-  // Absorb any log-stream flush still in flight after settle.
-  const deadline = Date.now() + 8_000;
-  while (Date.now() < deadline && !lines.some((l) => opts.errorPattern.test(l))) {
-    await sleep(100);
-  }
-  return lines;
 }

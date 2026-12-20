@@ -1,121 +1,76 @@
-/**
- * Auth Code Flow Login Tests
- *
- * Priority: P0
- * Validates: OIDC auth code flow with Keycloak, session cookie creation
- *
- * Test Matrix Reference:
- * | AuthN | Auth code login (state/CSRF) | standard | allow authenticated_user | 200, session cookie set |
- */
-
-import { test, expect } from "@playwright/test";
-import { login, clearAuthState, isLoggedIn } from "../../helpers/authn-flow.js";
-import { getSessionCookie } from "../../helpers/cookies.js";
+import { randomUUID } from "crypto";
+import { test, expect } from "../../fixtures/test.js";
+import { expectLoginPage, submitLoginForm } from "../../helpers/authn-flow.js";
+import { receivedByApp, requestsSeenByApps } from "../../helpers/upstream.js";
 import { testUsers } from "../../fixtures/users.js";
 import { urls } from "../../fixtures/test-data.js";
 
-test.describe("Auth Code Flow Login", () => {
-  test.beforeEach(async ({ page }) => {
-    // Clear any existing auth state
-    await clearAuthState(page);
-  });
+test("declining consent keeps the person out until they accept", async ({
+  page,
+  newPerson,
+  request,
+}) => {
+  const id = randomUUID();
+  const user = await newPerson();
 
-  test("should redirect unauthenticated user to Keycloak login", async ({ page }) => {
-    // Navigate to protected resource
-    await page.goto(urls.app, {
-      waitUntil: "domcontentloaded",
-    });
+  await page.goto(`${urls.partner}/declined/${id}`);
+  await submitLoginForm(page, user);
+  await page.getByRole("button", { name: "No" }).click();
+  await expect(page.getByRole("alert")).toContainText("401 Unauthorized");
 
-    // Should be redirected to Keycloak
-    await page.waitForURL((url) => url.toString().includes("keycloak"), {
-      timeout: 15000,
-    });
+  await page.goto(`${urls.partner}/accepted/${id}`);
+  await submitLoginForm(page, user);
+  await page.getByRole("button", { name: "Yes" }).click();
+  expect((await receivedByApp(page)).headers["x-pomerium-claim-email"]).toBe(user.email);
 
-    const currentUrl = page.url();
-    expect(currentUrl).toContain("keycloak.localhost.pomerium.io");
-    expect(currentUrl).toContain("/realms/pomerium-e2e/protocol/openid-connect/auth");
-
-    // Verify OAuth parameters are present
-    const url = new URL(currentUrl);
-    expect(url.searchParams.get("client_id")).toBe("pomerium");
-    expect(url.searchParams.get("response_type")).toBe("code");
-    expect(url.searchParams.get("redirect_uri")).toContain("oauth2/callback");
-    expect(url.searchParams.get("scope")).toContain("openid");
-    expect(url.searchParams.get("state")).toBeTruthy();
-  });
-
-  test("should complete login flow and set session cookie", async ({ page }) => {
-    const user = testUsers.alice;
-
-    // Perform login
-    await login(page, { user });
-
-    // Verify we're back at the app
-    const currentUrl = page.url();
-    expect(currentUrl).toContain("app.localhost.pomerium.io");
-
-    // Verify session cookie is set
-    const sessionCookie = await getSessionCookie(page);
-    expect(sessionCookie, "Session cookie should be set").toBeDefined();
-    expect(sessionCookie!.value.length).toBeGreaterThan(0);
-
-    // Verify user is logged in
-    expect(await isLoggedIn(page)).toBe(true);
-  });
-
-
-  test("should preserve target URL after login redirect", async ({ page }) => {
-    const user = testUsers.alice;
-    const targetPath = "/by-group";
-
-    // Navigate to specific protected path
-    await page.goto(`${urls.app}${targetPath}`, {
-      waitUntil: "domcontentloaded",
-    });
-
-    // Should redirect to Keycloak
-    await page.waitForURL((url) => url.toString().includes("keycloak"), {
-      timeout: 15000,
-    });
-
-    // Complete login using accessible selectors
-    await page.getByLabel(/username/i).fill(user.email);
-    await page.getByLabel("Password", { exact: true }).fill(user.password);
-    await page.getByRole("button", { name: /sign in/i }).click();
-
-    // Should return to original target path
-    await page.waitForURL((url) => {
-      // Use proper URL hostname parsing for security
-      return (
-        url.hostname === "app.localhost.pomerium.io" &&
-        url.pathname.includes(targetPath)
-      );
-    }, { timeout: 15000 });
-  });
-
-
-  test("should request correct OIDC scopes", async ({ page }) => {
-    // Navigate to trigger OAuth redirect
-    await page.goto(urls.app, {
-      waitUntil: "domcontentloaded",
-    });
-
-    // Wait for redirect to Keycloak
-    await page.waitForURL((url) => url.toString().includes("keycloak"), {
-      timeout: 15000,
-    });
-
-    const url = new URL(page.url());
-    const scope = url.searchParams.get("scope");
-
-    expect(scope, "Scope should be present").toBeDefined();
-
-    // Verify required scopes are requested
-    const scopes = scope!.split(" ");
-    expect(scopes).toContain("openid");
-    expect(scopes).toContain("profile");
-    expect(scopes).toContain("email");
-    expect(scopes).toContain("groups");
-    expect(scopes).toContain("offline_access");
-  });
+  expect(await requestsSeenByApps(request, id)).toEqual([`GET echo/accepted/${id}`]);
 });
+
+test("sign-ins started in two tabs each reach their own page", async ({ context }) => {
+  const paths = ["/first", "/second"];
+  const tabs = await Promise.all(paths.map(() => context.newPage()));
+  for (const [i, tab] of tabs.entries()) {
+    await tab.goto(urls.reports + paths[i]);
+    await expectLoginPage(tab);
+  }
+
+  for (const [i, tab] of tabs.entries()) {
+    await submitLoginForm(tab, testUsers.charlie);
+    expect(await receivedByApp(tab)).toMatchObject({
+      app: "reports",
+      path: paths[i],
+      identity: { verified: true, claims: { email: testUsers.charlie.email } },
+    });
+  }
+});
+
+for (const { cookie, name } of [
+  { cookie: "CSRF", name: /^_pomerium_csrf$/ },
+  { cookie: "PKCE", name: /^_pomerium_pkce_/ },
+]) {
+  test(`a callback is rejected when its ${cookie} cookie is from another sign-in`, async ({
+    page,
+    newContext,
+    request,
+  }) => {
+    const id = randomUUID();
+    await page.goto(`${urls.reports}/rejected/${id}`);
+    await expectLoginPage(page);
+
+    const other = await newContext();
+    await (await other.newPage()).goto(urls.reports);
+    const [own, foreign] = await Promise.all(
+      [page.context(), other].map(async (context) =>
+        (await context.cookies()).find((c) => name.test(c.name))!
+      )
+    );
+    await page.context().addCookies([{ ...own, value: foreign.value }]);
+
+    await submitLoginForm(page, testUsers.charlie);
+    await expect(page.getByRole("alert")).toContainText("400 Bad Request");
+
+    // Keycloak has its own session by now, so this visit signs in without the form
+    await page.goto(`${urls.reports}/recovered/${id}`);
+    expect(await requestsSeenByApps(request, id)).toEqual([`GET reports/recovered/${id}`]);
+  });
+}

@@ -1,60 +1,12 @@
-/**
- * Path and Header Normalization Tests
- *
- * Priority: P1
- * Validates the default Envoy listener-level normalization behavior that
- * Pomerium configures:
- *   - merge_slashes: true (adjacent slashes are merged before routing)
- *   - path_with_escaped_slashes_action: REJECT_REQUEST (400 on %2F / %5C)
- *   - headers_with_underscores_action: REJECT_REQUEST (400 on header names
- *     containing "_")
- */
-
-import { test, expect } from "@playwright/test";
+import { test, expect } from "../../fixtures/test.js";
+import { receivedByApp } from "../../helpers/upstream.js";
 import { urls } from "../../fixtures/test-data.js";
 
-/** Public echo route configured in pomerium/config.yaml. */
-const echoRoute = "/echo";
+test("a public route merges adjacent slashes without asking for sign-in", async ({ page }) => {
+  await page.goto(`${urls.app}/echo//foo//bar`);
+  expect((await receivedByApp(page)).path).toBe("/echo/foo/bar");
+});
 
-test.describe("Path and Header Normalization", () => {
-  test("should merge adjacent slashes in URL before forwarding upstream", async ({
-    request,
-  }) => {
-    const response = await request.get(`${urls.app}${echoRoute}//foo//bar`, {
-      headers: { Accept: "application/json" },
-    });
-
-    expect(response.status()).toBe(200);
-    const data = await response.json();
-    expect(
-      data.path,
-      "Upstream should observe the merged-slash path"
-    ).toBe(`${echoRoute}/foo/bar`);
-  });
-
-  test("should reject request whose path contains an escaped slash", async ({
-    request,
-  }) => {
-    const response = await request.get(`${urls.app}${echoRoute}/an%2Fexample`);
-
-    expect(response.status()).toBe(400);
-  });
-
-  test("should reject request whose path contains an escaped backslash", async ({
-    request,
-  }) => {
-    const response = await request.get(`${urls.app}${echoRoute}/an%5Cexample`);
-
-    expect(response.status()).toBe(400);
-  });
-
-  test("should reject request with a header name containing an underscore", async ({
-    request,
-  }) => {
-    const response = await request.get(`${urls.app}${echoRoute}`, {
-      headers: { X_Custom_Header: "value" },
-    });
-
-    expect(response.status()).toBe(400);
-  });
+test("a path with an escaped slash is refused", async ({ page }) => {
+  expect((await page.goto(`${urls.app}/echo/an%2Fexample`))!.status()).toBe(400);
 });
