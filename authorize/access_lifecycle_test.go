@@ -2,6 +2,7 @@ package authorize
 
 import (
 	"context"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -113,9 +114,7 @@ func (h *checkHarness) check(ctx context.Context, host, method, path, sourceIP, 
 	if cookie != "" {
 		headers["cookie"] = cookie
 	}
-	for k, v := range extraHeaders {
-		headers[k] = v
-	}
+	maps.Copy(headers, extraHeaders)
 
 	attrs := &envoy_service_auth_v3.AttributeContext{
 		ContextExtensions: envoyconfig.MakeExtAuthzContextExtensions(false, routeID, 0),
