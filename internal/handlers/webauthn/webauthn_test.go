@@ -46,10 +46,12 @@ func TestGetOrCreateDeviceEnrollment_TokenIsolation(t *testing.T) {
 			wantErr:    "wrong user id",
 		},
 		{
-			name:       "wrong device type is refused",
-			enrollment: func(id string) *device.Enrollment { return &device.Enrollment{Id: id, TypeId: "corp-laptop", UserId: "alice"} },
-			callerID:   "alice",
-			wantErr:    "wrong device type",
+			name: "wrong device type is refused",
+			enrollment: func(id string) *device.Enrollment {
+				return &device.Enrollment{Id: id, TypeId: "corp-laptop", UserId: "alice"}
+			},
+			callerID: "alice",
+			wantErr:  "wrong device type",
 		},
 		{
 			name: "already used enrollment link is refused",
