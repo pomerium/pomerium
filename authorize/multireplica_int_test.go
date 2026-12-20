@@ -324,8 +324,12 @@ func newMultiReplicaCluster(t *testing.T, storageType, storageDSN string) *multi
 	c.databroker.start()
 
 	dbURL := "http://" + c.databroker.grpcAddr
-	c.replicaA = c.newProc("replica-a", func(p *pomeriumProc) map[string]any { return c.procConfig(p, "replica-a", "authenticate,authorize,proxy", dbURL) })
-	c.replicaB = c.newProc("replica-b", func(p *pomeriumProc) map[string]any { return c.procConfig(p, "replica-b", "authenticate,authorize,proxy", dbURL) })
+	c.replicaA = c.newProc("replica-a", func(p *pomeriumProc) map[string]any {
+		return c.procConfig(p, "replica-a", "authenticate,authorize,proxy", dbURL)
+	})
+	c.replicaB = c.newProc("replica-b", func(p *pomeriumProc) map[string]any {
+		return c.procConfig(p, "replica-b", "authenticate,authorize,proxy", dbURL)
+	})
 	c.replicaA.start()
 	c.replicaB.start()
 	return c
