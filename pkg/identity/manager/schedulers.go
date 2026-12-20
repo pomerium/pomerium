@@ -16,6 +16,7 @@ type updateUserInfoScheduler struct {
 
 	reset  chan struct{}
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 func newUpdateUserInfoScheduler(
@@ -30,6 +31,7 @@ func newUpdateUserInfoScheduler(
 		updateUserInfo:         updateUserInfo,
 		userID:                 userID,
 		reset:                  make(chan struct{}, 1),
+		done:                   make(chan struct{}),
 	}
 	ctx, uuis.cancel = context.WithCancel(context.WithoutCancel(uuis.baseCtx))
 	go uuis.run(ctx)
@@ -50,11 +52,20 @@ func (uuis *updateUserInfoScheduler) Stop() {
 	uuis.cancel()
 }
 
+func (uuis *updateUserInfoScheduler) Wait() {
+	<-uuis.done
+}
+
 func (uuis *updateUserInfoScheduler) run(ctx context.Context) {
+	defer close(uuis.done)
+
 	ticker := time.NewTicker(uuis.updateUserInfoInterval)
 	defer ticker.Stop()
 
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -78,6 +89,7 @@ type refreshSessionScheduler struct {
 	lastRefresh atomic.Pointer[time.Time]
 	next        chan time.Time
 	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 func newRefreshSessionScheduler(
@@ -98,6 +110,7 @@ func newRefreshSessionScheduler(
 		refreshSession:                refreshSession,
 		sessionID:                     sessionID,
 		next:                          make(chan time.Time, 1),
+		done:                          make(chan struct{}),
 	}
 	tm := now()
 	rss.lastRefresh.Store(&tm)
@@ -131,7 +144,13 @@ func (rss *refreshSessionScheduler) Stop() {
 	rss.cancel()
 }
 
+func (rss *refreshSessionScheduler) Wait() {
+	<-rss.done
+}
+
 func (rss *refreshSessionScheduler) run(ctx context.Context) {
+	defer close(rss.done)
+
 	var timer *time.Timer
 	// ensure we clean up any orphaned timers
 	defer func() {
@@ -151,6 +170,9 @@ func (rss *refreshSessionScheduler) run(ctx context.Context) {
 
 	// wait for updates or for the timer to trigger
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		select {
 		case <-ctx.Done():
 			return
