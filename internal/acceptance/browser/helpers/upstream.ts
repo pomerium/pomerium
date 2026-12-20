@@ -42,3 +42,23 @@ export function expectForbiddenByPomerium(response: Response | null) {
   expect(response!.status()).toBe(403);
   expect(response!.headers()["x-pomerium-intercepted-response"]).toBe("true");
 }
+
+/** Poll check until it matches expected within budgetMs from startedAt, reporting elapsed time on failure. */
+export async function expectWithin<T>(
+  check: () => Promise<T>,
+  expected: T,
+  budgetMs: number,
+  label: string,
+  startedAt = Date.now()
+): Promise<number> {
+  try {
+    await expect
+      .poll(check, { timeout: Math.max(1_000, budgetMs - (Date.now() - startedAt)) })
+      .toBe(expected);
+  } catch (err) {
+    throw new Error(`${label} (elapsed ${Date.now() - startedAt}ms, budget ${budgetMs}ms)`, {
+      cause: err,
+    });
+  }
+  return Date.now() - startedAt;
+}
