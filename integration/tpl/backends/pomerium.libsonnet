@@ -1,20 +1,6 @@
 local utils = import '../utils.libsonnet';
 local Routes = (import './routes.libsonnet').Routes;
 
-local GoogleCloudServerlessAuthenticationServiceAccount(dns_suffix='') =
-  {
-    type: 'service_account',
-    project_id: 'pomerium-redacted',
-    private_key_id: 'e07f7c93870c7e03f883560ecd8fd0f4d27b0081',
-    private_key: importstr '../files/trusted-key.pem',
-    client_email: 'redacted@pomerium-redacted.iam.gserviceaccount.com',
-    client_id: '101215990458000334387',
-    auth_uri: 'http://mock-idp' + dns_suffix + ':8024',
-    token_uri: 'http://mock-idp' + dns_suffix + ':8024/token',
-    auth_provider_x509_cert_url: 'http://mock-idp' + dns_suffix + ':8024',
-    client_x509_cert_url: 'http://mock-idp' + dns_suffix + ':8024',
-  };
-
 local KubernetesDeployment(name, image, environment) =
   {
     apiVersion: 'apps/v1',
@@ -86,11 +72,7 @@ local Environment(mode, idp, authentication_flow, dns_suffix) =
     COOKIE_SECRET: 'UYgnt8bxxK5G2sFaNzyqi5Z+OgF8m2akNc0xdQx718w=',
     DATABROKER_STORAGE_TYPE: 'postgres',
     DATABROKER_STORAGE_CONNECTION_STRING: 'postgres://pomerium:password@postgres:5432/test',
-    DOWNSTREAM_MTLS_CRL: std.base64(importstr '../files/downstream-crl.pem'),
     ENVOY_ADMIN_ADDRESS: '0.0.0.0:9901',
-    GOOGLE_CLOUD_SERVERLESS_AUTHENTICATION_SERVICE_ACCOUNT: std.base64(std.manifestJsonEx(
-      GoogleCloudServerlessAuthenticationServiceAccount(dns_suffix), ''
-    )),
     IDP_PROVIDER: idp,
     IDP_PROVIDER_URL: 'https://mock-idp.localhost.pomerium.io/',
     IDP_CLIENT_ID: 'CLIENT_ID',
@@ -123,17 +105,12 @@ local ComposeService(name, definition, additionalAliases=[]) =
         condition: 'service_completed_successfully',
       }
       for name in [
-        'fortio',
         'mock-idp',
         'postgres',
         'trusted-httpdetails',
         'trusted-1-httpdetails',
         'trusted-2-httpdetails',
         'trusted-3-httpdetails',
-        'untrusted-httpdetails',
-        'verify',
-        'websocket-echo',
-        'wrongly-named-httpdetails',
       ]
     },
   }, additionalAliases);

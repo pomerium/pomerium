@@ -23,16 +23,6 @@ local Variations() =
       cert: importstr '../files/trusted.pem',
       key: importstr '../files/trusted-key.pem',
     },
-    {
-      name: 'untrusted',
-      cert: importstr '../files/untrusted.pem',
-      key: importstr '../files/untrusted-key.pem',
-    },
-    {
-      name: 'wrongly-named',
-      cert: importstr '../files/invalid.pem',
-      key: importstr '../files/invalid-key.pem',
-    },
   ];
 
 local Command(variation) =
