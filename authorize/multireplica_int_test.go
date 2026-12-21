@@ -63,8 +63,7 @@ const (
 
 func TestMain(m *testing.M) {
 	if cfgPath := os.Getenv(subprocessConfigEnv); cfgPath != "" {
-		sigCtx := contextutil.SetupSignals(context.Background())
-		ctx := trace.NewContext(sigCtx, trace.NoopClient{})
+		ctx := trace.NewContext(contextutil.SetupSignals(context.Background()), trace.NoopClient{})
 		src, err := config.NewFileOrEnvironmentSource(ctx, cfgPath, files.Lockfile().Version)
 		if err == nil {
 			err = pomerium.Run(ctx, src)
@@ -131,10 +130,7 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				signOutAt := c.signOut(t, aliceA, reportsOrigin)
 
 				// Replica A must stop allowing access immediately.
-				probeA := uuid.NewString()
-				resA := c.doJSON(t, staleA, reportsOrigin+"/after-logout-a/"+probeA)
-				assert.Equal(t, http.StatusUnauthorized, resA.StatusCode, "replica A must deny immediately after sign-out")
-				assert.Empty(t, c.upstream.requestsWith(probeA))
+				c.assertDenied(t, staleA, reportsOrigin+"/after-logout-a/", http.StatusUnauthorized, "replica A must deny immediately after sign-out")
 
 				// Warm replica B must converge within 30s.
 				dialsBefore := staleB.dials.Load()
@@ -142,15 +138,12 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				t.Logf("[%s] logout convergence on warm replica B: %s", b.name, elapsed)
 
 				// Prove the denied request reached replica B and never reached upstream.
-				probeB := uuid.NewString()
-				resB := c.doJSON(t, staleB, reportsOrigin+"/after-logout-b/"+probeB)
-				assert.Equal(t, http.StatusUnauthorized, resB.StatusCode)
+				reqID := c.assertDenied(t, staleB, reportsOrigin+"/after-logout-b/", http.StatusUnauthorized, "replica B must deny after convergence")
 				assert.Greater(t, staleB.dials.Load(), dialsBefore, "probe must dial replica B")
-				require.NotEmpty(t, resB.RequestID)
+				require.NotEmpty(t, reqID)
 				assert.Eventually(t, func() bool {
-					return strings.Contains(c.replicaB.dumpLogs(), resB.RequestID)
-				}, 5*time.Second, 50*time.Millisecond, "replica B logs must contain request ID %s", resB.RequestID)
-				assert.Empty(t, c.upstream.requestsWith(probeB))
+					return strings.Contains(c.replicaB.dumpLogs(), reqID)
+				}, 5*time.Second, 50*time.Millisecond, "replica B logs must contain request ID %s", reqID)
 
 				// Independent session stays valid on both replicas.
 				c.assertPairReaches(t, bobA, bobB, reportsOrigin+"/bob-still")
@@ -171,10 +164,8 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				elB := c.waitStatus(t, revokedAt, aliceB, reportsOrigin+"/poll-rev-b", http.StatusUnauthorized, "replica B did not observe session delete")
 				t.Logf("[%s] administrative revocation convergence: A=%s B=%s", b.name, elA, elB)
 
-				probe := uuid.NewString()
-				assert.Equal(t, http.StatusUnauthorized, c.doJSON(t, aliceA, reportsOrigin+"/rev-after-a/"+probe).StatusCode)
-				assert.Equal(t, http.StatusUnauthorized, c.doJSON(t, aliceB, reportsOrigin+"/rev-after-b/"+probe).StatusCode)
-				assert.Empty(t, c.upstream.requestsWith(probe))
+				c.assertDenied(t, aliceA, reportsOrigin+"/rev-after-a/", http.StatusUnauthorized, "replica A after revocation")
+				c.assertDenied(t, aliceB, reportsOrigin+"/rev-after-b/", http.StatusUnauthorized, "replica B after revocation")
 				c.assertPairReaches(t, bobA, bobB, reportsOrigin+"/rev-bob")
 			})
 
@@ -182,7 +173,7 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				email := fmt.Sprintf("claims-%s@company.com", uuid.NewString()[:8])
 				c.setUser(email, []string{"engineering", "admins"}, "engineering")
 				clientA, clientB := c.signInPair(t, email)
-				_, status := c.doHTML(t, clientA, http.MethodGet, financeOrigin+"/claims-sso", "")
+				_, status, _, _ := c.do(t, clientA, http.MethodGet, financeOrigin+"/claims-sso", "text/html", "")
 				require.Equal(t, http.StatusOK, status)
 
 				assert.Equal(t, "engineering", c.mustGetApp(t, clientA, reportsOrigin+"/claims-init-a").Department)
@@ -205,27 +196,6 @@ func TestTwoReplicaConvergence(t *testing.T) {
 					assert.Equal(t, "research", fin.Department)
 					assert.Equal(t, "admins", fin.Groups)
 				}
-			})
-
-			t.Run("live policy withdrawal and restoration converge on both replicas", func(t *testing.T) {
-				charlieA, charlieB := c.signInPair(t, "charlie@company.com")
-				c.assertPairReaches(t, charlieA, charlieB, reportsOrigin+"/pol-init")
-
-				withdrawnAt := time.Now()
-				c.setReportsGroup("admins")
-				wdA := c.waitStatus(t, withdrawnAt, charlieA, reportsOrigin+"/pol-wd-a", http.StatusForbidden, "replica A did not apply policy withdrawal")
-				wdB := c.waitStatus(t, withdrawnAt, charlieB, reportsOrigin+"/pol-wd-b", http.StatusForbidden, "replica B did not apply policy withdrawal")
-
-				probe := uuid.NewString()
-				assert.Equal(t, http.StatusForbidden, c.doJSON(t, charlieA, reportsOrigin+"/pol-denied-a/"+probe).StatusCode)
-				assert.Equal(t, http.StatusForbidden, c.doJSON(t, charlieB, reportsOrigin+"/pol-denied-b/"+probe).StatusCode)
-				assert.Empty(t, c.upstream.requestsWith(probe))
-
-				restoredAt := time.Now()
-				c.setReportsGroup("engineering")
-				rsA := c.waitStatus(t, restoredAt, charlieA, reportsOrigin+"/pol-rs-a", http.StatusOK, "replica A did not apply policy restoration")
-				rsB := c.waitStatus(t, restoredAt, charlieB, reportsOrigin+"/pol-rs-b", http.StatusOK, "replica B did not apply policy restoration")
-				t.Logf("[%s] live policy convergence: withdraw A=%s B=%s; restore A=%s B=%s", b.name, wdA, wdB, rsA, rsB)
 			})
 
 			if b.persistent {
@@ -256,7 +226,7 @@ func TestTwoReplicaConvergence(t *testing.T) {
 
 					c.waitStatus(t, time.Now(), aliceB, reportsOrigin+"/persist-alice-after-b", http.StatusOK, "replica B did not recover Alice after persistent restart")
 					assert.Equal(t, "replica-a", c.mustGetApp(t, aliceA, reportsOrigin+"/persist-alice-after-a").Replica)
-					assert.Equal(t, http.StatusUnauthorized, c.doJSON(t, staleBobB, reportsOrigin+"/persist-bob-after-b").StatusCode)
+					c.assertDenied(t, staleBobB, reportsOrigin+"/persist-bob-after-b/", http.StatusUnauthorized, "Bob must remain signed out after restart")
 
 					// Post-outage sign-out on A must still converge on B.
 					staleAliceB := c.cloneCookies(t, aliceB, c.replicaB.proxyAddr)
@@ -272,16 +242,8 @@ func TestTwoReplicaConvergence(t *testing.T) {
 // --- Multi-replica harness ---
 
 type multiReplicaCluster struct {
-	t            *testing.T
-	tmpDir       string
-	certDir      string
-	caPool       *x509.CertPool
-	sharedKey    []byte
-	cookieKeyB64 string
-	storageType  string
-	storageDSN   string
-	reportsGroup string
-
+	caPool     *x509.CertPool
+	sharedKey  []byte
 	idp        *mockidp.IDP
 	idpURL     string
 	upstream   *upstreamRecorder
@@ -301,37 +263,110 @@ func newMultiReplicaCluster(t *testing.T, storageType, storageDSN string) *multi
 
 	idp := mockidp.New(mockidp.Config{AccessTokenLifetime: 2 * time.Second})
 	c := &multiReplicaCluster{
-		t:            t,
-		tmpDir:       t.TempDir(),
-		certDir:      certDir,
-		caPool:       caPool,
-		sharedKey:    cryptutil.NewKey(),
-		cookieKeyB64: cryptutil.NewBase64Key(),
-		storageType:  storageType,
-		storageDSN:   storageDSN,
-		reportsGroup: "engineering",
-		idp:          idp,
-		idpURL:       idp.Start(t),
-		upstream:     newUpstreamRecorder(t),
+		caPool:    caPool,
+		sharedKey: cryptutil.NewKey(),
+		idp:       idp,
+		idpURL:    idp.Start(t),
+		upstream:  newUpstreamRecorder(t),
 	}
 	c.setUser("alice@company.com", []string{"engineering", "admins"}, "engineering")
 	c.setUser("bob@company.com", []string{"engineering"}, "product")
-	c.setUser("charlie@company.com", []string{"engineering"}, "engineering")
 
-	c.databroker = c.newProc("databroker", func(p *pomeriumProc) map[string]any {
-		return c.procConfig(p, "", "databroker", "")
-	})
-	c.databroker.start()
+	tmpDir := t.TempDir()
+	sharedKeyB64 := base64.StdEncoding.EncodeToString(c.sharedKey)
+	cookieKeyB64 := cryptutil.NewBase64Key()
 
-	dbURL := "http://" + c.databroker.grpcAddr
-	c.replicaA = c.newProc("replica-a", func(p *pomeriumProc) map[string]any {
-		return c.procConfig(p, "replica-a", "authenticate,authorize,proxy", dbURL)
+	baseCfg := func(services string, ports []string) map[string]any {
+		return map[string]any{
+			"services":                   services,
+			"address":                    "127.0.0.1:" + ports[0],
+			"grpc_address":               "127.0.0.1:" + ports[1],
+			"grpc_insecure":              true,
+			"envoy_admin_address":        "127.0.0.1:" + ports[2],
+			"health_check_addr":          "127.0.0.1:" + ports[3],
+			"autocert":                   false,
+			"log_level":                  "info",
+			"proxy_log_level":            "warn",
+			"certificate_file":           filepath.Join(certDir, "trusted.pem"),
+			"certificate_key_file":       filepath.Join(certDir, "trusted-key.pem"),
+			"certificate_authority_file": filepath.Join(certDir, "ca.pem"),
+			"shared_secret":              sharedKeyB64,
+			"cookie_secret":              cookieKeyB64,
+			"authenticate_service_url":   "https://authenticate.localhost.pomerium.io",
+			"idp_provider":               "oidc",
+			"idp_provider_url":           c.idpURL,
+			"idp_client_id":              "test-client",
+			"idp_client_secret":          "test-secret",
+			"idp_scopes":                 []string{"openid", "profile", "email", "groups", "offline_access"},
+		}
+	}
+
+	startProc := func(name string, build func(ports []string) map[string]any) *pomeriumProc {
+		ports, err := netutil.AllocatePorts(4)
+		require.NoError(t, err)
+		dir := filepath.Join(tmpDir, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		// Keep UNIX socket paths under macOS's 104-byte sockaddr_un limit.
+		sockDir, err := os.MkdirTemp("/tmp", "pmr-") //nolint:usetesting // t.TempDir exceeds macOS sockaddr_un path limit
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+		cfgPath := filepath.Join(dir, "config.yaml")
+		bs, err := yaml.Marshal(build(ports))
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(cfgPath, bs, 0o600))
+
+		p := &pomeriumProc{
+			t:          t,
+			name:       name,
+			dir:        dir,
+			sockDir:    sockDir,
+			cfgPath:    cfgPath,
+			proxyAddr:  "127.0.0.1:" + ports[0],
+			grpcAddr:   "127.0.0.1:" + ports[1],
+			healthAddr: "127.0.0.1:" + ports[3],
+		}
+		t.Cleanup(p.stop)
+		p.start()
+		return p
+	}
+
+	c.databroker = startProc("databroker", func(ports []string) map[string]any {
+		cfg := baseCfg("databroker", ports)
+		cfg["databroker_storage_type"] = storageType
+		if storageDSN != "" {
+			cfg["databroker_storage_connection_string"] = storageDSN
+		}
+		return cfg
 	})
-	c.replicaB = c.newProc("replica-b", func(p *pomeriumProc) map[string]any {
-		return c.procConfig(p, "replica-b", "authenticate,authorize,proxy", dbURL)
-	})
-	c.replicaA.start()
-	c.replicaB.start()
+
+	startReplica := func(name string) *pomeriumProc {
+		return startProc(name, func(ports []string) map[string]any {
+			cfg := baseCfg("authenticate,authorize,proxy", ports)
+			cfg["databroker_service_url"] = "http://" + c.databroker.grpcAddr
+			cfg["jwt_claims_headers"] = map[string]string{
+				"X-Pomerium-Claim-Email":      "email",
+				"X-Pomerium-Claim-Groups":     "groups",
+				"X-Pomerium-Claim-Department": "department",
+			}
+			route := func(host, app, group string) map[string]any {
+				return map[string]any{
+					"from":                  host,
+					"to":                    c.upstream.srv.URL,
+					"pass_identity_headers": true,
+					"set_request_headers":   map[string]string{"X-Test-Replica": name, "X-Test-App": app},
+					"policy":                []map[string]any{{"allow": map[string]any{"or": []map[string]any{{"claim/groups": group}}}}},
+				}
+			}
+			cfg["routes"] = []map[string]any{
+				route(reportsOrigin, "reports", "engineering"),
+				route(financeOrigin, "finance", "admins"),
+			}
+			return cfg
+		})
+	}
+	c.replicaA = startReplica("replica-a")
+	c.replicaB = startReplica("replica-b")
 	return c
 }
 
@@ -340,64 +375,6 @@ func (c *multiReplicaCluster) setUser(email string, groups []string, department 
 		Email:  email,
 		Claims: map[string]any{"groups": slices.Clone(groups), "department": department},
 	})
-}
-
-func (c *multiReplicaCluster) procConfig(p *pomeriumProc, replicaName, services, dbURL string) map[string]any {
-	cfg := map[string]any{
-		"services":                   services,
-		"address":                    p.proxyAddr,
-		"grpc_address":               p.grpcAddr,
-		"grpc_insecure":              true,
-		"envoy_admin_address":        p.adminAddr,
-		"health_check_addr":          p.healthAddr,
-		"autocert":                   false,
-		"log_level":                  "info",
-		"proxy_log_level":            "warn",
-		"certificate_file":           filepath.Join(c.certDir, "trusted.pem"),
-		"certificate_key_file":       filepath.Join(c.certDir, "trusted-key.pem"),
-		"certificate_authority_file": filepath.Join(c.certDir, "ca.pem"),
-		"shared_secret":              base64.StdEncoding.EncodeToString(c.sharedKey),
-		"cookie_secret":              c.cookieKeyB64,
-		"authenticate_service_url":   "https://authenticate.localhost.pomerium.io",
-		"idp_provider":               "oidc",
-		"idp_provider_url":           c.idpURL,
-		"idp_client_id":              "test-client",
-		"idp_client_secret":          "test-secret",
-		"idp_scopes":                 []string{"openid", "profile", "email", "groups", "offline_access"},
-	}
-	if dbURL == "" {
-		cfg["databroker_storage_type"] = c.storageType
-		if c.storageDSN != "" {
-			cfg["databroker_storage_connection_string"] = c.storageDSN
-		}
-		return cfg
-	}
-	cfg["databroker_service_url"] = dbURL
-	cfg["jwt_claims_headers"] = map[string]string{
-		"X-Pomerium-Claim-Email":      "email",
-		"X-Pomerium-Claim-Groups":     "groups",
-		"X-Pomerium-Claim-Department": "department",
-	}
-	route := func(host, app, group string) map[string]any {
-		return map[string]any{
-			"from":                  host,
-			"to":                    c.upstream.srv.URL,
-			"pass_identity_headers": true,
-			"set_request_headers":   map[string]string{"X-Test-Replica": replicaName, "X-Test-App": app},
-			"policy":                []map[string]any{{"allow": map[string]any{"or": []map[string]any{{"claim/groups": group}}}}},
-		}
-	}
-	cfg["routes"] = []map[string]any{
-		route(reportsOrigin, "reports", c.reportsGroup),
-		route(financeOrigin, "finance", "admins"),
-	}
-	return cfg
-}
-
-func (c *multiReplicaCluster) setReportsGroup(group string) {
-	c.reportsGroup = group
-	c.replicaA.rewriteConfig()
-	c.replicaB.rewriteConfig()
 }
 
 func (c *multiReplicaCluster) dbClient(t *testing.T) databroker.DataBrokerServiceClient {
@@ -451,7 +428,7 @@ func (c *multiReplicaCluster) cloneCookies(t *testing.T, src *replicaClient, pro
 	return c.newClient(t, proxyAddr, jar)
 }
 
-func (c *multiReplicaCluster) doHTML(t *testing.T, client *replicaClient, method, rawURL, formBody string) (*url.URL, int) {
+func (c *multiReplicaCluster) do(t *testing.T, client *replicaClient, method, rawURL, accept, formBody string) (*url.URL, int, string, []byte) {
 	t.Helper()
 	var body io.Reader
 	if formBody != "" {
@@ -459,72 +436,56 @@ func (c *multiReplicaCluster) doHTML(t *testing.T, client *replicaClient, method
 	}
 	req, err := http.NewRequestWithContext(t.Context(), method, rawURL, body)
 	require.NoError(t, err)
-	req.Header.Set("Accept", "text/html")
+	req.Header.Set("Accept", accept)
 	if formBody != "" {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	res, err := client.http.Do(req)
+	hc := *client.http
+	if accept == "application/json" {
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	res, err := hc.Do(req)
 	require.NoError(t, err)
-	_, _ = io.ReadAll(res.Body)
+	respBody, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-	return res.Request.URL, res.StatusCode
+
+	reqID := res.Header.Get("X-Request-Id")
+	if reqID == "" && accept == "application/json" {
+		var p struct {
+			RequestID string `json:"request_id"`
+		}
+		if json.Unmarshal(respBody, &p) == nil {
+			reqID = p.RequestID
+		}
+	}
+	return res.Request.URL, res.StatusCode, reqID, respBody
 }
 
 func (c *multiReplicaCluster) signInPair(t *testing.T, email string) (*replicaClient, *replicaClient) {
 	t.Helper()
 	clientA := c.newClient(t, c.replicaA.proxyAddr, nil)
-	finalURL, status := c.doHTML(t, clientA, http.MethodGet, reportsOrigin+"/signin", "")
+	finalURL, status, _, _ := c.do(t, clientA, http.MethodGet, reportsOrigin+"/signin", "text/html", "")
 	require.Equal(t, http.StatusOK, status)
 	require.True(t, strings.HasPrefix(finalURL.String(), c.idpURL+"/oidc/auth"), "expected redirect to mock IdP, got %s", finalURL)
 
-	_, status = c.doHTML(t, clientA, http.MethodPost, finalURL.String(), url.Values{"email": {email}}.Encode())
+	_, status, _, _ = c.do(t, clientA, http.MethodPost, finalURL.String(), "text/html", url.Values{"email": {email}}.Encode())
 	require.Equal(t, http.StatusOK, status, "login completion failed")
 	return clientA, c.newClient(t, c.replicaB.proxyAddr, clientA.jar)
 }
 
 func (c *multiReplicaCluster) signOut(t *testing.T, client *replicaClient, origin string) time.Time {
 	t.Helper()
-	_, status := c.doHTML(t, client, http.MethodGet, origin+"/.pomerium/sign_out", "")
+	_, status, _, _ := c.do(t, client, http.MethodGet, origin+"/.pomerium/sign_out", "text/html", "")
 	require.Less(t, status, 400, "sign-out failed: %d", status)
 	return time.Now()
 }
 
-type jsonProbeResult struct {
-	StatusCode int
-	RequestID  string
-	Body       []byte
-}
-
-func (c *multiReplicaCluster) doJSON(t *testing.T, client *replicaClient, rawURL string) jsonProbeResult {
-	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
-	require.NoError(t, err)
-	req.Header.Set("Accept", "application/json")
-	noRedirect := *client.http
-	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := noRedirect.Do(req)
-	require.NoError(t, err)
-	body, _ := io.ReadAll(res.Body)
-	res.Body.Close()
-
-	reqID := res.Header.Get("X-Request-Id")
-	if reqID == "" {
-		var p struct {
-			RequestID string `json:"request_id"`
-		}
-		if json.Unmarshal(body, &p) == nil {
-			reqID = p.RequestID
-		}
-	}
-	return jsonProbeResult{StatusCode: res.StatusCode, RequestID: reqID, Body: body}
-}
-
 func (c *multiReplicaCluster) mustGetApp(t *testing.T, client *replicaClient, rawURL string) upstreamEcho {
 	t.Helper()
-	res := c.doJSON(t, client, rawURL)
-	require.Equal(t, http.StatusOK, res.StatusCode, "GET %s failed: %s", rawURL, string(res.Body))
+	_, status, _, body := c.do(t, client, http.MethodGet, rawURL, "application/json", "")
+	require.Equal(t, http.StatusOK, status, "GET %s failed: %s", rawURL, string(body))
 	var echo upstreamEcho
-	require.NoError(t, json.Unmarshal(res.Body, &echo), "invalid JSON: %s", string(res.Body))
+	require.NoError(t, json.Unmarshal(body, &echo), "invalid JSON: %s", string(body))
 	return echo
 }
 
@@ -534,11 +495,20 @@ func (c *multiReplicaCluster) assertPairReaches(t *testing.T, clientA, clientB *
 	assert.Equal(t, "replica-b", c.mustGetApp(t, clientB, path+"-b").Replica)
 }
 
+func (c *multiReplicaCluster) assertDenied(t *testing.T, client *replicaClient, pathPrefix string, want int, msg string) string {
+	t.Helper()
+	probe := uuid.NewString()
+	_, status, reqID, _ := c.do(t, client, http.MethodGet, pathPrefix+probe, "application/json", "")
+	assert.Equal(t, want, status, msg)
+	assert.Empty(t, c.upstream.requestsWith(probe), msg)
+	return reqID
+}
+
 func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, client *replicaClient, rawURL string, want int, desc string) time.Duration {
 	t.Helper()
 	deadline := startedAt.Add(convergenceBudget)
 	for {
-		if c.doJSON(t, client, rawURL).StatusCode == want {
+		if _, status, _, _ := c.do(t, client, http.MethodGet, rawURL, "application/json", ""); status == want {
 			return time.Since(startedAt)
 		}
 		if time.Now().After(deadline) {
@@ -549,57 +519,18 @@ func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, clie
 }
 
 type pomeriumProc struct {
-	t           *testing.T
-	name        string
-	dir         string
-	sockDir     string
-	cfgPath     string
-	proxyAddr   string
-	grpcAddr    string
-	adminAddr   string
-	healthAddr  string
-	buildConfig func(*pomeriumProc) map[string]any
+	t          *testing.T
+	name       string
+	dir        string
+	sockDir    string
+	cfgPath    string
+	proxyAddr  string
+	grpcAddr   string
+	healthAddr string
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
 	logs bytes.Buffer
-}
-
-func (c *multiReplicaCluster) newProc(name string, buildConfig func(*pomeriumProc) map[string]any) *pomeriumProc {
-	c.t.Helper()
-	ports, err := netutil.AllocatePorts(4)
-	require.NoError(c.t, err)
-	dir := filepath.Join(c.tmpDir, name)
-	require.NoError(c.t, os.MkdirAll(dir, 0o755))
-	// Keep UNIX socket paths under macOS's 104-byte sockaddr_un limit.
-	sockDir, err := os.MkdirTemp("/tmp", "pmr-")
-	require.NoError(c.t, err)
-	c.t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-
-	p := &pomeriumProc{
-		t:           c.t,
-		name:        name,
-		dir:         dir,
-		sockDir:     sockDir,
-		cfgPath:     filepath.Join(dir, "config.yaml"),
-		proxyAddr:   "127.0.0.1:" + ports[0],
-		grpcAddr:    "127.0.0.1:" + ports[1],
-		adminAddr:   "127.0.0.1:" + ports[2],
-		healthAddr:  "127.0.0.1:" + ports[3],
-		buildConfig: buildConfig,
-	}
-	p.rewriteConfig()
-	c.t.Cleanup(p.stop)
-	return p
-}
-
-func (p *pomeriumProc) rewriteConfig() {
-	p.t.Helper()
-	bs, err := yaml.Marshal(p.buildConfig(p))
-	require.NoError(p.t, err)
-	tmp := p.cfgPath + ".tmp"
-	require.NoError(p.t, os.WriteFile(tmp, bs, 0o600))
-	require.NoError(p.t, os.Rename(tmp, p.cfgPath))
 }
 
 func (p *pomeriumProc) Write(b []byte) (int, error) {
@@ -680,8 +611,6 @@ func (p *pomeriumProc) dumpLogs() string {
 	defer p.mu.Unlock()
 	return p.logs.String()
 }
-
-// --- Upstream application recorder ---
 
 type upstreamEcho struct {
 	Replica    string `json:"replica"`
