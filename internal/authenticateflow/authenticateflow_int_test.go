@@ -94,7 +94,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	resp, err := upstreamA.Get(routeA, withSharedClient, upstreams.AuthenticateAs("test@example.com"))
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
 
 	// Route B (audience2) should be accessible without re-login because both
@@ -106,7 +106,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode,
 		"route with different audiences but same IdP should not require re-login")
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
 
 	// Route C is outside depends_on, so the session must not carry over to it.
@@ -114,7 +114,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusFound, resp.StatusCode,
 		"route outside depends_on must still redirect to sign in")
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
 }
 
