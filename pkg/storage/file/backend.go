@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
+	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/signal"
@@ -230,13 +231,14 @@ func (backend *Backend) Lease(
 	ctx context.Context,
 	leaseName, leaseID string,
 	ttl time.Duration,
+	metadata *structpb.Struct,
 ) (acquired bool, err error) {
 	_, op := backend.telemetry.Start(ctx, "Lease")
 	defer op.Complete()
 
 	err = backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
 		var err error
-		acquired, err = backend.leaseLocked(tx, leaseName, leaseID, ttl)
+		acquired, err = backend.leaseLocked(tx, leaseName, leaseID, ttl, metadata)
 		return err
 	})
 	if err != nil {
@@ -244,6 +246,25 @@ func (backend *Backend) Lease(
 	}
 
 	return acquired, nil
+}
+
+// ListLeases lists all the leases.
+func (backend *Backend) ListLeases(
+	ctx context.Context,
+) (leases []*databrokerpb.Lease, err error) {
+	_, op := backend.telemetry.Start(ctx, "ListLeases")
+	defer op.Complete()
+
+	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
+		var err error
+		leases, err = backend.listLeasesLocked(tx)
+		return err
+	})
+	if err != nil {
+		return nil, op.Failure(err)
+	}
+
+	return leases, nil
 }
 
 // ListTypes lists all the known record types.
@@ -609,20 +630,26 @@ func (backend *Backend) leaseLocked(
 	rw readerWriter,
 	leaseName, leaseID string,
 	ttl time.Duration,
+	metadata *structpb.Struct,
 ) (bool, error) {
 	// get the current lease
-	currentLeaseID, expiresAt, err := leaseKeySpace.get(rw, leaseName)
+	currentLease, err := leaseKeySpace.get(rw, leaseName)
 	if isNotFound(err) {
 		// lease doesn't exist yet, so acquire the lease
 	} else if err != nil {
 		return false, fmt.Errorf("pebble: error getting lease: %w", err)
-	} else if currentLeaseID == leaseID || expiresAt.Before(time.Now()) {
-		// leaes is either for this id, or has expired, so acquire the lease
+	} else if currentLease.Id == leaseID || currentLease.ExpiresAt.AsTime().Before(time.Now()) {
+		// lease is either for this id, or has expired, so acquire the lease
 	} else {
 		// don't acquire the lease because someone else has it
 		return false, nil
 	}
-	err = leaseKeySpace.set(rw, leaseName, leaseID, time.Now().Add(ttl))
+
+	if metadata == nil && currentLease != nil && currentLease.Id == leaseID {
+		metadata = currentLease.Metadata
+	}
+
+	err = leaseKeySpace.set(rw, leaseName, leaseID, time.Now().Add(ttl), metadata)
 	if err != nil {
 		return false, fmt.Errorf("pebble: error setting lease: %w", err)
 	}
@@ -636,6 +663,12 @@ func (backend *Backend) listLatestRecordsLocked(
 	filter storage.FilterExpression,
 ) ([]*databrokerpb.Record, error) {
 	return iterutil.CollectWithError(backend.iterateRecordsForFilterLocked(r, recordType, filter))
+}
+
+func (backend *Backend) listLeasesLocked(
+	r reader,
+) ([]*databrokerpb.Lease, error) {
+	return iterutil.CollectWithError(leaseKeySpace.iterate(r))
 }
 
 func (backend *Backend) listTypesLocked(

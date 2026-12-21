@@ -49,6 +49,10 @@ func (srv *forwardingServer) List(ctx context.Context, req *registrypb.ListReque
 	return grpcutil.ForwardUnary(ctx, srv.forwarder, registrypb.NewRegistryClient(srv.cc).List, req)
 }
 
+func (srv *forwardingServer) ListLeases(ctx context.Context, req *databrokerpb.ListLeasesRequest) (res *databrokerpb.ListLeasesResponse, err error) {
+	return grpcutil.ForwardUnary(ctx, srv.forwarder, databrokerpb.NewDataBrokerServiceClient(srv.cc).ListLeases, req)
+}
+
 func (srv *forwardingServer) ListTypes(ctx context.Context, req *emptypb.Empty) (res *databrokerpb.ListTypesResponse, err error) {
 	return grpcutil.ForwardUnary(ctx, srv.forwarder, databrokerpb.NewDataBrokerServiceClient(srv.cc).ListTypes, req)
 }

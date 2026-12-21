@@ -96,7 +96,7 @@ func (srv *backendServer) AcquireLease(ctx context.Context, req *databrokerpb.Ac
 	}
 
 	leaseID := uuid.NewString()
-	acquired, err := db.Lease(ctx, req.GetName(), leaseID, req.GetDuration().AsDuration())
+	acquired, err := db.Lease(ctx, req.GetName(), leaseID, req.GetDuration().AsDuration(), req.GetMetadata())
 	if err != nil {
 		return nil, err
 	} else if !acquired {
@@ -193,6 +193,26 @@ func (srv *backendServer) GetCheckpoint(ctx context.Context, _ *databrokerpb.Get
 			ServerVersion: serverVersion,
 			RecordVersion: recordVersion,
 		},
+	}, nil
+}
+
+// ListLeases lists all the leases.
+func (srv *backendServer) ListLeases(ctx context.Context, _ *databrokerpb.ListLeasesRequest) (*databrokerpb.ListLeasesResponse, error) {
+	ctx, span := srv.tracer.Start(ctx, "databroker.grpc.ListLeases")
+	defer span.End()
+
+	db, err := srv.getBackend(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	leases, err := db.ListLeases(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	return &databrokerpb.ListLeasesResponse{
+		Leases: leases,
 	}, nil
 }
 
@@ -360,7 +380,7 @@ func (srv *backendServer) ReleaseLease(ctx context.Context, req *databrokerpb.Re
 		return nil, err
 	}
 
-	_, err = db.Lease(ctx, req.GetName(), req.GetId(), -1)
+	_, err = db.Lease(ctx, req.GetName(), req.GetId(), -1, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +403,7 @@ func (srv *backendServer) RenewLease(ctx context.Context, req *databrokerpb.Rene
 		return nil, err
 	}
 
-	acquired, err := db.Lease(ctx, req.GetName(), req.GetId(), req.GetDuration().AsDuration())
+	acquired, err := db.Lease(ctx, req.GetName(), req.GetId(), req.GetDuration().AsDuration(), nil)
 	if err != nil {
 		return nil, err
 	} else if !acquired {

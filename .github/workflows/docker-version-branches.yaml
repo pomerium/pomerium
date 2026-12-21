@@ -55,7 +55,11 @@ jobs:
       - name: gcloud auth configure-docker
         run: gcloud auth configure-docker us-central1-docker.pkg.dev
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
       - name: Docker Publish - Version Branches
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
         with:
           context: .
@@ -66,3 +70,12 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             POMERIUM_OFFICIAL_BUILD=1
+
+      - name: Sign image
+        env:
+          REPO: us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          test -n "$DIGEST"
+          cosign sign --yes "$REPO@$DIGEST"

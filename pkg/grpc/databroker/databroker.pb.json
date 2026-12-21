@@ -18,7 +18,7 @@
           "description": "",
           "hasExtensions": false,
           "hasFields": true,
-          "hasOneofs": false,
+          "hasOneofs": true,
           "extensions": [],
           "fields": [
             {
@@ -43,6 +43,18 @@
               "ismap": false,
               "isoneof": false,
               "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "metadata",
+              "description": "Metadata is arbitrary additional data associated with the lease.",
+              "label": "optional",
+              "type": "Struct",
+              "longType": "google.protobuf.Struct",
+              "fullType": "google.protobuf.Struct",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_metadata",
               "defaultValue": ""
             }
           ]
@@ -291,6 +303,101 @@
               "type": "Record",
               "longType": "Record",
               "fullType": "databroker.Record",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "Lease",
+          "longName": "Lease",
+          "fullName": "databroker.Lease",
+          "description": "A Lease is a time-bound, renewable, exclusive lock.",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": true,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "name",
+              "description": "Name is the name of the lease. Only a single client can acquire a lease\nfor the given name at a time.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "id",
+              "description": "ID is a generated identifier for the lease. It is used for renewing and\nreleasing leases.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "expires_at",
+              "description": "Expires At indicates when the lease will expire unless it is renewed.",
+              "label": "",
+              "type": "Timestamp",
+              "longType": "google.protobuf.Timestamp",
+              "fullType": "google.protobuf.Timestamp",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "metadata",
+              "description": "Metadata is arbitrary additional data associated with the lease.",
+              "label": "optional",
+              "type": "Struct",
+              "longType": "google.protobuf.Struct",
+              "fullType": "google.protobuf.Struct",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_metadata",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "ListLeasesRequest",
+          "longName": "ListLeasesRequest",
+          "fullName": "databroker.ListLeasesRequest",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": false,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": []
+        },
+        {
+          "name": "ListLeasesResponse",
+          "longName": "ListLeasesResponse",
+          "fullName": "databroker.ListLeasesResponse",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "leases",
+              "description": "",
+              "label": "repeated",
+              "type": "Lease",
+              "longType": "Lease",
+              "fullType": "databroker.Lease",
               "ismap": false,
               "isoneof": false,
               "oneofdecl": "",
@@ -1295,6 +1402,18 @@
               "responseType": "GetOptionsResponse",
               "responseLongType": "GetOptionsResponse",
               "responseFullType": "databroker.GetOptionsResponse",
+              "responseStreaming": false
+            },
+            {
+              "name": "ListLeases",
+              "description": "ListLeases lists all the leases.",
+              "requestType": "ListLeasesRequest",
+              "requestLongType": "ListLeasesRequest",
+              "requestFullType": "databroker.ListLeasesRequest",
+              "requestStreaming": false,
+              "responseType": "ListLeasesResponse",
+              "responseLongType": "ListLeasesResponse",
+              "responseFullType": "databroker.ListLeasesResponse",
               "responseStreaming": false
             },
             {

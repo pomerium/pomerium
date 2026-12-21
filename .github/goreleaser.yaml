@@ -48,6 +48,25 @@ archives:
 checksum:
   name_template: "{{ .ProjectName }}_checksums.txt"
 
+# Sign the checksums file with cosign keyless signing (GitHub Actions OIDC).
+# The checksums cover every archive, so one signature verifies them all:
+#
+#   cosign verify-blob pomerium_checksums.txt \
+#     --bundle pomerium_checksums.txt.sigstore.json \
+#     --certificate-identity-regexp '^https://github.com/pomerium/pomerium/.github/workflows/release.yaml@' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+signs:
+  - id: checksum
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "--yes"
+      - "${artifact}"
+    output: true
+
 snapshot:
   version_template: "{{ .Version }}+next+{{ .ShortCommit }}"
 
@@ -250,61 +269,18 @@ docker_manifests:
       - us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-arm64v8-v{{ .Major }}.{{ .Minor }}
       - us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:debug-nonroot-amd64-v{{ .Major }}.{{ .Minor }}
 
-nfpms:
-  - id: pomerium
-
-    ids:
-      - pomerium
-
-    package_name: pomerium
-    vendor: Pomerium, Inc.
-    homepage: https://www.pomerium.com
-    description: Identity Aware Proxy
-    maintainer: Pomerium <info@pomerium.com>
-    license: LicenseRef-Pomerium-Community-Edition-1.0
-    epoch: 1
-    release: 1
-
-    formats:
-      - deb
-      - rpm
-
-    bindir: /usr/sbin
-
-    scripts:
-      preinstall: ospkg/preinstall.sh
-      postinstall: ospkg/postinstall.sh
-
-    contents:
-      - src: licenses/POMERIUM-COMMUNITY-LICENSE-1.0.txt
-        dst: /usr/share/pomerium/LICENSE
-
-      - src: ospkg/debian-copyright
-        dst: /usr/share/doc/pomerium/copyright
-        packager: deb
-
-      - src: licenses/POMERIUM-COMMUNITY-LICENSE-1.0.txt
-        dst: /usr/share/licenses/pomerium/LICENSE
-        type: license
-        packager: rpm
-
-      - dst: /etc/pomerium
-        type: dir
-
-      - src: ospkg/conf/config.yaml
-        dst: /etc/pomerium/config.yaml
-        type: config|noreplace
-
-      - src: ospkg/pomerium.service
-        dst: /usr/lib/systemd/system/pomerium.service
-
-    overrides:
-      deb:
-        dependencies:
-          - libsystemd0
-        file_name_template: "{{ .ProjectName }}_{{ .Version }}-{{ .Release }}_{{ .Arch }}"
-      rpm:
-        dependencies:
-          - systemd-libs
-        file_name_template: >-
-          {{ .ProjectName }}-{{ .Version }}-{{ .Release }}.{{ if eq .Arch "amd64" }}x86_64{{ else if eq .Arch "arm64" }}aarch64{{ else }}{{ .Arch }}{{ end }}
+# Sign each multi-arch manifest by digest with cosign keyless signing (GitHub
+# Actions OIDC). Tags that point at the same digest share the signature:
+#
+#   cosign verify us-central1-docker.pkg.dev/pomerium-public-prd/pomerium/pomerium:<tag> \
+#     --certificate-identity-regexp '^https://github.com/pomerium/pomerium/.github/workflows/release.yaml@' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+docker_signs:
+  - id: manifests
+    cmd: cosign
+    artifacts: manifests
+    args:
+      - sign
+      - "--yes"
+      - "${artifact}@${digest}"
+    output: true
