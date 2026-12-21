@@ -49,6 +49,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 
 	upstreamA, routeA := newHTTPUpstream(env, "aud-a")
 	upstreamB, routeB := newHTTPUpstream(env, "aud-b")
+	upstreamB2, routeB2 := newHTTPUpstream(env, "aud-b2")
 	upstreamC, routeC := newHTTPUpstream(env, "aud-c")
 
 	// Set different audiences on each route.
@@ -59,10 +60,11 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 		p.IDPAccessTokenAllowedAudiences = &aud2
 	})
 
-	// Link routes so that authenticating to A propagates session to B.
+	// Link routes so that authenticating to A propagates session to B and B2.
 	routeA.Policy(func(p *config.Policy) {
 		p.DependsOn = []string{
 			strings.TrimPrefix(routeB.URL().Value(), "https://"),
+			strings.TrimPrefix(routeB2.URL().Value(), "https://"),
 		}
 	})
 
@@ -82,17 +84,21 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
 
-	// Route B (audience2) should be accessible without re-login because both
-	// routes share the same IdP — audiences should not affect provider identity.
+	// Routes B and B2 should be accessible without re-login.
 	sharedClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	resp, err = upstreamB.Get(routeB, withSharedClient)
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusOK, resp.StatusCode,
-		"route with different audiences but same IdP should not require re-login")
-	io.ReadAll(resp.Body)
-	resp.Body.Close()
+	for _, dep := range []struct {
+		up    upstreams.HTTPUpstream
+		route testenv.Route
+	}{{upstreamB, routeB}, {upstreamB2, routeB2}} {
+		resp, err = dep.up.Get(dep.route, withSharedClient)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusOK, resp.StatusCode,
+			"dependent route should not require re-login")
+		io.ReadAll(resp.Body)
+		resp.Body.Close()
+	}
 
 	// Route C is outside depends_on, so the session must not carry over to it.
 	resp, err = upstreamC.Get(routeC, withSharedClient)

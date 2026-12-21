@@ -1,7 +1,14 @@
+import { randomUUID } from "crypto";
 import { test, expect } from "../../fixtures/test.js";
 import { expectLoginPage, login, recordKeycloakRequests } from "../../helpers/authn-flow.js";
 import { keycloakAdmin, updateKeycloakUser } from "../../helpers/keycloak.js";
-import { fetchJson, receivedByApp } from "../../helpers/upstream.js";
+import {
+  expectForbiddenByPomerium,
+  expectWithin,
+  fetchJson,
+  receivedByApp,
+  requestsSeenByApps,
+} from "../../helpers/upstream.js";
 import { testUsers } from "../../fixtures/users.js";
 import { urls } from "../../fixtures/test-data.js";
 
@@ -15,9 +22,13 @@ test("a session ends on time although it is in use and the cookie is kept", asyn
   const cookies = await page.context().cookies(urls.sessionHome);
   await page.context().addCookies(cookies.map((cookie) => ({ ...cookie, expires: -1 })));
 
-  await expect
-    .poll(async () => (await fetchJson(page)).status, { timeout: sessionLifetime + 10_000 })
-    .toBe(401);
+  await expectWithin(
+    async () => (await fetchJson(page)).status,
+    401,
+    sessionLifetime + 10_000,
+    "session did not expire on time",
+    signedInAt
+  );
   expect(Date.now() - signedInAt).toBeGreaterThan(sessionLifetime - 3_000);
 
   await login(page, testUsers.charlie, `${urls.sessionHome}/after-expiry`);
@@ -40,20 +51,36 @@ test("removal from one of two groups ends access in the same session", async ({
   signIn,
   request,
 }) => {
+  const id = randomUUID();
   const person = await newPerson(["/engineering", "/admins"]);
   const page = await signIn(person, urls.reports);
   const keycloakRequests = recordKeycloakRequests(page);
+  expect((await receivedByApp(page)).headers["x-pomerium-claim-department"]).toBe("engineering");
 
-  // The person stays in admins
   await updateKeycloakUser(request, person.id, { attributes: { department: ["research"] } });
   const groups = await keycloakAdmin(request, "GET", `/users/${person.id}/groups?search=engineering`);
-  const [{ id }] = await groups.json();
-  await keycloakAdmin(request, "DELETE", `/users/${person.id}/groups/${id}`);
+  const [{ id: groupID }] = await groups.json();
+  await keycloakAdmin(request, "DELETE", `/users/${person.id}/groups/${groupID}`);
+  const changedAt = Date.now();
 
-  await expect.poll(async () => (await fetchJson(page)).status, { timeout: 30_000 }).toBe(403);
-  await page.goto(`${urls.app}/open`);
-  expect((await receivedByApp(page)).headers["x-pomerium-claim-department"]).toBe("research");
+  await expectWithin(
+    async () => (await fetchJson(page)).status,
+    403,
+    30_000,
+    "reports still allowed after group removal",
+    changedAt
+  );
+  expectForbiddenByPomerium(await page.goto(`${urls.reports}/denied/${id}`));
+
+  expect((await page.goto(`${urls.finance}/still-allowed/${id}`))!.status()).toBe(200);
+  expect(await receivedByApp(page)).toMatchObject({
+    app: "finance",
+    path: `/still-allowed/${id}`,
+    headers: { "x-pomerium-claim-department": "research" },
+    identity: { verified: true, claims: { email: person.email, groups: ["admins"] } },
+  });
   expect(keycloakRequests).toEqual([]);
+  expect(await requestsSeenByApps(request, id)).toEqual([`GET finance/still-allowed/${id}`]);
 });
 
 test("access ends when the identity provider refuses a refresh, and returns after sign-in", async ({
@@ -61,15 +88,29 @@ test("access ends when the identity provider refuses a refresh, and returns afte
   signIn,
   request,
 }) => {
+  const id = randomUUID();
   const person = await newPerson();
-  const page = await signIn(person, urls.reports);
+  // /anonymous sets pass_identity_headers: false, so the route forwards no token or identity
+  const route = `${urls.reports}/anonymous`;
+  const page = await signIn(person, route);
 
   await updateKeycloakUser(request, person.id, { enabled: false });
-  await expect.poll(async () => (await fetchJson(page)).status, { timeout: 30_000 }).toBe(401);
-  await page.goto(urls.reports);
+  const disabledAt = Date.now();
+  await expectWithin(
+    async () => (await fetchJson(page)).status,
+    401,
+    30_000,
+    "session still active after IdP refusal",
+    disabledAt
+  );
+  await page.goto(`${route}/refused/${id}`);
   await expectLoginPage(page);
 
   await updateKeycloakUser(request, person.id, { enabled: true });
-  await login(page, person, urls.reports);
-  expect((await receivedByApp(page)).identity?.claims?.email).toBe(person.email);
+  await login(page, person, `${route}/recovered/${id}`);
+  expect(await receivedByApp(page)).toMatchObject({
+    app: "reports",
+    path: `/anonymous/recovered/${id}`,
+  });
+  expect(await requestsSeenByApps(request, id)).toEqual([`GET reports/anonymous/recovered/${id}`]);
 });

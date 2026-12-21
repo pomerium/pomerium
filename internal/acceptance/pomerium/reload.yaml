@@ -17,6 +17,10 @@ certificate_key_file: /certs/pomerium.key
 cookie_secret: dj5y7E03ULP9YebCgHNIXmxWnWfYlVXCgwbm9IEdysI=
 shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
 
+jwt_claims_headers:
+  X-Pomerium-Claim-Email: email
+  X-Pomerium-Claim-Groups: groups
+
 routes:
   - from: https://reload-team.localhost.pomerium.io:8444
     path: /revision
@@ -27,6 +31,7 @@ routes:
 
   - from: https://reload-team.localhost.pomerium.io:8444
     to: http://websocket-server:8080
+    pass_identity_headers: true
     policy:
       - allow:
           or:
@@ -34,4 +39,5 @@ routes:
 
   - from: https://reload-other.localhost.pomerium.io:8444
     to: http://websocket-server:8080
+    pass_identity_headers: true
     allow_any_authenticated_user: true

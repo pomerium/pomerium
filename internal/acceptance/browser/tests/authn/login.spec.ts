@@ -32,6 +32,9 @@ test("sign-ins started in two tabs each reach their own page", async ({ context 
   for (const [i, tab] of tabs.entries()) {
     await tab.goto(urls.reports + paths[i]);
     await expectLoginPage(tab);
+    const params = new URL(tab.url()).searchParams;
+    expect(params.get("code_challenge_method")).toBe("S256");
+    expect(params.get("code_challenge")).toHaveLength(43);
   }
 
   for (const [i, tab] of tabs.entries()) {
