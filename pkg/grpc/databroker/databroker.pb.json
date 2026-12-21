@@ -84,6 +84,114 @@
           ]
         },
         {
+          "name": "Change",
+          "longName": "Change",
+          "fullName": "databroker.Change",
+          "description": "A Change is a single change to the state of a databroker.",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": true,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "clear",
+              "description": "clear removes all records and options, resets the checkpoint and sets the\nserver version and latest record version.",
+              "label": "",
+              "type": "Versions",
+              "longType": "Versions",
+              "fullType": "databroker.Versions",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "change",
+              "defaultValue": ""
+            },
+            {
+              "name": "options",
+              "description": "options sets the options for a record type.",
+              "label": "",
+              "type": "TypedOptions",
+              "longType": "TypedOptions",
+              "fullType": "databroker.TypedOptions",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "change",
+              "defaultValue": ""
+            },
+            {
+              "name": "record",
+              "description": "record creates or updates a record, or deletes it if deleted_at is set.",
+              "label": "",
+              "type": "Record",
+              "longType": "Record",
+              "fullType": "databroker.Record",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "change",
+              "defaultValue": ""
+            },
+            {
+              "name": "checkpoint",
+              "description": "checkpoint sets the checkpoint.",
+              "label": "",
+              "type": "Checkpoint",
+              "longType": "Checkpoint",
+              "fullType": "databroker.Checkpoint",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "change",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "ChangeLogEntry",
+          "longName": "ChangeLogEntry",
+          "fullName": "databroker.ChangeLogEntry",
+          "description": "A ChangeLogEntry is a list of changes that are applied atomically.",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "id",
+              "description": "id uniquely identifies the entry. It is used by a writer to determine if an\nexisting entry is its own.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "created_at",
+              "description": "created_at is when the entry was created.",
+              "label": "",
+              "type": "Timestamp",
+              "longType": "google.protobuf.Timestamp",
+              "fullType": "google.protobuf.Timestamp",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "changes",
+              "description": "changes are the changes to apply, in order.",
+              "label": "repeated",
+              "type": "Change",
+              "longType": "Change",
+              "fullType": "databroker.Change",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
           "name": "Checkpoint",
           "longName": "Checkpoint",
           "fullName": "databroker.Checkpoint",
