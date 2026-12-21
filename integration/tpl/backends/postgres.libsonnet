@@ -25,19 +25,4 @@ function() {
         ],
       }),
   },
-  kubernetes: [
-    utils.KubernetesDeployment(name, {
-      image: image,
-      ports: [
-        { name: 'tcp', containerPort: 5432 },
-      ],
-      env: [
-        { name: k, value: env[k] }
-        for k in std.objectFields(env)
-      ],
-    }),
-    utils.KubernetesService(name, [
-      { name: 'tcp', port: 5432, targetPort: 'tcp' },
-    ]),
-  ],
 }

@@ -15,6 +15,11 @@ const http = require("http");
 const { createRemoteJWKSet, jwtVerify } = require("jose");
 const { WebSocketServer } = require("ws");
 
+const allowedCorsOrigins = [
+  "https://dashboard.localhost.pomerium.io:8443",
+  "https://routes.localhost.pomerium.io:8443",
+];
+
 const apps = [
   { name: "echo", port: 8080, audience: "app.localhost.pomerium.io" },
   { name: "reports", port: 9001, audience: "reports.localhost.pomerium.io" },
@@ -70,8 +75,9 @@ async function handle(app, req, res) {
 
   record(app, req);
   res.setHeader("X-Test-Location", "http://internal.example/report");
-  if (req.headers.origin) {
-    res.setHeader("Access-Control-Allow-Origin", req.headers.origin);
+  const corsOrigin = allowedCorsOrigins.find((origin) => origin === req.headers.origin);
+  if (corsOrigin) {
+    res.setHeader("Access-Control-Allow-Origin", corsOrigin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
     res.setHeader("Access-Control-Allow-Headers", "X-Custom-Header");
   }

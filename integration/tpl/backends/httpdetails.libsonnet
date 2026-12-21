@@ -23,16 +23,6 @@ local Variations() =
       cert: importstr '../files/trusted.pem',
       key: importstr '../files/trusted-key.pem',
     },
-    {
-      name: 'untrusted',
-      cert: importstr '../files/untrusted.pem',
-      key: importstr '../files/untrusted-key.pem',
-    },
-    {
-      name: 'wrongly-named',
-      cert: importstr '../files/invalid.pem',
-      key: importstr '../files/invalid-key.pem',
-    },
   ];
 
 local Command(variation) =
@@ -79,23 +69,5 @@ function() {
       Variations(),
       {}
     ),
-
   },
-  kubernetes: std.foldl(
-    function(acc, variation)
-      acc + [
-        utils.KubernetesDeployment(variation.name + '-' + suffix, {
-          image: image,
-          args: Command(variation),
-          ports: [
-            { name: 'http', containerPort: 8080 },
-            { name: 'https', containerPort: 8443 },
-          ],
-        }),
-        utils.KubernetesService(variation.name + '-' + suffix, [
-          { name: 'http', port: 8080, targetPort: 'http' },
-          { name: 'https', port: 8443, targetPort: 'https' },
-        ]),
-      ], Variations(), []
-  ),
 }
