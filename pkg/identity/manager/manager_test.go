@@ -2,7 +2,9 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -45,6 +49,60 @@ func (a *stubAuthenticator) UpdateUserInfo(ctx context.Context, tok *oauth2.Toke
 		return a.onUserInfo(ctx, tok, v)
 	}
 	return nil
+}
+
+type recordingDataBroker struct {
+	databroker.DataBrokerServiceClient
+
+	mu      sync.Mutex
+	puts    []*databroker.PutRequest
+	patches []*databroker.PatchRequest
+}
+
+func (r *recordingDataBroker) Put(ctx context.Context, in *databroker.PutRequest, opts ...grpc.CallOption) (*databroker.PutResponse, error) {
+	r.mu.Lock()
+	r.puts = append(r.puts, proto.CloneOf(in))
+	r.mu.Unlock()
+	return r.DataBrokerServiceClient.Put(ctx, in, opts...)
+}
+
+func (r *recordingDataBroker) Patch(ctx context.Context, in *databroker.PatchRequest, opts ...grpc.CallOption) (*databroker.PatchResponse, error) {
+	r.mu.Lock()
+	r.patches = append(r.patches, proto.CloneOf(in))
+	r.mu.Unlock()
+	return r.DataBrokerServiceClient.Patch(ctx, in, opts...)
+}
+
+func (r *recordingDataBroker) reset() {
+	r.mu.Lock()
+	r.puts, r.patches = nil, nil
+	r.mu.Unlock()
+}
+
+func (r *recordingDataBroker) writeCount() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.puts) + len(r.patches)
+}
+
+func (r *recordingDataBroker) recordWrites(typeURL string) (puts int, patchMasks [][]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, req := range r.puts {
+		for _, rec := range req.GetRecords() {
+			if rec.GetType() == typeURL {
+				puts++
+			}
+		}
+	}
+	for _, req := range r.patches {
+		for _, rec := range req.GetRecords() {
+			if rec.GetType() == typeURL {
+				patchMasks = append(patchMasks, req.GetFieldMask().GetPaths())
+			}
+		}
+	}
+	return puts, patchMasks
 }
 
 func newTestSession(now time.Time, sessionTTL, tokenTTL time.Duration) (*user.User, *session.Session) {
@@ -76,9 +134,9 @@ func seedManager(
 	s *session.Session,
 	auth identity.Authenticator,
 	extraOpts ...Option,
-) (*Manager, databroker.DataBrokerServiceClient, func()) {
+) (*Manager, *recordingDataBroker, func()) {
 	t.Helper()
-	db := seedSession(t, u, s)
+	db := &recordingDataBroker{DataBrokerServiceClient: seedSession(t, u, s)}
 	opts := append([]Option{
 		WithDataBrokerClient(db),
 		WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
@@ -98,12 +156,14 @@ func seedManager(
 func TestRefreshSession(t *testing.T) {
 	t.Run("session does not exist", func(t *testing.T) {
 		auth := &stubAuthenticator{}
+		db := &recordingDataBroker{DataBrokerServiceClient: dtestutil.NewTestDatabroker(t)}
 		mgr := New(analytics.New(),
-			WithDataBrokerClient(dtestutil.NewTestDatabroker(t)),
+			WithDataBrokerClient(db),
 			WithGetAuthenticator(func(context.Context, string) (identity.Authenticator, error) { return auth, nil }),
 		)
 		mgr.refreshSession(t.Context(), "session-1")
 		assert.Zero(t, auth.refreshCalls.Load())
+		assert.Zero(t, db.writeCount())
 	})
 	t.Run("no authenticator", func(t *testing.T) {
 		u, s := newTestSession(time.Now(), 24*time.Hour, time.Hour)
@@ -127,9 +187,7 @@ func TestRefreshSession(t *testing.T) {
 
 		mgr.refreshSession(t.Context(), s.Id)
 		assert.Zero(t, auth.refreshCalls.Load())
-		got, err := session.Get(t.Context(), db, s.Id)
-		require.NoError(t, err)
-		assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
+		assert.Zero(t, db.writeCount())
 	})
 	t.Run("missing token", func(t *testing.T) {
 		u, s := newTestSession(time.Now(), 24*time.Hour, time.Hour)
@@ -140,8 +198,7 @@ func TestRefreshSession(t *testing.T) {
 
 		mgr.refreshSession(t.Context(), s.Id)
 		assert.Zero(t, auth.refreshCalls.Load())
-		_, err := session.Get(t.Context(), db, s.Id)
-		require.NoError(t, err)
+		assert.Zero(t, db.writeCount())
 	})
 	t.Run("ok", func(t *testing.T) {
 		newExpiry := time.Now().Add(time.Hour).Truncate(time.Millisecond)
@@ -150,6 +207,9 @@ func TestRefreshSession(t *testing.T) {
 				return &oauth2.Token{
 					AccessToken: "new-access-token", RefreshToken: "new-refresh-token", Expiry: newExpiry,
 				}, nil
+			},
+			onUserInfo: func(_ context.Context, _ *oauth2.Token, v any) error {
+				return json.Unmarshal([]byte(`{"department":"research"}`), v)
 			},
 		}
 		u, s := newTestSession(time.Now(), 24*time.Hour, time.Minute)
@@ -162,16 +222,23 @@ func TestRefreshSession(t *testing.T) {
 		stored.ImpersonateSessionId = new("keep-impersonate")
 		_, err := session.Put(t.Context(), db, stored)
 		require.NoError(t, err)
+		db.reset()
 
 		mgr.refreshSession(t.Context(), s.Id)
+
+		sessPuts, sessMasks := db.recordWrites(grpcutil.GetTypeURL(new(session.Session)))
+		assert.Zero(t, sessPuts)
+		assert.Equal(t, [][]string{{"oauth_token", "id_token", "claims"}}, sessMasks)
+		userPuts, _ := db.recordWrites(grpcutil.GetTypeURL(new(user.User)))
+		assert.Equal(t, 1, userPuts)
 
 		got, err := session.Get(t.Context(), db, s.Id)
 		require.NoError(t, err)
 		assert.Equal(t, "new-access-token", got.GetOauthToken().GetAccessToken())
 		assert.Equal(t, "new-refresh-token", got.GetOauthToken().GetRefreshToken())
+		assert.True(t, newExpiry.Equal(got.GetOauthToken().GetExpiresAt().AsTime()), "want expiry %v, got %v", newExpiry, got.GetOauthToken().GetExpiresAt().AsTime())
 		assert.Equal(t, "keep-impersonate", got.GetImpersonateSessionId())
-		_, err = user.Get(t.Context(), db, u.Id)
-		require.NoError(t, err)
+		assert.Equal(t, []any{"research"}, got.GetClaims()["department"].AsSlice())
 	})
 	t.Run("definitive refusal deletes on first attempt", func(t *testing.T) {
 		auth := &stubAuthenticator{

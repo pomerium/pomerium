@@ -16,6 +16,7 @@ import (
 
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/identity/oauth"
 	"github.com/pomerium/pomerium/pkg/identity/oidc"
 	"github.com/pomerium/pomerium/pkg/storage"
@@ -135,8 +136,11 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			}
 			tc.call(ctx, mgr, s, u)
 
-			if tc.stallToken || tc.stallUI {
+			if tc.stallToken {
 				assert.Positive(t, stallCalls.Load())
+			}
+			if tc.stallUI {
+				assert.Equal(t, int32(1), stallCalls.Load())
 			}
 			got, err := session.Get(t.Context(), db, s.Id)
 			if tc.wantDelete {
@@ -144,6 +148,9 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			} else {
 				require.NoError(t, err, "temporary failure must keep session")
 				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
+				sessPuts, sessMasks := db.recordWrites(grpcutil.GetTypeURL(new(session.Session)))
+				assert.Zero(t, sessPuts, "temporary failure must not write session")
+				assert.Empty(t, sessMasks, "temporary failure must not patch session")
 			}
 		})
 	}
