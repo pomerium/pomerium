@@ -269,14 +269,8 @@ func setClusterInfo(ctx context.Context) {
 
 	if cluster := strings.TrimSpace(os.Getenv("POMERIUM_INTEGRATION_CLUSTER")); cluster != "" {
 		if deployment, flow, ok := strings.Cut(cluster, "-"); ok && deployment != "" && flow != "" {
-			ClusterType = deployment
-			AuthenticateFlow = flow
-			log.Info().
-				Str("idp", IDP).
-				Str("cluster-type", ClusterType).
-				Str("authenticate-flow", AuthenticateFlow).
-				Str("source", "POMERIUM_INTEGRATION_CLUSTER").
-				Send()
+			ClusterType, AuthenticateFlow = deployment, flow
+			log.Info().Str("idp", IDP).Str("cluster-type", ClusterType).Str("authenticate-flow", AuthenticateFlow).Send()
 			return
 		}
 		log.Warn().Str("POMERIUM_INTEGRATION_CLUSTER", cluster).Msg("ignoring invalid POMERIUM_INTEGRATION_CLUSTER, falling back to container inspection")
