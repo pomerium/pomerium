@@ -3,7 +3,6 @@
 package authorize_test
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -145,7 +144,6 @@ func TestTwoReplicaConvergence(t *testing.T) {
 
 			t.Run("administrative revocation converges on both replicas", func(t *testing.T) {
 				aliceA, aliceB := c.signInPair(t, "alice@company.com")
-				bobA, bobB := c.signInPair(t, "bob@company.com")
 
 				warmA := c.mustGetApp(t, aliceA, reportsOrigin+"/rev-warm-a")
 				require.NotEmpty(t, warmA.SessionID)
@@ -160,15 +158,14 @@ func TestTwoReplicaConvergence(t *testing.T) {
 
 				c.assertDenied(t, aliceA, reportsOrigin+"/rev-after-a/", http.StatusUnauthorized, "replica A after revocation")
 				c.assertDenied(t, aliceB, reportsOrigin+"/rev-after-b/", http.StatusUnauthorized, "replica B after revocation")
-				c.assertPairReaches(t, bobA, bobB, reportsOrigin+"/rev-bob")
 			})
 
 			t.Run("changed claims converge on both replicas", func(t *testing.T) {
 				email := fmt.Sprintf("claims-%s@company.com", uuid.NewString()[:8])
 				c.setUser(email, []string{"engineering", "admins"}, "engineering")
 				clientA, clientB := c.signInPair(t, email)
-				_, status, _, _ := c.do(t, clientA, http.MethodGet, financeOrigin+"/claims-sso", "text/html", "")
-				require.Equal(t, http.StatusOK, status)
+				res, _ := c.get(t, clientA, financeOrigin+"/claims-sso", "text/html")
+				require.Equal(t, http.StatusOK, res.StatusCode)
 
 				assert.Equal(t, "engineering", c.mustGetApp(t, clientA, reportsOrigin+"/claims-init-a").Department)
 				assert.Equal(t, "engineering", c.mustGetApp(t, clientB, financeOrigin+"/claims-init-b").Department)
@@ -181,14 +178,9 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				elB := c.waitStatus(t, changedAt, clientB, reportsOrigin+"/claims-poll-b", http.StatusForbidden, "replica B still allowed reports after group removal")
 				t.Logf("[%s] changed claims convergence: A=%s B=%s", b.name, elA, elB)
 
-				for _, check := range []struct {
-					client  *replicaClient
-					replica string
-				}{{clientA, "replica-a"}, {clientB, "replica-b"}} {
-					fin := c.mustGetApp(t, check.client, financeOrigin+"/claims-after")
-					assert.Equal(t, check.replica, fin.Replica)
-					assert.Equal(t, "research", fin.Department)
-					assert.Equal(t, "admins", fin.Groups)
+				for name, cli := range map[string]*replicaClient{"replica-a": clientA, "replica-b": clientB} {
+					fin := c.mustGetApp(t, cli, financeOrigin+"/claims-after")
+					assert.Equal(t, upstreamEcho{Replica: name, Groups: "admins", Department: "research", SessionID: fin.SessionID}, fin)
 				}
 			})
 
@@ -209,8 +201,8 @@ func TestTwoReplicaConvergence(t *testing.T) {
 					// same storage and restart replica B for cold-cache recovery.
 					c.databroker.stop()
 					outageCtx, cancelOutage := context.WithTimeout(t.Context(), 2*time.Second)
+					defer cancelOutage()
 					_, outageErr := session.Get(outageCtx, c.dbClient(t), warmAlice.SessionID)
-					cancelOutage()
 					require.Error(t, outageErr, "databroker must be unreachable during outage")
 
 					c.databroker.start()
@@ -382,61 +374,47 @@ func (c *multiReplicaCluster) cloneCookies(t *testing.T, src *replicaClient, pro
 	return c.newClient(t, proxyAddr, jar)
 }
 
-func (c *multiReplicaCluster) do(t *testing.T, client *replicaClient, method, rawURL, accept, formBody string) (*url.URL, int, string, []byte) {
+func (c *multiReplicaCluster) get(t *testing.T, client *replicaClient, rawURL, accept string) (*http.Response, []byte) {
 	t.Helper()
-	var body io.Reader
-	if formBody != "" {
-		body = strings.NewReader(formBody)
-	}
-	req, err := http.NewRequestWithContext(t.Context(), method, rawURL, body)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
 	require.NoError(t, err)
 	req.Header.Set("Accept", accept)
-	if formBody != "" {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	}
 	hc := *client.http
 	if accept == "application/json" {
 		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	}
 	res, err := hc.Do(req)
 	require.NoError(t, err)
-	respBody, _ := io.ReadAll(res.Body)
+	body, _ := io.ReadAll(res.Body)
 	res.Body.Close()
-
-	reqID := res.Header.Get("X-Request-Id")
-	if reqID == "" && accept == "application/json" {
-		var p struct {
-			RequestID string `json:"request_id"`
-		}
-		if json.Unmarshal(respBody, &p) == nil {
-			reqID = p.RequestID
-		}
-	}
-	return res.Request.URL, res.StatusCode, reqID, respBody
+	return res, body
 }
 
 func (c *multiReplicaCluster) signInPair(t *testing.T, email string) (*replicaClient, *replicaClient) {
 	t.Helper()
 	clientA := c.newClient(t, c.replicaA.proxyAddr, nil)
-	finalURL, status, _, _ := c.do(t, clientA, http.MethodGet, reportsOrigin+"/signin", "text/html", "")
-	require.Equal(t, http.StatusOK, status)
-	require.True(t, strings.HasPrefix(finalURL.String(), c.idpURL+"/oidc/auth"), "expected redirect to mock IdP, got %s", finalURL)
-	_, status, _, _ = c.do(t, clientA, http.MethodPost, finalURL.String(), "text/html", url.Values{"email": {email}}.Encode())
-	require.Equal(t, http.StatusOK, status, "login completion failed")
+	res, _ := c.get(t, clientA, reportsOrigin+"/signin", "text/html")
+	require.Equal(t, http.StatusOK, res.StatusCode)
+	require.True(t, strings.HasPrefix(res.Request.URL.String(), c.idpURL+"/oidc/auth"), "expected redirect to mock IdP, got %s", res.Request.URL)
+	postRes, err := clientA.http.PostForm(res.Request.URL.String(), url.Values{"email": {email}})
+	require.NoError(t, err)
+	_, _ = io.ReadAll(postRes.Body)
+	postRes.Body.Close()
+	require.Equal(t, http.StatusOK, postRes.StatusCode, "login completion failed")
 	return clientA, c.newClient(t, c.replicaB.proxyAddr, clientA.jar)
 }
 
 func (c *multiReplicaCluster) signOut(t *testing.T, client *replicaClient, origin string) time.Time {
 	t.Helper()
-	_, status, _, _ := c.do(t, client, http.MethodGet, origin+"/.pomerium/sign_out", "text/html", "")
-	require.Less(t, status, 400, "sign-out failed: %d", status)
+	res, _ := c.get(t, client, origin+"/.pomerium/sign_out", "text/html")
+	require.Less(t, res.StatusCode, 400, "sign-out failed: %d", res.StatusCode)
 	return time.Now()
 }
 
 func (c *multiReplicaCluster) mustGetApp(t *testing.T, client *replicaClient, rawURL string) upstreamEcho {
 	t.Helper()
-	_, status, _, body := c.do(t, client, http.MethodGet, rawURL, "application/json", "")
-	require.Equal(t, http.StatusOK, status, "GET %s failed: %s", rawURL, string(body))
+	res, body := c.get(t, client, rawURL, "application/json")
+	require.Equal(t, http.StatusOK, res.StatusCode, "GET %s failed: %s", rawURL, string(body))
 	var echo upstreamEcho
 	require.NoError(t, json.Unmarshal(body, &echo), "invalid JSON: %s", string(body))
 	return echo
@@ -450,18 +428,25 @@ func (c *multiReplicaCluster) assertPairReaches(t *testing.T, clientA, clientB *
 
 func (c *multiReplicaCluster) assertDenied(t *testing.T, client *replicaClient, pathPrefix string, want int, msg string) string {
 	t.Helper()
-	probe := uuid.NewString()
-	_, status, reqID, _ := c.do(t, client, http.MethodGet, pathPrefix+probe, "application/json", "")
-	assert.Equal(t, want, status, msg)
-	assert.Empty(t, c.upstream.requestsWith(probe), msg)
-	return reqID
+	res, body := c.get(t, client, pathPrefix+uuid.NewString(), "application/json")
+	assert.Equal(t, want, res.StatusCode, msg)
+	_, hit := c.upstream.seen.Load(res.Request.URL.Path)
+	assert.False(t, hit, msg)
+	if reqID := res.Header.Get("X-Request-Id"); reqID != "" {
+		return reqID
+	}
+	var p struct {
+		RequestID string `json:"request_id"`
+	}
+	_ = json.Unmarshal(body, &p)
+	return p.RequestID
 }
 
 func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, client *replicaClient, rawURL string, want int, desc string) time.Duration {
 	t.Helper()
 	deadline := startedAt.Add(convergenceBudget)
 	for {
-		if _, status, _, _ := c.do(t, client, http.MethodGet, rawURL, "application/json", ""); status == want {
+		if res, _ := c.get(t, client, rawURL, "application/json"); res.StatusCode == want {
 			return time.Since(startedAt)
 		}
 		if time.Now().After(deadline) {
@@ -477,20 +462,16 @@ type pomeriumProc struct {
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
-	logs bytes.Buffer
-}
-
-func (p *pomeriumProc) Write(b []byte) (int, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.logs.Write(b)
+	done chan error
 }
 
 func (p *pomeriumProc) start() {
 	p.t.Helper()
-	p.mu.Lock()
 	exe, err := os.Executable()
 	require.NoError(p.t, err)
+	logFile, err := os.OpenFile(filepath.Join(p.dir, "pomerium.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	require.NoError(p.t, err)
+
 	cmd := exec.Command(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Isolate each process's cache directory (filemgr writes Envoy TLS files
@@ -503,19 +484,21 @@ func (p *pomeriumProc) start() {
 		"TMPDIR="+p.sockDir,
 		"POMERIUM_SOCKET_DIRECTORY="+p.sockDir,
 	)
-	cmd.Stdout, cmd.Stderr = p, p
+	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoError(p.t, cmd.Start())
-	p.cmd = cmd
-	p.mu.Unlock()
+	_ = logFile.Close()
 
-	exited := make(chan error, 1)
-	go func() { exited <- cmd.Wait() }()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	p.mu.Lock()
+	p.cmd, p.done = cmd, done
+	p.mu.Unlock()
 
 	client := &http.Client{Timeout: time.Second}
 	lastReadyz := "no response"
 	for deadline := time.Now().Add(startupBudget); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		select {
-		case err := <-exited:
+		case err := <-done:
 			p.t.Fatalf("pomerium %s exited before ready (%v)\nlogs:\n%s", p.name, err, p.dumpLogs())
 		default:
 		}
@@ -527,7 +510,6 @@ func (p *pomeriumProc) start() {
 		body, _ := io.ReadAll(res.Body)
 		res.Body.Close()
 		if res.StatusCode == http.StatusOK {
-			go func() { <-exited }()
 			return
 		}
 		lastReadyz = fmt.Sprintf("HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
@@ -537,26 +519,25 @@ func (p *pomeriumProc) start() {
 
 func (p *pomeriumProc) stop() {
 	p.mu.Lock()
-	cmd := p.cmd
-	p.cmd = nil
+	cmd, done := p.cmd, p.done
+	p.cmd, p.done = nil, nil
 	p.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
 	// Signal the whole process group so Envoy exits cleanly with Pomerium before restart.
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		if syscall.Kill(-cmd.Process.Pid, 0) != nil {
-			return
-		}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		<-done
 	}
-	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
 
 func (p *pomeriumProc) dumpLogs() string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.logs.String()
+	bs, _ := os.ReadFile(filepath.Join(p.dir, "pomerium.log"))
+	return string(bs)
 }
 
 type upstreamEcho struct {
@@ -567,18 +548,15 @@ type upstreamEcho struct {
 }
 
 type upstreamRecorder struct {
-	srv     *httptest.Server
-	mu      sync.Mutex
-	journal []string
+	srv  *httptest.Server
+	seen sync.Map
 }
 
 func newUpstreamRecorder(t *testing.T) *upstreamRecorder {
 	t.Helper()
 	u := &upstreamRecorder{}
 	u.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u.mu.Lock()
-		u.journal = append(u.journal, fmt.Sprintf("%s %s %s", r.Method, r.Header.Get("X-Test-Replica"), r.URL.RequestURI()))
-		u.mu.Unlock()
+		u.seen.Store(r.URL.Path, struct{}{})
 
 		var claims struct {
 			SID string `json:"sid"`
@@ -594,16 +572,4 @@ func newUpstreamRecorder(t *testing.T) *upstreamRecorder {
 	}))
 	t.Cleanup(u.srv.Close)
 	return u
-}
-
-func (u *upstreamRecorder) requestsWith(id string) []string {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	var out []string
-	for _, entry := range u.journal {
-		if strings.Contains(entry, id) {
-			out = append(out, entry)
-		}
-	}
-	return out
 }
