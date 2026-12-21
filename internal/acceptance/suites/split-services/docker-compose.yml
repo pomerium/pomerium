@@ -1,0 +1,133 @@
+x-pomerium: &pomerium
+  image: ${POMERIUM_IMAGE:-pomerium-acceptance:local}
+  pull_policy: never
+  volumes:
+    - ./.certs:/certs:ro
+    - ./config.yaml:/pomerium/config.yaml:ro
+  healthcheck:
+    test: ["CMD", "/bin/pomerium", "health"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 10s
+
+services:
+  certs-init:
+    image: alpine:3.21
+    volumes:
+      - ./.certs:/certs
+      - ../../scripts:/scripts:ro
+    command: ["/bin/sh", "/scripts/gen-certs.sh"]
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pomerium
+      POSTGRES_PASSWORD: pomerium-test-password
+      POSTGRES_DB: pomerium
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pomerium -d pomerium"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.5.2
+    command:
+      - start-dev
+      - --import-realm
+      - --health-enabled=true
+      - --http-port=8080
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: keycloak.localhost.pomerium.io
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+    volumes:
+      - ../../keycloak:/opt/keycloak/data/import:ro
+    ports:
+      - "8080:8080"
+    networks:
+      default:
+        aliases:
+          - keycloak.localhost.pomerium.io
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; cat <&3 | grep -q '\"status\": \"UP\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  databroker:
+    <<: *pomerium
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVICES: databroker
+      DATABROKER_STORAGE_TYPE: postgres
+      DATABROKER_STORAGE_CONNECTION_STRING: postgres://pomerium:pomerium-test-password@postgres:5432/pomerium?sslmode=disable
+
+  authorize:
+    <<: *pomerium
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      databroker:
+        condition: service_healthy
+    environment:
+      SERVICES: authorize
+
+  authenticate:
+    <<: *pomerium
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      databroker:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      SERVICES: authenticate
+
+  proxy:
+    <<: *pomerium
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+      databroker:
+        condition: service_healthy
+      authorize:
+        condition: service_healthy
+      authenticate:
+        condition: service_healthy
+    environment:
+      SERVICES: proxy
+    ports:
+      - "8443:8443"
+    networks:
+      default:
+        aliases:
+          - authenticate.localhost.pomerium.io
+          - app.localhost.pomerium.io
+
+  upstream:
+    image: ${VERIFY_IMAGE:-pomerium/verify:sha-3af2c13@sha256:6d9dd40deae8d3ae7517485febf6fd4e7de2692e9dc1a2859c00e3426559af96}
+    environment:
+      JWKS_ENDPOINT: https://app.localhost.pomerium.io:8443/.well-known/pomerium/jwks.json
+      EXTRA_CA_CERTS: /certs/ca.crt
+    volumes:
+      - ./.certs:/certs:ro
+    depends_on:
+      certs-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8000/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
