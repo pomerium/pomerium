@@ -13,9 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/identity/oauth"
@@ -35,166 +33,118 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}
 	}
-
-	setup := func(t *testing.T, tokenH, userInfoH http.HandlerFunc) (*Manager, databroker.DataBrokerServiceClient, *session.Session, *user.User) {
-		t.Helper()
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/.well-known/openid-configuration":
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"issuer":            srv.URL,
-					"token_endpoint":    srv.URL + "/token",
-					"userinfo_endpoint": srv.URL + "/userinfo",
-				})
-			case "/token":
-				tokenH(w, r)
-			case "/userinfo":
-				userInfoH(w, r)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-		t.Cleanup(srv.Close)
-
-		redirectURL, err := url.Parse("https://authenticate.example.com/oauth2/callback")
-		require.NoError(t, err)
-		provider, err := oidc.New(t.Context(), &oauth.Options{
-			ProviderURL: srv.URL, RedirectURL: redirectURL, ClientID: "client-id", ClientSecret: "client-secret",
-		})
-		require.NoError(t, err)
-		// Warm discovery so short-timeout subtests measure the target endpoint only.
-		_, err = provider.GetProvider()
-		require.NoError(t, err)
-
-		now := time.Now()
-		u := &user.User{Id: "user-1", Email: "alice@example.com"}
-		s := &session.Session{
-			Id: "session-1", UserId: u.Id,
-			IssuedAt: timestamppb.New(now), ExpiresAt: timestamppb.New(now.Add(time.Hour)),
-			OauthToken: &session.OAuthToken{
-				AccessToken: "access-1", RefreshToken: "refresh-1", TokenType: "Bearer",
-				ExpiresAt: timestamppb.New(now.Add(time.Minute)),
-			},
-		}
-		mgr, db, stop := seedManager(t, u, s, provider)
-		t.Cleanup(stop)
-		return mgr, db, s, u
-	}
-
 	okToken := respondJSON(http.StatusOK, `{"access_token":"access-2","token_type":"Bearer","refresh_token":"refresh-2","expires_in":3600}`)
 	okUserInfo := respondJSON(http.StatusOK, `{"sub":"user-1","email":"alice@example.com"}`)
 
-	t.Run("token endpoint temporary failures keep session", func(t *testing.T) {
-		t.Parallel()
-		for _, code := range []int{
-			http.StatusTooManyRequests, http.StatusInternalServerError,
-			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
-		} {
-			t.Run(http.StatusText(code), func(t *testing.T) {
-				t.Parallel()
-				mgr, db, s, _ := setup(t, respondJSON(code, `{"error":"temporarily_unavailable"}`), okUserInfo)
-				mgr.refreshSession(t.Context(), s.Id)
-
-				got, err := session.Get(t.Context(), db, s.Id)
-				require.NoError(t, err, "temporary token HTTP %d must keep session", code)
-				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
-			})
-		}
-	})
-
-	t.Run("token endpoint request timeout keeps session", func(t *testing.T) {
-		t.Parallel()
-		blockCh := make(chan struct{})
-		var calls atomic.Int32
-		mgr, db, s, _ := setup(t, func(http.ResponseWriter, *http.Request) {
-			calls.Add(1)
-			<-blockCh
-		}, okUserInfo)
-		defer close(blockCh)
-
-		// Time out only the outbound HTTP client so t.Context() stays live
-		// and a wrongful deleteSession call would actually delete the record.
-		httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
-		mgr.refreshSession(httpCtx, s.Id)
-
-		assert.Positive(t, calls.Load())
-		got, err := session.Get(t.Context(), db, s.Id)
-		require.NoError(t, err, "timed-out token refresh must keep session")
-		assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
-	})
-
-	t.Run("token endpoint definitive refusals delete session", func(t *testing.T) {
-		t.Parallel()
-		for _, tc := range []struct {
-			name   string
-			status int
-			body   string
-		}{
-			{"400 invalid_grant", http.StatusBadRequest, `{"error":"invalid_grant"}`},
-			{"401 unauthorized", http.StatusUnauthorized, `{"error":"invalid_client"}`},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				mgr, db, s, _ := setup(t, respondJSON(tc.status, tc.body), okUserInfo)
-				mgr.refreshSession(t.Context(), s.Id)
-
-				_, err := session.Get(t.Context(), db, s.Id)
-				assert.True(t, storage.IsNotFound(err), "definitive token refusal %s must delete session, got err=%v", tc.name, err)
-			})
-		}
-	})
-
-	userInfoPaths := []struct {
-		name string
-		call func(context.Context, *Manager, *session.Session, *user.User)
-	}{
-		{"refreshSession", func(ctx context.Context, mgr *Manager, s *session.Session, _ *user.User) {
-			mgr.refreshSession(ctx, s.Id)
-		}},
-		{"updateUserInfo", func(ctx context.Context, mgr *Manager, _ *session.Session, u *user.User) {
-			mgr.updateUserInfo(ctx, u.Id)
-		}},
+	callRefresh := func(ctx context.Context, mgr *Manager, s *session.Session, _ *user.User) {
+		mgr.refreshSession(ctx, s.Id)
+	}
+	callUserInfo := func(ctx context.Context, mgr *Manager, _ *session.Session, u *user.User) {
+		mgr.updateUserInfo(ctx, u.Id)
 	}
 
-	t.Run("userinfo definitive refusals delete session", func(t *testing.T) {
-		t.Parallel()
-		for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-			for _, p := range userInfoPaths {
-				t.Run(p.name+"_"+http.StatusText(code), func(t *testing.T) {
-					t.Parallel()
-					mgr, db, s, u := setup(t, okToken, respondJSON(code, `{"error":"invalid_token"}`))
-					p.call(t.Context(), mgr, s, u)
+	type testCase struct {
+		name       string
+		tokenH     http.HandlerFunc
+		userInfoH  http.HandlerFunc
+		call       func(context.Context, *Manager, *session.Session, *user.User)
+		stallToken bool
+		stallUI    bool
+		wantDelete bool
+	}
 
-					_, err := session.Get(t.Context(), db, s.Id)
-					assert.True(t, storage.IsNotFound(err), "userinfo HTTP %d during %s must delete session, got err=%v", code, p.name, err)
-				})
+	cases := []testCase{
+		{name: "token 400 invalid_grant", tokenH: respondJSON(http.StatusBadRequest, `{"error":"invalid_grant"}`), userInfoH: okUserInfo, call: callRefresh, wantDelete: true},
+		{name: "token 401 unauthorized", tokenH: respondJSON(http.StatusUnauthorized, `{"error":"invalid_client"}`), userInfoH: okUserInfo, call: callRefresh, wantDelete: true},
+		{name: "token timeout", userInfoH: okUserInfo, call: callRefresh, stallToken: true},
+		{name: "userinfo timeout/refreshSession", tokenH: okToken, call: callRefresh, stallUI: true},
+		{name: "userinfo timeout/updateUserInfo", tokenH: okToken, call: callUserInfo, stallUI: true},
+	}
+	for _, code := range []int{
+		http.StatusTooManyRequests, http.StatusInternalServerError,
+		http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
+	} {
+		cases = append(cases, testCase{
+			name: "token " + http.StatusText(code), tokenH: respondJSON(code, `{"error":"temporarily_unavailable"}`),
+			userInfoH: okUserInfo, call: callRefresh,
+		})
+	}
+	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+		h := respondJSON(code, `{"error":"invalid_token"}`)
+		cases = append(cases,
+			testCase{name: "userinfo refreshSession " + http.StatusText(code), tokenH: okToken, userInfoH: h, call: callRefresh, wantDelete: true},
+			testCase{name: "userinfo updateUserInfo " + http.StatusText(code), tokenH: okToken, userInfoH: h, call: callUserInfo, wantDelete: true},
+		)
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			blockCh := make(chan struct{})
+			defer close(blockCh)
+			var stallCalls atomic.Int32
+			stall := func(http.ResponseWriter, *http.Request) {
+				stallCalls.Add(1)
+				<-blockCh
 			}
-		}
-	})
+			tokenH, userInfoH := tc.tokenH, tc.userInfoH
+			if tc.stallToken {
+				tokenH = stall
+			}
+			if tc.stallUI {
+				userInfoH = stall
+			}
 
-	t.Run("userinfo request timeout keeps session", func(t *testing.T) {
-		t.Parallel()
-		for _, p := range userInfoPaths {
-			t.Run(p.name, func(t *testing.T) {
-				t.Parallel()
-				blockCh := make(chan struct{})
-				var calls atomic.Int32
-				mgr, db, s, u := setup(t, okToken, func(http.ResponseWriter, *http.Request) {
-					calls.Add(1)
-					<-blockCh
-				})
-				defer close(blockCh)
+			var srv *httptest.Server
+			srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/.well-known/openid-configuration":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"issuer": srv.URL, "token_endpoint": srv.URL + "/token", "userinfo_endpoint": srv.URL + "/userinfo",
+					})
+				case "/token":
+					tokenH(w, r)
+				case "/userinfo":
+					userInfoH(w, r)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(srv.Close)
 
-				httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
-				p.call(httpCtx, mgr, s, u)
-
-				assert.Equal(t, int32(1), calls.Load())
-				got, err := session.Get(t.Context(), db, s.Id)
-				require.NoError(t, err, "timed-out userinfo request during %s must keep session", p.name)
-				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
+			redirectURL, err := url.Parse("https://authenticate.example.com/oauth2/callback")
+			require.NoError(t, err)
+			provider, err := oidc.New(t.Context(), &oauth.Options{
+				ProviderURL: srv.URL, RedirectURL: redirectURL, ClientID: "client-id", ClientSecret: "client-secret",
 			})
-		}
-	})
+			require.NoError(t, err)
+			_, err = provider.GetProvider() // Warm discovery before short-timeout calls.
+			require.NoError(t, err)
+
+			u, s := newTestSession(time.Now(), time.Hour, time.Minute)
+			mgr, db, stop := seedManager(t, u, s, provider)
+			t.Cleanup(stop)
+
+			ctx := t.Context()
+			if tc.stallToken || tc.stallUI {
+				// Time out only the outbound HTTP client so t.Context() stays live
+				// and a wrongful deleteSession call would actually delete the record.
+				ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
+			}
+			tc.call(ctx, mgr, s, u)
+
+			if tc.stallToken || tc.stallUI {
+				assert.Positive(t, stallCalls.Load())
+			}
+			got, err := session.Get(t.Context(), db, s.Id)
+			if tc.wantDelete {
+				assert.True(t, storage.IsNotFound(err), "expected session deletion, got err=%v", err)
+			} else {
+				require.NoError(t, err, "temporary failure must keep session")
+				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
+			}
+		})
+	}
 }

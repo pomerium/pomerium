@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
@@ -24,13 +23,7 @@ func TestManager_ExactSessionExpiryBoundary(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		t0 := time.Now()
-		u := &user.User{Id: "user-exp", Email: "alice@example.com"}
-		s := &session.Session{
-			Id: "sess-exp", UserId: u.Id,
-			IssuedAt: timestamppb.New(t0), ExpiresAt: timestamppb.New(t0.Add(10 * time.Minute)),
-			OauthToken: &session.OAuthToken{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: timestamppb.New(t0.Add(time.Hour))},
-		}
+		u, s := newTestSession(time.Now(), 10*time.Minute, time.Hour)
 		auth := &stubAuthenticator{
 			onRefresh: func(context.Context, *oauth2.Token, identity.State) (*oauth2.Token, error) {
 				return &oauth2.Token{AccessToken: "at-2", RefreshToken: "rt-2", Expiry: time.Now().Add(time.Hour)}, nil
@@ -67,15 +60,9 @@ func TestManager_LongLivedTokenUserInfoInterval(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		t0 := time.Now()
 		initialClaims := identity.Claims{"groups": []any{"engineering", "admins"}, "department": "engineering"}.Flatten()
-		u := &user.User{Id: "user-long", Email: "alice@example.com"}
+		u, s := newTestSession(time.Now(), 14*time.Hour, 2*time.Hour)
 		u.AddClaims(initialClaims)
-		s := &session.Session{
-			Id: "sess-long", UserId: u.Id,
-			IssuedAt: timestamppb.New(t0), ExpiresAt: timestamppb.New(t0.Add(14 * time.Hour)),
-			OauthToken: &session.OAuthToken{AccessToken: "long-lived-at", RefreshToken: "long-lived-rt", ExpiresAt: timestamppb.New(t0.Add(2 * time.Hour))},
-		}
 		s.AddClaims(initialClaims)
 		auth := &stubAuthenticator{
 			onUserInfo: func(_ context.Context, _ *oauth2.Token, v any) error {

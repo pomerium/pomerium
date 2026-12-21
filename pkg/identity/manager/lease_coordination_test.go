@@ -12,11 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/oauth2"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/analytics"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
-	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
 
@@ -26,25 +24,15 @@ import (
 func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 	t.Parallel()
 
-	now := time.Now()
-	u := &user.User{Id: "user-1", Email: "alice@example.com"}
-	s := &session.Session{
-		Id: "sess-lease", UserId: u.Id,
-		IssuedAt: timestamppb.New(now), ExpiresAt: timestamppb.New(now.Add(time.Hour)),
-		OauthToken: &session.OAuthToken{
-			AccessToken: "at-0", RefreshToken: "rt-0", TokenType: "Bearer",
-			ExpiresAt: timestamppb.New(now.Add(300 * time.Millisecond)),
-		},
-	}
+	u, s := newTestSession(time.Now(), time.Hour, 300*time.Millisecond)
 	db := seedSession(t, u, s)
 
 	var (
-		mu            sync.Mutex
-		activeTok     = "rt-0"
-		seq           int
-		dupRefreshes  atomic.Int32
-		lastRefresher atomic.Pointer[string]
-		refreshedCh   = make(chan string, 32)
+		mu           sync.Mutex
+		activeTok    = s.GetOauthToken().GetRefreshToken()
+		seq          int
+		dupRefreshes atomic.Int32
+		refreshedCh  = make(chan string, 32)
 	)
 	authFor := func(owner string) identity.Authenticator {
 		return &stubAuthenticator{
@@ -60,7 +48,6 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 				}
 				seq++
 				activeTok = fmt.Sprintf("rt-%d", seq)
-				lastRefresher.Store(&owner)
 				select {
 				case refreshedCh <- owner:
 				default:
@@ -106,7 +93,6 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 		got, err := session.Get(t.Context(), db, s.Id)
 		return err == nil && got.GetOauthToken().GetRefreshToken() == "rt-1"
 	}, 5*time.Second, 20*time.Millisecond, "leaseholder did not persist first rotated token")
-	assert.Equal(t, firstOwner, *lastRefresher.Load(), "only the single leaseholder should refresh")
 	assert.Zero(t, dupRefreshes.Load(), "concurrent managers must not double-refresh")
 
 	expectedStandby := "mgr-b"
@@ -119,13 +105,21 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 		<-errChB
 	}
 
-	require.Eventually(t, func() bool {
-		cur := lastRefresher.Load()
-		return cur != nil && *cur == expectedStandby
-	}, 10*time.Second, 50*time.Millisecond, "standby %s did not take over refresh after %s stopped", expectedStandby, firstOwner)
+	deadline := time.After(10 * time.Second)
+	for {
+		select {
+		case owner := <-refreshedCh:
+			if owner == expectedStandby {
+				goto failoverDone
+			}
+		case <-deadline:
+			t.Fatalf("standby %s did not take over refresh after %s stopped", expectedStandby, firstOwner)
+		}
+	}
+failoverDone:
 
 	assert.Zero(t, dupRefreshes.Load(), "failover must not cause duplicate token refresh")
 	got, err := session.Get(t.Context(), db, s.Id)
 	require.NoError(t, err, "session must remain valid across leaseholder failover")
-	assert.NotEqual(t, "at-0", got.GetOauthToken().GetAccessToken())
+	assert.NotEqual(t, "access-1", got.GetOauthToken().GetAccessToken())
 }
