@@ -1,17 +1,26 @@
 package authenticateflow_test
 
 import (
+	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -25,6 +34,8 @@ import (
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
+	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	"github.com/pomerium/pomerium/pkg/nullable"
 )
 
 func newHTTPUpstream(
@@ -107,8 +118,12 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	resp.Body.Close()
 }
 
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
 // TestRouteSessions verifies session isolation under stateless vs stateful
-// authenticate flows and checks the authenticate-domain cookie inventory.
+// authenticate flows, authenticate-domain cookie inventory, and HTTP/3 sign-in.
 func TestRouteSessions(t *testing.T) {
 	sessionCookieJTI := func(t *testing.T, jar http.CookieJar, rawURL string) string {
 		t.Helper()
@@ -126,16 +141,32 @@ func TestRouteSessions(t *testing.T) {
 		return ""
 	}
 
-	for _, flow := range []string{"stateful", "stateless"} {
-		t.Run(flow, func(t *testing.T) {
-			t.Setenv("DEBUG_FORCE_AUTHENTICATE_FLOW", flow)
+	for _, tc := range []struct {
+		name  string
+		flow  string
+		http3 bool
+	}{
+		{"stateful", "stateful", false},
+		{"stateless", "stateless", false},
+		{"stateful_http3", "stateful", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.http3 && runtime.GOMAXPROCS(0) < 2 {
+				t.Skip("HTTP/3 requires GOMAXPROCS > 1 for QUIC workers")
+			}
+			t.Setenv("DEBUG_FORCE_AUTHENTICATE_FLOW", tc.flow)
 			env := testenv.New(t)
-			if flow == "stateless" {
+			if tc.flow == "stateless" {
 				// Stateless flow fetches HPKE public key via otelhttp using the
 				// global tracer provider; avoid testenv's panicTracer.
 				prev := otel.GetTracerProvider()
 				otel.SetTracerProvider(noop.NewTracerProvider())
 				t.Cleanup(func() { otel.SetTracerProvider(prev) })
+			}
+			if tc.http3 {
+				env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
+					cfg.Options.CodecType = nullable.From(configpb.CodecType_CODEC_TYPE_HTTP3)
+				}))
 			}
 			env.Add(scenarios.NewIDP([]*scenarios.User{{Email: "user1@dogs.test"}}))
 
@@ -147,15 +178,45 @@ func TestRouteSessions(t *testing.T) {
 			cj, err := cookiejar.New(nil)
 			require.NoError(t, err)
 			shared := http.Client{Jar: cj}
+			var h3rt *http3.Transport
+			if tc.http3 {
+				proxyPort := strconv.Itoa(env.Ports().ProxyHTTP.Value())
+				proxyUDP, err := net.ResolveUDPAddr("udp", net.JoinHostPort(env.Host(), proxyPort))
+				require.NoError(t, err)
+				h3rt = &http3.Transport{
+					TLSClientConfig: &tls.Config{RootCAs: env.ServerCAs(), NextProtos: []string{http3.NextProtoH3}},
+					QUICConfig:      &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 10 * time.Second},
+					Dial: func(ctx context.Context, _ string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+						udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+						if err != nil {
+							return nil, err
+						}
+						return quic.Dial(ctx, udpConn, proxyUDP, tlsCfg, cfg)
+					},
+				}
+				t.Cleanup(func() { _ = h3rt.Close() })
+			}
 			hook := upstreams.ClientHook(func(c *http.Client) *http.Client {
-				shared.Transport = c.Transport
+				if h3rt != nil {
+					proxyPort := strconv.Itoa(env.Ports().ProxyHTTP.Value())
+					shared.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+						if r.URL.Port() == proxyPort {
+							return h3rt.RoundTrip(r)
+						}
+						return c.Transport.RoundTrip(r)
+					})
+				} else {
+					shared.Transport = c.Transport
+				}
 				return &shared
 			})
 
 			resp, err := up1.Get(route1, hook, upstreams.AuthenticateAs("user1@dogs.test"))
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			_, _ = io.ReadAll(resp.Body)
+			if tc.http3 {
+				assert.Equal(t, "HTTP/3.0", resp.Proto)
+			}
 			resp.Body.Close()
 
 			// Visiting a second route reuses the authenticate session without
@@ -163,12 +224,14 @@ func TestRouteSessions(t *testing.T) {
 			resp, err = up2.Get(route2, hook)
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, resp.StatusCode)
-			_, _ = io.ReadAll(resp.Body)
+			if tc.http3 {
+				assert.Equal(t, "HTTP/3.0", resp.Proto)
+			}
 			resp.Body.Close()
 
 			jti1 := sessionCookieJTI(t, cj, route1.URL().Value())
 			jti2 := sessionCookieJTI(t, cj, route2.URL().Value())
-			if flow == "stateless" {
+			if tc.flow == "stateless" {
 				assert.NotEqual(t, jti1, jti2, "stateless flow must issue distinct session IDs per route")
 			} else {
 				assert.Equal(t, jti1, jti2, "stateful flow must share one session ID across routes")
@@ -203,9 +266,9 @@ func TestProgrammaticAPILogin(t *testing.T) {
 	env.Start()
 	snippets.WaitStartupComplete(env)
 
+	authURL, err := url.Parse(env.AuthenticateURL().Value())
+	require.NoError(t, err)
 	routeURL := route.URL().Value() + "/by-domain"
-	callbackSrv := httptest.NewServer(http.RedirectHandler(routeURL, http.StatusFound))
-	t.Cleanup(callbackSrv.Close)
 
 	for _, tc := range []struct {
 		email      string
@@ -215,6 +278,18 @@ func TestProgrammaticAPILogin(t *testing.T) {
 		{"user1@cats.test", http.StatusForbidden},
 	} {
 		t.Run(tc.email, func(t *testing.T) {
+			var receivedJWT atomic.Value
+			callbackSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tok := r.URL.Query().Get(urlutil.QueryPomeriumJWT)
+				if tok == "" {
+					http.Error(w, "missing pomerium_jwt", http.StatusBadRequest)
+					return
+				}
+				receivedJWT.Store(tok)
+				http.Redirect(w, r, routeURL, http.StatusFound)
+			}))
+			defer callbackSrv.Close()
+
 			cj, err := cookiejar.New(nil)
 			require.NoError(t, err)
 			var capturedTransport http.RoundTripper
@@ -234,13 +309,18 @@ func TestProgrammaticAPILogin(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, res.StatusCode, "api login endpoint failed: %s", string(body))
 
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, strings.TrimSpace(string(body)), nil)
+			loginURL, err := url.Parse(strings.TrimSpace(string(body)))
+			require.NoError(t, err)
+			require.Equal(t, authURL.Hostname(), loginURL.Hostname(), "programmatic login must return authenticate sign-in URL")
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, loginURL.String(), nil)
 			require.NoError(t, err)
 			req.Header.Set("Accept", "text/html")
 			client := &http.Client{Transport: capturedTransport, Jar: cj}
 			finalRes, err := upstreams.AuthenticateFlow(t.Context(), client, req, tc.email, false)
 			require.NoError(t, err)
 			finalRes.Body.Close()
+			assert.NotEmpty(t, receivedJWT.Load(), "programmatic callback must receive pomerium_jwt")
 			assert.Equal(t, tc.wantStatus, finalRes.StatusCode)
 		})
 	}

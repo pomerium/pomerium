@@ -243,7 +243,7 @@ type multiReplicaCluster struct {
 func newMultiReplicaCluster(t *testing.T, storageType, storageDSN string) *multiReplicaCluster {
 	t.Helper()
 
-	certDir := filepath.Join(testutil.ModRoot(), "integration", "tpl", "files")
+	certDir := filepath.Join(testutil.ModRoot(), "internal", "testenv", "certs")
 	caBytes, err := os.ReadFile(filepath.Join(certDir, "ca.pem"))
 	require.NoError(t, err)
 	caPool := x509.NewCertPool()
@@ -474,6 +474,7 @@ func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, clie
 type pomeriumProc struct {
 	t                                                            *testing.T
 	name, dir, sockDir, cfgPath, proxyAddr, grpcAddr, healthAddr string
+	extraEnv                                                     []string
 
 	mu   sync.Mutex
 	cmd  *exec.Cmd
@@ -503,6 +504,7 @@ func (p *pomeriumProc) start() {
 		"TMPDIR="+p.sockDir,
 		"POMERIUM_SOCKET_DIRECTORY="+p.sockDir,
 	)
+	cmd.Env = append(cmd.Env, p.extraEnv...)
 	cmd.Stdout, cmd.Stderr = p, p
 	require.NoError(p.t, cmd.Start())
 	p.cmd = cmd
@@ -606,4 +608,122 @@ func (u *upstreamRecorder) requestsWith(id string) []string {
 		}
 	}
 	return out
+}
+
+// TestSplitServicesStateless runs databroker, authorize, authenticate, and
+// proxy as four separate OS processes communicating over TLS gRPC in stateless
+// authenticate flow, proving an end-to-end sign-in crosses all four services
+// and issues distinct per-route sessions.
+func TestSplitServicesStateless(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping split-service integration test in short mode")
+	}
+
+	certDir := filepath.Join(testutil.ModRoot(), "internal", "testenv", "certs")
+	caBytes, err := os.ReadFile(filepath.Join(certDir, "ca.pem"))
+	require.NoError(t, err)
+	caPool := x509.NewCertPool()
+	require.True(t, caPool.AppendCertsFromPEM(caBytes))
+
+	idp := mockidp.New(mockidp.Config{})
+	c := &multiReplicaCluster{
+		caPool: caPool, sharedKey: cryptutil.NewKey(), idp: idp, idpURL: idp.Start(t),
+		upstream: newUpstreamRecorder(t),
+	}
+	c.setUser("alice@company.com", []string{"engineering"}, "engineering")
+
+	tmpDir := t.TempDir()
+	sharedKeyB64 := base64.StdEncoding.EncodeToString(c.sharedKey)
+	cookieKeyB64 := cryptutil.NewBase64Key()
+
+	allocPorts := func() []string {
+		ports, err := netutil.AllocatePorts(4)
+		require.NoError(t, err)
+		return ports
+	}
+	dbPorts, authzPorts, authnPorts, proxyPorts := allocPorts(), allocPorts(), allocPorts(), allocPorts()
+	dbURL := "https://databroker.localhost.pomerium.io:" + dbPorts[1]
+	authzURL := "https://authorize.localhost.pomerium.io:" + authzPorts[1]
+	authnURL := "https://authenticate.localhost.pomerium.io:" + authnPorts[0]
+	routes := []map[string]any{
+		{
+			"from": "https://authenticate.localhost.pomerium.io", "to": authnURL,
+			"allow_public_unauthenticated_access": true,
+		},
+		{
+			"from": reportsOrigin, "to": c.upstream.srv.URL,
+			"allow_any_authenticated_user": true, "pass_identity_headers": true,
+			"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
+		},
+		{
+			"from": financeOrigin, "to": c.upstream.srv.URL,
+			"allow_any_authenticated_user": true, "pass_identity_headers": true,
+			"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
+		},
+	}
+
+	startSvc := func(name string, ports []string) *pomeriumProc {
+		dir := filepath.Join(tmpDir, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		sockDir, err := os.MkdirTemp("/tmp", "pmr-") //nolint:usetesting // t.TempDir exceeds macOS sockaddr_un path limit
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+		cfg := map[string]any{
+			"services": name, "address": "127.0.0.1:" + ports[0],
+			"grpc_address": "127.0.0.1:" + ports[1], "grpc_insecure": false,
+			"envoy_admin_address": "127.0.0.1:" + ports[2], "health_check_addr": "127.0.0.1:" + ports[3],
+			"autocert": false, "log_level": "info", "proxy_log_level": "warn",
+			"certificate_file": filepath.Join(certDir, "trusted.pem"), "certificate_key_file": filepath.Join(certDir, "trusted-key.pem"),
+			"certificate_authority_file": filepath.Join(certDir, "ca.pem"),
+			"shared_secret":              sharedKeyB64, "cookie_secret": cookieKeyB64,
+			"databroker_storage_type":           config.StorageInMemoryName,
+			"authenticate_service_url":          "https://authenticate.localhost.pomerium.io",
+			"authenticate_internal_service_url": authnURL,
+			"authorize_service_url":             authzURL,
+			"databroker_service_url":            dbURL,
+			"idp_provider":                      "oidc", "idp_provider_url": c.idpURL,
+			"idp_client_id": "test-client", "idp_client_secret": "test-secret",
+			"idp_scopes": []string{"openid", "profile", "email", "groups"},
+			"routes":     routes,
+		}
+		cfgPath := filepath.Join(dir, "config.yaml")
+		bs, err := yaml.Marshal(cfg)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(cfgPath, bs, 0o600))
+
+		p := &pomeriumProc{
+			t: t, name: name, dir: dir, sockDir: sockDir, cfgPath: cfgPath,
+			proxyAddr: "127.0.0.1:" + ports[0], grpcAddr: "127.0.0.1:" + ports[1], healthAddr: "127.0.0.1:" + ports[3],
+			extraEnv: []string{"DEBUG_FORCE_AUTHENTICATE_FLOW=stateless"},
+		}
+		t.Cleanup(p.stop)
+		p.start()
+		return p
+	}
+
+	_ = startSvc("databroker", dbPorts)
+	authz := startSvc("authorize", authzPorts)
+	authn := startSvc("authenticate", authnPorts)
+	proxy := startSvc("proxy", proxyPorts)
+
+	client := c.newClient(t, proxy.proxyAddr, nil)
+	finalURL, status, _, body := c.do(t, client, http.MethodGet, reportsOrigin+"/split-a", "text/html", "")
+	require.Equal(t, http.StatusOK, status, "body=%s\nauthn logs:\n%s\nauthz logs:\n%s", string(body), authn.dumpLogs(), authz.dumpLogs())
+	require.True(t, strings.HasPrefix(finalURL.String(), c.idpURL+"/oidc/auth"), "expected redirect to mock IdP, got %s", finalURL)
+	_, status, _, _ = c.do(t, client, http.MethodPost, finalURL.String(), "text/html", url.Values{"email": {"alice@company.com"}}.Encode())
+	require.Equal(t, http.StatusOK, status)
+
+	repA := c.mustGetApp(t, client, reportsOrigin+"/split-a-verify")
+	assert.Equal(t, "split-proxy", repA.Replica)
+	require.NotEmpty(t, repA.SessionID)
+
+	// Visiting a second route crosses proxy -> authorize -> authenticate -> proxy
+	// in stateless mode and issues a distinct per-route session ID.
+	_, status, _, _ = c.do(t, client, http.MethodGet, financeOrigin+"/split-b", "text/html", "")
+	require.Equal(t, http.StatusOK, status)
+	repB := c.mustGetApp(t, client, financeOrigin+"/split-b-verify")
+	assert.Equal(t, "split-proxy", repB.Replica)
+	require.NotEmpty(t, repB.SessionID)
+	assert.NotEqual(t, repA.SessionID, repB.SessionID, "stateless split-service flow must issue distinct per-route session IDs")
 }

@@ -284,7 +284,9 @@ func TestProxyIntegration(t *testing.T) {
 	})
 
 	t.Run("upstream via IP address", func(t *testing.T) {
-		res, err := echoUp.Get(ipRoute)
+		reqCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		res, err := echoUp.Get(ipRoute, upstreams.Context(reqCtx))
 		require.NoError(t, err)
 		body, err := io.ReadAll(res.Body)
 		res.Body.Close()
