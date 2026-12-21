@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/oauth2"
@@ -23,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/protoutil"
+	"github.com/pomerium/pomerium/pkg/storage"
 )
 
 type stubAuthenticator struct {
@@ -188,5 +190,21 @@ func TestRefreshSession(t *testing.T) {
 		mgr.onUpdateUser(t.Context(), u)
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
+	})
+	t.Run("definitive refusal deletes on first attempt", func(t *testing.T) {
+		auth := &stubAuthenticator{
+			onRefresh: func(context.Context, *oauth2.Token, identity.State) (*oauth2.Token, error) {
+				return nil, errors.New("invalid_grant")
+			},
+		}
+		sess := validSession()
+		mgr, db, stop := seedManager(t, &user.User{Id: sess.UserId}, sess, auth)
+		defer stop()
+
+		mgr.refreshSession(t.Context(), sess.Id)
+
+		assert.Equal(t, int32(1), auth.refreshCalls.Load())
+		_, err := session.Get(t.Context(), db, sess.Id)
+		assert.True(t, storage.IsNotFound(err), "definitive refusal must delete session, got err=%v", err)
 	})
 }
