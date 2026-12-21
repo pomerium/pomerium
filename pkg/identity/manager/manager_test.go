@@ -3,9 +3,11 @@ package manager
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/proto"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/pomerium/pomerium/internal/analytics"
 	"github.com/pomerium/pomerium/internal/testutil/matchers"
+	dtestutil "github.com/pomerium/pomerium/pkg/databrokerutil/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker/mock_databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -22,18 +25,64 @@ import (
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
-type mockAuthenticator struct {
+type stubAuthenticator struct {
 	identity.Authenticator
 
-	refreshResult *oauth2.Token
+	refreshCalls  atomic.Int32
+	userInfoCalls atomic.Int32
+	onRefresh     func(context.Context, *oauth2.Token, identity.State) (*oauth2.Token, error)
+	onUserInfo    func(context.Context, *oauth2.Token, any) error
 }
 
-func (mock *mockAuthenticator) Refresh(_ context.Context, _ *oauth2.Token, _ identity.State) (*oauth2.Token, error) {
-	return mock.refreshResult, nil
+func (a *stubAuthenticator) Refresh(ctx context.Context, tok *oauth2.Token, state identity.State) (*oauth2.Token, error) {
+	a.refreshCalls.Add(1)
+	if a.onRefresh != nil {
+		return a.onRefresh(ctx, tok, state)
+	}
+	return tok, nil
 }
 
-func (mock *mockAuthenticator) UpdateUserInfo(_ context.Context, _ *oauth2.Token, _ any) error {
+func (a *stubAuthenticator) UpdateUserInfo(ctx context.Context, tok *oauth2.Token, v any) error {
+	a.userInfoCalls.Add(1)
+	if a.onUserInfo != nil {
+		return a.onUserInfo(ctx, tok, v)
+	}
 	return nil
+}
+
+func seedSession(t *testing.T, u *user.User, s *session.Session) databroker.DataBrokerServiceClient {
+	t.Helper()
+	db := dtestutil.NewTestDatabroker(t)
+	_, err := databroker.Put(t.Context(), db, u)
+	require.NoError(t, err)
+	_, err = session.Put(t.Context(), db, s)
+	require.NoError(t, err)
+	return db
+}
+
+func seedManager(
+	t *testing.T,
+	u *user.User,
+	s *session.Session,
+	auth identity.Authenticator,
+	extraOpts ...Option,
+) (*Manager, databroker.DataBrokerServiceClient, func()) {
+	t.Helper()
+	db := seedSession(t, u, s)
+	opts := append([]Option{
+		WithDataBrokerClient(db),
+		WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
+			return auth, nil
+		}),
+	}, extraOpts...)
+	mgr := New(analytics.New(), opts...)
+	mgr.onUpdateUser(t.Context(), u)
+	mgr.onUpdateSession(t.Context(), s)
+	stop := func() {
+		mgr.onDeleteAllSessions(context.Background())
+		mgr.onDeleteAllUsers(context.Background())
+	}
+	return mgr, db, stop
 }
 
 func TestRefreshSession(t *testing.T) {
@@ -70,19 +119,28 @@ func TestRefreshSession(t *testing.T) {
 	t.Run("no authenticator", func(t *testing.T) {
 		mgr, client := newMgr(t, nil, errors.New("no authenticator"))
 		sess := validSession()
-		expectSessionDelete(client, sess)
+		record := &databroker.Record{
+			Type: "type.googleapis.com/session.Session",
+			Id:   sess.Id,
+			Data: protoutil.NewAny(sess),
+		}
+		client.EXPECT().Get(gomock.Any(), matchers.ProtoEq(&databroker.GetRequest{
+			Type: record.Type,
+			Id:   sess.Id,
+		})).Return(&databroker.GetResponse{Record: record}, nil)
+		client.EXPECT().Put(gomock.Any(), mock_databroker.DeleteRequestFor(record))
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
 	})
 	t.Run("refresh disabled", func(t *testing.T) {
-		mgr, _ := newMgr(t, &mockAuthenticator{}, nil)
+		mgr, _ := newMgr(t, &stubAuthenticator{}, nil)
 		sess := validSession()
 		sess.RefreshDisabled = true
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
 	})
 	t.Run("missing token", func(t *testing.T) {
-		mgr, _ := newMgr(t, &mockAuthenticator{}, nil)
+		mgr, _ := newMgr(t, &stubAuthenticator{}, nil)
 		sess := validSession()
 		sess.OauthToken = nil
 		mgr.onUpdateSession(t.Context(), sess)
@@ -94,7 +152,12 @@ func TestRefreshSession(t *testing.T) {
 			RefreshToken: "new-refresh-token",
 			Expiry:       time.Now().Add(time.Hour),
 		}
-		mgr, client := newMgr(t, &mockAuthenticator{refreshResult: newToken}, nil)
+		auth := &stubAuthenticator{
+			onRefresh: func(context.Context, *oauth2.Token, identity.State) (*oauth2.Token, error) {
+				return newToken, nil
+			},
+		}
+		mgr, client := newMgr(t, auth, nil)
 
 		sess := validSession()
 		updated := proto.CloneOf(sess)
@@ -126,17 +189,4 @@ func TestRefreshSession(t *testing.T) {
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
 	})
-}
-
-func expectSessionDelete(client *mock_databroker.MockDataBrokerServiceClient, s *session.Session) {
-	record := &databroker.Record{
-		Type: "type.googleapis.com/session.Session",
-		Id:   s.Id,
-		Data: protoutil.NewAny(s),
-	}
-	client.EXPECT().Get(gomock.Any(), matchers.ProtoEq(&databroker.GetRequest{
-		Type: "type.googleapis.com/session.Session",
-		Id:   s.Id,
-	})).Return(&databroker.GetResponse{Record: record}, nil)
-	client.EXPECT().Put(gomock.Any(), mock_databroker.DeleteRequestFor(record))
 }

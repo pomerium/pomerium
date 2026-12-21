@@ -15,12 +15,9 @@ import (
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/pomerium/pomerium/internal/analytics"
-	dtestutil "github.com/pomerium/pomerium/pkg/databrokerutil/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
-	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/identity/oauth"
 	"github.com/pomerium/pomerium/pkg/identity/oidc"
 	"github.com/pomerium/pomerium/pkg/storage"
@@ -39,12 +36,8 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		}
 	}
 
-	setup := func(
-		t *testing.T,
-		tokenHandler, userInfoHandler http.HandlerFunc,
-	) (*Manager, databroker.DataBrokerServiceClient, *session.Session, *user.User) {
+	setup := func(t *testing.T, tokenH, userInfoH http.HandlerFunc) (*Manager, databroker.DataBrokerServiceClient, *session.Session, *user.User) {
 		t.Helper()
-
 		var srv *httptest.Server
 		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -56,9 +49,9 @@ func TestRefreshHTTPClassification(t *testing.T) {
 					"userinfo_endpoint": srv.URL + "/userinfo",
 				})
 			case "/token":
-				tokenHandler(w, r)
+				tokenH(w, r)
 			case "/userinfo":
-				userInfoHandler(w, r)
+				userInfoH(w, r)
 			default:
 				http.NotFound(w, r)
 			}
@@ -68,49 +61,25 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		redirectURL, err := url.Parse("https://authenticate.example.com/oauth2/callback")
 		require.NoError(t, err)
 		provider, err := oidc.New(t.Context(), &oauth.Options{
-			ProviderURL:  srv.URL,
-			RedirectURL:  redirectURL,
-			ClientID:     "client-id",
-			ClientSecret: "client-secret",
+			ProviderURL: srv.URL, RedirectURL: redirectURL, ClientID: "client-id", ClientSecret: "client-secret",
 		})
 		require.NoError(t, err)
 		// Warm discovery so short-timeout subtests measure the target endpoint only.
 		_, err = provider.GetProvider()
 		require.NoError(t, err)
 
-		db := dtestutil.NewTestDatabroker(t)
 		now := time.Now()
 		u := &user.User{Id: "user-1", Email: "alice@example.com"}
 		s := &session.Session{
-			Id:        "session-1",
-			UserId:    u.Id,
-			IssuedAt:  timestamppb.New(now),
-			ExpiresAt: timestamppb.New(now.Add(time.Hour)),
+			Id: "session-1", UserId: u.Id,
+			IssuedAt: timestamppb.New(now), ExpiresAt: timestamppb.New(now.Add(time.Hour)),
 			OauthToken: &session.OAuthToken{
-				AccessToken:  "access-1",
-				RefreshToken: "refresh-1",
-				TokenType:    "Bearer",
-				ExpiresAt:    timestamppb.New(now.Add(time.Minute)),
+				AccessToken: "access-1", RefreshToken: "refresh-1", TokenType: "Bearer",
+				ExpiresAt: timestamppb.New(now.Add(time.Minute)),
 			},
 		}
-		_, err = databroker.Put(t.Context(), db, u)
-		require.NoError(t, err)
-		_, err = session.Put(t.Context(), db, s)
-		require.NoError(t, err)
-
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(db),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return provider, nil
-			}),
-		)
-		mgr.onUpdateUser(t.Context(), u)
-		mgr.onUpdateSession(t.Context(), s)
-		t.Cleanup(func() {
-			mgr.onDeleteAllSessions(context.Background())
-			mgr.onDeleteAllUsers(context.Background())
-		})
+		mgr, db, stop := seedManager(t, u, s, provider)
+		t.Cleanup(stop)
 		return mgr, db, s, u
 	}
 
@@ -120,11 +89,8 @@ func TestRefreshHTTPClassification(t *testing.T) {
 	t.Run("token endpoint temporary failures keep session", func(t *testing.T) {
 		t.Parallel()
 		for _, code := range []int{
-			http.StatusTooManyRequests,
-			http.StatusInternalServerError,
-			http.StatusBadGateway,
-			http.StatusServiceUnavailable,
-			http.StatusGatewayTimeout,
+			http.StatusTooManyRequests, http.StatusInternalServerError,
+			http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout,
 		} {
 			t.Run(http.StatusText(code), func(t *testing.T) {
 				t.Parallel()
@@ -141,9 +107,9 @@ func TestRefreshHTTPClassification(t *testing.T) {
 	t.Run("token endpoint request timeout keeps session", func(t *testing.T) {
 		t.Parallel()
 		blockCh := make(chan struct{})
-		var tokenCalls atomic.Int32
-		mgr, db, s, _ := setup(t, func(_ http.ResponseWriter, _ *http.Request) {
-			tokenCalls.Add(1)
+		var calls atomic.Int32
+		mgr, db, s, _ := setup(t, func(http.ResponseWriter, *http.Request) {
+			calls.Add(1)
 			<-blockCh
 		}, okUserInfo)
 		defer close(blockCh)
@@ -153,7 +119,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
 		mgr.refreshSession(httpCtx, s.Id)
 
-		assert.Positive(t, tokenCalls.Load())
+		assert.Positive(t, calls.Load())
 		got, err := session.Get(t.Context(), db, s.Id)
 		require.NoError(t, err, "timed-out token refresh must keep session")
 		assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
@@ -182,7 +148,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 
 	userInfoPaths := []struct {
 		name string
-		call func(ctx context.Context, mgr *Manager, s *session.Session, u *user.User)
+		call func(context.Context, *Manager, *session.Session, *user.User)
 	}{
 		{"refreshSession", func(ctx context.Context, mgr *Manager, s *session.Session, _ *user.User) {
 			mgr.refreshSession(ctx, s.Id)
@@ -214,19 +180,17 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			t.Run(p.name, func(t *testing.T) {
 				t.Parallel()
 				blockCh := make(chan struct{})
-				var userInfoCalls atomic.Int32
-				mgr, db, s, u := setup(t, okToken, func(_ http.ResponseWriter, _ *http.Request) {
-					userInfoCalls.Add(1)
+				var calls atomic.Int32
+				mgr, db, s, u := setup(t, okToken, func(http.ResponseWriter, *http.Request) {
+					calls.Add(1)
 					<-blockCh
 				})
 				defer close(blockCh)
 
-				// Time out only the outbound HTTP client so t.Context() stays live
-				// and a wrongful deleteSession call would actually delete the record.
 				httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
 				p.call(httpCtx, mgr, s, u)
 
-				assert.Equal(t, int32(1), userInfoCalls.Load())
+				assert.Equal(t, int32(1), calls.Load())
 				got, err := session.Get(t.Context(), db, s.Id)
 				require.NoError(t, err, "timed-out userinfo request during %s must keep session", p.name)
 				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())

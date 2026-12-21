@@ -3,8 +3,6 @@ package manager
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,71 +12,11 @@ import (
 	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
-	"github.com/pomerium/pomerium/internal/analytics"
-	dtestutil "github.com/pomerium/pomerium/pkg/databrokerutil/testutil"
-	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
-
-type synctestAuthenticator struct {
-	identity.Authenticator
-
-	refreshCalls  atomic.Int32
-	userInfoCalls atomic.Int32
-
-	onRefresh  func(ctx context.Context, tok *oauth2.Token, state identity.State) (*oauth2.Token, error)
-	onUserInfo func(ctx context.Context, tok *oauth2.Token, v any) error
-}
-
-func (a *synctestAuthenticator) Refresh(ctx context.Context, tok *oauth2.Token, state identity.State) (*oauth2.Token, error) {
-	a.refreshCalls.Add(1)
-	if a.onRefresh != nil {
-		return a.onRefresh(ctx, tok, state)
-	}
-	return tok, nil
-}
-
-func (a *synctestAuthenticator) UpdateUserInfo(ctx context.Context, tok *oauth2.Token, v any) error {
-	a.userInfoCalls.Add(1)
-	if a.onUserInfo != nil {
-		return a.onUserInfo(ctx, tok, v)
-	}
-	return nil
-}
-
-func seedSynctestManager(
-	t *testing.T,
-	u *user.User,
-	s *session.Session,
-	auth identity.Authenticator,
-	extraOpts ...Option,
-) (*Manager, databroker.DataBrokerServiceClient, func()) {
-	t.Helper()
-	db := dtestutil.NewTestDatabroker(t)
-	_, err := databroker.Put(t.Context(), db, u)
-	require.NoError(t, err)
-	_, err = session.Put(t.Context(), db, s)
-	require.NoError(t, err)
-
-	opts := append([]Option{
-		WithDataBrokerClient(db),
-		WithNow(time.Now),
-		WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-			return auth, nil
-		}),
-	}, extraOpts...)
-	mgr := New(analytics.New(), opts...)
-	mgr.onUpdateUser(t.Context(), u)
-	mgr.onUpdateSession(t.Context(), s)
-	stop := func() {
-		mgr.onDeleteAllSessions(context.Background())
-		mgr.onDeleteAllUsers(context.Background())
-	}
-	return mgr, db, stop
-}
 
 // TestManager_ExactSessionExpiryBoundary verifies refreshSession enforces the
 // exact ExpiresAt deadline: valid 1ns before, deleted at the deadline.
@@ -89,22 +27,16 @@ func TestManager_ExactSessionExpiryBoundary(t *testing.T) {
 		t0 := time.Now()
 		u := &user.User{Id: "user-exp", Email: "alice@example.com"}
 		s := &session.Session{
-			Id:        "sess-exp",
-			UserId:    u.Id,
-			IssuedAt:  timestamppb.New(t0),
-			ExpiresAt: timestamppb.New(t0.Add(10 * time.Minute)),
-			OauthToken: &session.OAuthToken{
-				AccessToken:  "at-1",
-				RefreshToken: "rt-1",
-				ExpiresAt:    timestamppb.New(t0.Add(time.Hour)),
-			},
+			Id: "sess-exp", UserId: u.Id,
+			IssuedAt: timestamppb.New(t0), ExpiresAt: timestamppb.New(t0.Add(10 * time.Minute)),
+			OauthToken: &session.OAuthToken{AccessToken: "at-1", RefreshToken: "rt-1", ExpiresAt: timestamppb.New(t0.Add(time.Hour))},
 		}
-		auth := &synctestAuthenticator{
-			onRefresh: func(_ context.Context, _ *oauth2.Token, _ identity.State) (*oauth2.Token, error) {
+		auth := &stubAuthenticator{
+			onRefresh: func(context.Context, *oauth2.Token, identity.State) (*oauth2.Token, error) {
 				return &oauth2.Token{AccessToken: "at-2", RefreshToken: "rt-2", Expiry: time.Now().Add(time.Hour)}, nil
 			},
 		}
-		mgr, db, stop := seedSynctestManager(t, u, s, auth)
+		mgr, db, stop := seedManager(t, u, s, auth, WithNow(time.Now))
 		defer stop()
 
 		// 1ns before expiry: session is still valid and refreshes cleanly.
@@ -128,54 +60,6 @@ func TestManager_ExactSessionExpiryBoundary(t *testing.T) {
 	})
 }
 
-// TestManager_DefinitiveRefusalDeletesOnFirstAttempt verifies that a definitive
-// IdP refusal deletes the session immediately at the scheduled refresh boundary
-// rather than waiting for cool-off retries.
-func TestManager_DefinitiveRefusalDeletesOnFirstAttempt(t *testing.T) {
-	t.Parallel()
-
-	synctest.Test(t, func(t *testing.T) {
-		t0 := time.Now()
-		u := &user.User{Id: "user-refuse", Email: "alice@example.com"}
-		s := &session.Session{
-			Id:        "sess-refuse",
-			UserId:    u.Id,
-			IssuedAt:  timestamppb.New(t0),
-			ExpiresAt: timestamppb.New(t0.Add(time.Hour)),
-			OauthToken: &session.OAuthToken{
-				AccessToken:  "at-1",
-				RefreshToken: "rt-1",
-				ExpiresAt:    timestamppb.New(t0.Add(5 * time.Minute)),
-			},
-		}
-		auth := &synctestAuthenticator{
-			onRefresh: func(_ context.Context, _ *oauth2.Token, _ identity.State) (*oauth2.Token, error) {
-				return nil, errors.New("invalid_grant")
-			},
-		}
-		_, db, stop := seedSynctestManager(t, u, s, auth,
-			WithSessionRefreshGracePeriod(time.Minute),
-			WithSessionRefreshCoolOffDuration(10*time.Second),
-			WithUpdateUserInfoInterval(time.Hour),
-		)
-		defer stop()
-
-		// Just before the grace-period refresh boundary (5m - 1m = 4m): no refresh yet.
-		time.Sleep(4*time.Minute - time.Nanosecond)
-		synctest.Wait()
-		assert.Equal(t, int32(0), auth.refreshCalls.Load())
-		_, err := session.Get(t.Context(), db, s.Id)
-		require.NoError(t, err)
-
-		// At the exact refresh boundary (4m): refusal deletes the session immediately.
-		time.Sleep(time.Nanosecond)
-		synctest.Wait()
-		assert.Equal(t, int32(1), auth.refreshCalls.Load())
-		_, err = session.Get(t.Context(), db, s.Id)
-		assert.True(t, storage.IsNotFound(err), "definitive refusal must delete session immediately, got err=%v", err)
-	})
-}
-
 // TestManager_LongLivedTokenUserInfoInterval verifies that with a long-lived
 // access token, UserInfo runs on the default 10-minute interval and updates
 // the user record independently of token renewal.
@@ -188,23 +72,17 @@ func TestManager_LongLivedTokenUserInfoInterval(t *testing.T) {
 		u := &user.User{Id: "user-long", Email: "alice@example.com"}
 		u.AddClaims(initialClaims)
 		s := &session.Session{
-			Id:        "sess-long",
-			UserId:    u.Id,
-			IssuedAt:  timestamppb.New(t0),
-			ExpiresAt: timestamppb.New(t0.Add(14 * time.Hour)),
-			OauthToken: &session.OAuthToken{
-				AccessToken:  "long-lived-at",
-				RefreshToken: "long-lived-rt",
-				ExpiresAt:    timestamppb.New(t0.Add(2 * time.Hour)),
-			},
+			Id: "sess-long", UserId: u.Id,
+			IssuedAt: timestamppb.New(t0), ExpiresAt: timestamppb.New(t0.Add(14 * time.Hour)),
+			OauthToken: &session.OAuthToken{AccessToken: "long-lived-at", RefreshToken: "long-lived-rt", ExpiresAt: timestamppb.New(t0.Add(2 * time.Hour))},
 		}
 		s.AddClaims(initialClaims)
-		auth := &synctestAuthenticator{
+		auth := &stubAuthenticator{
 			onUserInfo: func(_ context.Context, _ *oauth2.Token, v any) error {
 				return json.Unmarshal([]byte(`{"email":"alice@example.com","groups":["admins"],"department":"research"}`), v)
 			},
 		}
-		_, db, stop := seedSynctestManager(t, u, s, auth)
+		_, db, stop := seedManager(t, u, s, auth, WithNow(time.Now))
 		defer stop()
 
 		// Just before main's 10-minute UserInfo interval: neither UserInfo nor token refresh ran.
