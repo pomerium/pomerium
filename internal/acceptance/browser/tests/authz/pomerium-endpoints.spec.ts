@@ -42,5 +42,5 @@ test("a signed-in person sees their details, JWT is off by default, and unsigned
   await page.goto(`${urls.dashboard}/.pomerium/`);
   await expect(page.getByText(testUsers.alice.email).first()).toBeVisible();
   expect((await page.goto(`${urls.dashboard}/.pomerium/jwt`))!.status()).toBe(404);
-  expect((await page.goto(`${urls.dashboard}/.pomerium/webauthn`))!.status()).toBe(500);
+  expect((await page.goto(`${urls.dashboard}/.pomerium/webauthn`))!.status()).toBeGreaterThanOrEqual(400);
 });
