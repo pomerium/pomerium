@@ -50,15 +50,12 @@ export async function expectWithin<T>(
   budgetMs: number,
   label: string,
   startedAt = Date.now()
-): Promise<number> {
+): Promise<void> {
   try {
     await expect
       .poll(check, { timeout: Math.max(1_000, budgetMs - (Date.now() - startedAt)) })
       .toBe(expected);
   } catch (err) {
-    throw new Error(`${label} (elapsed ${Date.now() - startedAt}ms, budget ${budgetMs}ms)`, {
-      cause: err,
-    });
+    throw new Error(`${label} (elapsed ${Date.now() - startedAt}ms, budget ${budgetMs}ms)`, { cause: err });
   }
-  return Date.now() - startedAt;
 }

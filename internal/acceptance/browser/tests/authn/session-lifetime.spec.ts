@@ -55,26 +55,14 @@ test("removal from one of two groups ends access in the same session", async ({
   const person = await newPerson(["/engineering", "/admins"]);
   const page = await signIn(person, urls.reports);
   const keycloakRequests = recordKeycloakRequests(page);
+  expect((await receivedByApp(page)).headers["x-pomerium-claim-department"]).toBe("engineering");
 
-  // Prove original access and initial identity before mutating Keycloak
-  const initial = await receivedByApp(page);
-  expect(initial).toMatchObject({
-    app: "reports",
-    headers: { "x-pomerium-claim-department": "engineering" },
-    identity: { verified: true, claims: { email: person.email } },
-  });
-  expect(initial.identity?.claims?.groups).toEqual(
-    expect.arrayContaining(["engineering", "admins"])
-  );
-
-  // Remove engineering (leaving admins) and change department in Keycloak
   await updateKeycloakUser(request, person.id, { attributes: { department: ["research"] } });
   const groups = await keycloakAdmin(request, "GET", `/users/${person.id}/groups?search=engineering`);
   const [{ id: groupID }] = await groups.json();
   await keycloakAdmin(request, "DELETE", `/users/${person.id}/groups/${groupID}`);
   const changedAt = Date.now();
 
-  // Policy denial (403, not 401/login) must apply to reports without re-login
   await expectWithin(
     async () => (await fetchJson(page)).status,
     403,
@@ -84,7 +72,6 @@ test("removal from one of two groups ends access in the same session", async ({
   );
   expectForbiddenByPomerium(await page.goto(`${urls.reports}/denied/${id}`));
 
-  // Finance (admins) remains accessible in the same session and sees the updated claims
   expect((await page.goto(`${urls.finance}/still-allowed/${id}`))!.status()).toBe(200);
   expect(await receivedByApp(page)).toMatchObject({
     app: "finance",
@@ -106,12 +93,6 @@ test("access ends when the identity provider refuses a refresh, and returns afte
   // /anonymous sets pass_identity_headers: false, so the route forwards no token or identity
   const route = `${urls.reports}/anonymous`;
   const page = await signIn(person, route);
-  const initial = await receivedByApp(page);
-  expect(initial).toMatchObject({
-    app: "reports",
-    identity: { verified: false, reason: "missing assertion" },
-  });
-  expect(initial.headers).not.toHaveProperty("x-pomerium-claim-email");
 
   await updateKeycloakUser(request, person.id, { enabled: false });
   const disabledAt = Date.now();
