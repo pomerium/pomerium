@@ -370,13 +370,28 @@ func TestEvaluator(t *testing.T) {
 				},
 			},
 		}
+		allowInvalidPolicy := &config.Policy{
+			To: singleToURL("https://mtls-allow-invalid.example.com"),
+			Policy: &config.PPLPolicy{
+				Policy: &parser.Policy{
+					Rules: []parser.Rule{{
+						Action: parser.ActionAllow,
+						Or: []parser.Criterion{{
+							Name: "invalid_client_certificate",
+							Data: parser.Boolean(true),
+						}},
+					}},
+				},
+			},
+		}
 
 		for _, tc := range []struct {
-			name     string
-			policy   *config.Policy
-			opts     []Option
-			cert     string
-			wantDeny RuleResult
+			name      string
+			policy    *config.Policy
+			opts      []Option
+			cert      string
+			wantAllow RuleResult
+			wantDeny  RuleResult
 		}{
 			{
 				name:     "per-policy CA rejects untrusted cert",
@@ -404,6 +419,13 @@ func TestEvaluator(t *testing.T) {
 				cert:     testUntrustedCert,
 				wantDeny: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
 			},
+			{
+				name:      "explicit invalid_client_certificate allow rule accepts untrusted cert",
+				policy:    allowInvalidPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				cert:      testUntrustedCert,
+				wantAllow: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				evalOpts := append([]Option{WithPolicies([]*config.Policy{tc.policy})}, tc.opts...)
@@ -419,6 +441,9 @@ func TestEvaluator(t *testing.T) {
 					},
 				})
 				require.NoError(t, err)
+				if tc.wantAllow.Value {
+					assert.Equal(t, tc.wantAllow, res.Allow)
+				}
 				if tc.wantDeny.Value {
 					assert.Equal(t, tc.wantDeny, res.Deny)
 				} else {
