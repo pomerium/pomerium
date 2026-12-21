@@ -74,23 +74,12 @@ func (m *memDataBroker) Query(_ context.Context, in *databroker.QueryRequest, _ 
 	wantID, hasFilter := filterID(in.GetFilter().AsMap())
 	var out []*databroker.Record
 	for _, r := range m.records[in.GetType()] {
-		if r.GetDeletedAt() != nil {
-			continue
-		}
-		if hasFilter && r.GetId() != wantID {
-			continue
-		}
-		if q := in.GetQuery(); q != "" && r.GetId() != q {
+		if r.GetDeletedAt() != nil || (hasFilter && r.GetId() != wantID) || (in.GetQuery() != "" && r.GetId() != in.GetQuery()) {
 			continue
 		}
 		out = append(out, proto.CloneOf(r))
 	}
-	return &databroker.QueryResponse{
-		Records:       out,
-		TotalCount:    int64(len(out)),
-		ServerVersion: 1,
-		RecordVersion: m.version,
-	}, nil
+	return &databroker.QueryResponse{Records: out, TotalCount: int64(len(out)), ServerVersion: 1, RecordVersion: m.version}, nil
 }
 
 func filterID(m map[string]any) (string, bool) {

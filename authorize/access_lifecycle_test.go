@@ -184,33 +184,29 @@ allow:
 		&user.User{Id: "user-1", Email: "alice@example.com"},
 	)
 
-	// Allowed source IP, path, method, and host.
-	res := h.check(t.Context(), "ip.example.com", http.MethodGet, "/allowed/doc", "10.20.30.42", cookie, nil)
-	assert.EqualValues(t, codes.OK, res.GetStatus().GetCode(), "expected allowed request")
-
-	// Same session, disallowed source IP -> 403.
-	res = h.check(t.Context(), "ip.example.com", http.MethodGet, "/allowed/doc", "192.0.2.99", cookie, nil)
-	require.NotNil(t, res.GetDeniedResponse())
-	assert.EqualValues(t, http.StatusForbidden, res.GetDeniedResponse().GetStatus().GetCode(), "disallowed source_ip must be denied")
-
-	// Same session, disallowed HTTP method -> 403.
-	res = h.check(t.Context(), "ip.example.com", http.MethodDelete, "/allowed/doc", "10.20.30.42", cookie, nil)
-	require.NotNil(t, res.GetDeniedResponse())
-	assert.EqualValues(t, http.StatusForbidden, res.GetDeniedResponse().GetStatus().GetCode(), "disallowed http_method must be denied")
-
-	// Same session, disallowed path -> 403.
-	res = h.check(t.Context(), "ip.example.com", http.MethodGet, "/private/doc", "10.20.30.42", cookie, nil)
-	require.NotNil(t, res.GetDeniedResponse())
-	assert.EqualValues(t, http.StatusForbidden, res.GetDeniedResponse().GetStatus().GetCode(), "disallowed http_path must be denied")
-
-	// Same session, different host whose policy excludes alice -> 403.
-	res = h.check(t.Context(), "other.example.com", http.MethodGet, "/", "10.20.30.42", cookie, nil)
-	require.NotNil(t, res.GetDeniedResponse())
-	assert.EqualValues(t, http.StatusForbidden, res.GetDeniedResponse().GetStatus().GetCode(), "disallowed host policy must be denied")
-
-	// Returning to allowed request context on the same session still succeeds.
-	res = h.check(t.Context(), "ip.example.com", http.MethodGet, "/allowed/doc", "10.20.30.42", cookie, nil)
-	assert.EqualValues(t, codes.OK, res.GetStatus().GetCode(), "returning to allowed context must succeed")
+	for _, tc := range []struct {
+		name     string
+		host     string
+		method   string
+		path     string
+		sourceIP string
+		wantHTTP int
+	}{
+		{"allowed context", "ip.example.com", http.MethodGet, "/allowed/doc", "10.20.30.42", 0},
+		{"disallowed source_ip", "ip.example.com", http.MethodGet, "/allowed/doc", "192.0.2.99", http.StatusForbidden},
+		{"disallowed http_method", "ip.example.com", http.MethodDelete, "/allowed/doc", "10.20.30.42", http.StatusForbidden},
+		{"disallowed http_path", "ip.example.com", http.MethodGet, "/private/doc", "10.20.30.42", http.StatusForbidden},
+		{"disallowed host policy", "other.example.com", http.MethodGet, "/", "10.20.30.42", http.StatusForbidden},
+		{"returning to allowed context", "ip.example.com", http.MethodGet, "/allowed/doc", "10.20.30.42", 0},
+	} {
+		res := h.check(t.Context(), tc.host, tc.method, tc.path, tc.sourceIP, cookie, nil)
+		if tc.wantHTTP == 0 {
+			assert.EqualValues(t, codes.OK, res.GetStatus().GetCode(), tc.name)
+		} else {
+			require.NotNil(t, res.GetDeniedResponse(), tc.name)
+			assert.EqualValues(t, tc.wantHTTP, res.GetDeniedResponse().GetStatus().GetCode(), tc.name)
+		}
+	}
 }
 
 func TestCheck_IdentityProviderIsolation(t *testing.T) {
@@ -239,21 +235,25 @@ func TestCheck_IdentityProviderIsolation(t *testing.T) {
 	defaultCookie := h.putSession(t.Context(), session.Create(defaultIDP.GetId(), "sess-default", u.Id, now, time.Hour), u)
 	partnerCookie := h.putSession(t.Context(), session.Create(partnerIDP.GetId(), "sess-partner", u.Id, now, time.Hour), u)
 
-	// Default session opens default route, refused as unauthenticated on partner route.
-	res := h.check(t.Context(), "default-idp.example.com", http.MethodGet, "/", "", defaultCookie, nil)
-	assert.EqualValues(t, codes.OK, res.GetStatus().GetCode())
-
-	res = h.check(t.Context(), "partner-idp.example.com", http.MethodGet, "/", "", defaultCookie, nil)
-	require.NotNil(t, res.GetDeniedResponse(), "session from default IdP must not open partner IdP route")
-	assert.EqualValues(t, http.StatusUnauthorized, res.GetDeniedResponse().GetStatus().GetCode())
-
-	// Partner session opens partner route, refused as unauthenticated on default route.
-	res = h.check(t.Context(), "partner-idp.example.com", http.MethodGet, "/", "", partnerCookie, nil)
-	assert.EqualValues(t, codes.OK, res.GetStatus().GetCode())
-
-	res = h.check(t.Context(), "default-idp.example.com", http.MethodGet, "/", "", partnerCookie, nil)
-	require.NotNil(t, res.GetDeniedResponse(), "session from partner IdP must not open default IdP route")
-	assert.EqualValues(t, http.StatusUnauthorized, res.GetDeniedResponse().GetStatus().GetCode())
+	for _, tc := range []struct {
+		name   string
+		host   string
+		cookie string
+		allow  bool
+	}{
+		{"default session on default route", "default-idp.example.com", defaultCookie, true},
+		{"default session on partner route", "partner-idp.example.com", defaultCookie, false},
+		{"partner session on partner route", "partner-idp.example.com", partnerCookie, true},
+		{"partner session on default route", "default-idp.example.com", partnerCookie, false},
+	} {
+		res := h.check(t.Context(), tc.host, http.MethodGet, "/", "", tc.cookie, nil)
+		if tc.allow {
+			assert.EqualValues(t, codes.OK, res.GetStatus().GetCode(), tc.name)
+		} else {
+			require.NotNil(t, res.GetDeniedResponse(), tc.name)
+			assert.EqualValues(t, http.StatusUnauthorized, res.GetDeniedResponse().GetStatus().GetCode(), tc.name)
+		}
+	}
 }
 
 func TestCheck_DeviceTrustChanges(t *testing.T) {
