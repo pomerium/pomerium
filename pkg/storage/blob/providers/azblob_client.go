@@ -83,7 +83,12 @@ func (i *credInfoT) NewClient(svcURL azureblob.ServiceURL, containerName azurebl
 		ApplicationID: "", // !! pomerium sets user agent headers in middleware
 	}
 
-	containerURL, err := url.JoinPath(string(svcURL), string(containerName))
+	// !! escape the container name so it is always exactly one path segment
+	switch containerName {
+	case "", ".", "..":
+		return nil, fmt.Errorf("invalid container name: %q", containerName)
+	}
+	containerURL, err := url.JoinPath(string(svcURL), url.PathEscape(string(containerName)))
 	if err != nil {
 		return nil, err
 	}
