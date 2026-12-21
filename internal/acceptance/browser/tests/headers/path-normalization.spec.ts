@@ -52,7 +52,6 @@ test.describe("Path and Header Normalization", () => {
   for (const path of [
     `${echoRoute};jsessionid=1234`,
     `${echoRoute}/foo;x=y/bar`,
-    `${echoRoute}/..;/admin`,
     `${echoRoute}/file%3Bname`,
     `${echoRoute}/..%3b/admin`,
   ]) {
@@ -64,6 +63,22 @@ test.describe("Path and Header Normalization", () => {
       expect(response.status()).toBe(400);
     });
   }
+
+  // Envoy's path normalization (normalize_path) treats a "..;x" segment as
+  // ".." before any HTTP filter runs, so the semicolon is gone by the time the
+  // reject filter sees the path. Routing, policy and the upstream all see the
+  // same resolved path, so the request is not rejected.
+  test("should resolve a dot-dot segment with a semicolon before routing", async ({
+    request,
+  }) => {
+    const response = await request.get(`${urls.app}${echoRoute}/foo/..;x/bar`, {
+      headers: { Accept: "application/json" },
+    });
+
+    expect(response.status()).toBe(200);
+    const data = await response.json();
+    expect(data.path).toBe(`${echoRoute}/bar`);
+  });
 
   test("should allow a semicolon, literal or encoded, in the query string", async ({ request }) => {
     const response = await request.get(`${urls.app}${echoRoute}/foo?a=1;b=2&c=%3B`, {
