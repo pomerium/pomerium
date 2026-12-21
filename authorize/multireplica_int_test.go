@@ -39,13 +39,16 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/internal/testutil/mockidp"
+	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cmd/pomerium"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
+	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/netutil"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
@@ -578,11 +581,7 @@ func newUpstreamRecorder(t *testing.T) *upstreamRecorder {
 	return u
 }
 
-// TestSplitServicesStateless runs databroker, authorize, authenticate, and
-// proxy as four separate OS processes communicating over TLS gRPC in stateless
-// authenticate flow, proving an end-to-end sign-in crosses all four services
-// and issues distinct per-route sessions.
-func TestSplitServicesStateless(t *testing.T) {
+func TestSplitServices(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping split-service integration test in short mode")
 	}
@@ -593,108 +592,159 @@ func TestSplitServicesStateless(t *testing.T) {
 	caPool := x509.NewCertPool()
 	require.True(t, caPool.AppendCertsFromPEM(caBytes))
 
-	idp := mockidp.New(mockidp.Config{})
-	c := &multiReplicaCluster{
-		caPool: caPool, sharedKey: cryptutil.NewKey(), idp: idp, idpURL: idp.Start(t),
-		upstream: newUpstreamRecorder(t),
+	for _, flow := range []string{"stateful", "stateless"} {
+		t.Run(flow, func(t *testing.T) {
+			idp := mockidp.New(mockidp.Config{})
+			c := &multiReplicaCluster{
+				caPool: caPool, sharedKey: cryptutil.NewKey(), idp: idp, idpURL: idp.Start(t),
+				upstream: newUpstreamRecorder(t),
+			}
+			c.setUser("alice@company.com", []string{"engineering", "admins"}, "engineering")
+			c.setUser("bob@company.com", []string{"engineering"}, "product")
+
+			tmpDir := t.TempDir()
+			sharedKeyB64 := base64.StdEncoding.EncodeToString(c.sharedKey)
+			cookieKeyB64 := cryptutil.NewBase64Key()
+
+			allocPorts := func() []string {
+				ports, err := netutil.AllocatePorts(4)
+				require.NoError(t, err)
+				return ports
+			}
+			dbPorts, authzPorts, authnPorts, proxyPorts := allocPorts(), allocPorts(), allocPorts(), allocPorts()
+			dbURL := "https://databroker.localhost.pomerium.io:" + dbPorts[1]
+			authzURL := "https://authorize.localhost.pomerium.io:" + authzPorts[1]
+			authnURL := "https://authenticate.localhost.pomerium.io:" + authnPorts[0]
+			routes := []map[string]any{
+				{
+					"from": "https://authenticate.localhost.pomerium.io", "to": authnURL,
+					"allow_public_unauthenticated_access": true,
+				},
+				{
+					"from": reportsOrigin, "to": c.upstream.srv.URL, "pass_identity_headers": true,
+					"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
+					"policy":              []map[string]any{{"allow": map[string]any{"or": []map[string]any{{"claim/groups": "engineering"}}}}},
+				},
+				{
+					"from": financeOrigin, "to": c.upstream.srv.URL, "pass_identity_headers": true,
+					"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
+					"policy":              []map[string]any{{"allow": map[string]any{"or": []map[string]any{{"claim/groups": "admins"}}}}},
+				},
+			}
+
+			startSvc := func(name string, ports []string) *pomeriumProc {
+				dir := filepath.Join(tmpDir, name)
+				require.NoError(t, os.MkdirAll(dir, 0o755))
+				sockDir, err := os.MkdirTemp("/tmp", "pmr-") //nolint:usetesting // t.TempDir exceeds macOS sockaddr_un path limit
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+				cfg := map[string]any{
+					"services": name, "address": "127.0.0.1:" + ports[0],
+					"grpc_address": "127.0.0.1:" + ports[1], "grpc_insecure": false,
+					"envoy_admin_address": "127.0.0.1:" + ports[2], "health_check_addr": "127.0.0.1:" + ports[3],
+					"autocert": false, "log_level": "info", "proxy_log_level": "warn",
+					"certificate_file": filepath.Join(certDir, "trusted.pem"), "certificate_key_file": filepath.Join(certDir, "trusted-key.pem"),
+					"certificate_authority_file": filepath.Join(certDir, "ca.pem"),
+					"shared_secret":              sharedKeyB64, "cookie_secret": cookieKeyB64,
+					"databroker_storage_type":           config.StorageInMemoryName,
+					"authenticate_service_url":          "https://authenticate.localhost.pomerium.io",
+					"authenticate_internal_service_url": authnURL,
+					"authorize_service_url":             authzURL,
+					"databroker_service_url":            dbURL,
+					"idp_provider":                      "oidc", "idp_provider_url": c.idpURL,
+					"idp_client_id": "test-client", "idp_client_secret": "test-secret",
+					"idp_scopes": []string{"openid", "profile", "email", "groups"},
+					"routes":     routes,
+				}
+				cfgPath := filepath.Join(dir, "config.yaml")
+				bs, err := yaml.Marshal(cfg)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(cfgPath, bs, 0o600))
+
+				p := &pomeriumProc{
+					t: t, name: name, dir: dir, sockDir: sockDir, cfgPath: cfgPath,
+					proxyAddr: "127.0.0.1:" + ports[0], grpcAddr: "127.0.0.1:" + ports[1], healthAddr: "127.0.0.1:" + ports[3],
+					extraEnv: []string{"DEBUG_FORCE_AUTHENTICATE_FLOW=" + flow},
+				}
+				t.Cleanup(p.stop)
+				p.start()
+				return p
+			}
+
+			_ = startSvc("databroker", dbPorts)
+			authz := startSvc("authorize", authzPorts)
+			authn := startSvc("authenticate", authnPorts)
+			proxy := startSvc("proxy", proxyPorts)
+
+			healthCmd := health.BuildHealthCommand()
+			healthCmd.SetArgs([]string{"--health-addr", proxy.healthAddr})
+			require.NoError(t, healthCmd.ExecuteContext(t.Context()))
+
+			signIn := func(email, startURL string) *replicaClient {
+				client := c.newClient(t, proxy.proxyAddr, nil)
+				res, body := c.get(t, client, startURL, "text/html")
+				require.Equal(t, http.StatusOK, res.StatusCode, "body=%s\nauthn logs:\n%s\nauthz logs:\n%s", string(body), authn.dumpLogs(), authz.dumpLogs())
+				require.True(t, strings.HasPrefix(res.Request.URL.String(), c.idpURL+"/oidc/auth"), "expected IdP redirect, got %s", res.Request.URL)
+				postRes, err := client.http.PostForm(res.Request.URL.String(), url.Values{"email": {email}})
+				require.NoError(t, err)
+				_, _ = io.ReadAll(postRes.Body)
+				postRes.Body.Close()
+				require.Equal(t, http.StatusOK, postRes.StatusCode)
+				return client
+			}
+
+			alice := signIn("alice@company.com", reportsOrigin+"/split-a")
+			repA := c.mustGetApp(t, alice, reportsOrigin+"/split-a-verify")
+			assert.Equal(t, "split-proxy", repA.Replica)
+			require.NotEmpty(t, repA.SessionID)
+
+			res, _ := c.get(t, alice, financeOrigin+"/split-b", "text/html")
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			repB := c.mustGetApp(t, alice, financeOrigin+"/split-b-verify")
+			assert.Equal(t, "split-proxy", repB.Replica)
+			require.NotEmpty(t, repB.SessionID)
+			if flow == "stateless" {
+				assert.NotEqual(t, repA.SessionID, repB.SessionID)
+			} else {
+				assert.Equal(t, repA.SessionID, repB.SessionID)
+			}
+
+			bob := signIn("bob@company.com", reportsOrigin+"/split-bob")
+			denyPath := "/split-bob-deny-" + uuid.NewString()
+			denyRes, _ := c.get(t, bob, financeOrigin+denyPath, "text/html")
+			assert.Equal(t, http.StatusForbidden, denyRes.StatusCode)
+			assert.Contains(t, denyRes.Header.Get("Content-Type"), "text/html")
+			_, hit := c.upstream.seen.Load(denyPath)
+			assert.False(t, hit)
+
+			var apiJWT atomic.Value
+			cbSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				tok := r.URL.Query().Get(urlutil.QueryPomeriumJWT)
+				if tok == "" {
+					http.Error(w, "missing pomerium_jwt", http.StatusBadRequest)
+					return
+				}
+				apiJWT.Store(tok)
+				http.Redirect(w, r, reportsOrigin+"/split-api-done", http.StatusFound)
+			}))
+			defer cbSrv.Close()
+
+			apiClient := c.newClient(t, proxy.proxyAddr, nil)
+			loginEndpoint := reportsOrigin + endpoints.PathPomeriumAPILogin + "?" + url.Values{urlutil.QueryRedirectURI: {cbSrv.URL}}.Encode()
+			apiRes, apiBody := c.get(t, apiClient, loginEndpoint, "application/json")
+			require.Equal(t, http.StatusOK, apiRes.StatusCode, string(apiBody))
+			loginURL, err := url.Parse(strings.TrimSpace(string(apiBody)))
+			require.NoError(t, err)
+			require.Equal(t, "authenticate.localhost.pomerium.io", loginURL.Hostname())
+			res, _ = c.get(t, apiClient, loginURL.String(), "text/html")
+			require.Equal(t, http.StatusOK, res.StatusCode)
+			postRes, err := apiClient.http.PostForm(res.Request.URL.String(), url.Values{"email": {"alice@company.com"}})
+			require.NoError(t, err)
+			_, _ = io.ReadAll(postRes.Body)
+			postRes.Body.Close()
+			require.Equal(t, http.StatusOK, postRes.StatusCode)
+			assert.NotEmpty(t, apiJWT.Load())
+		})
 	}
-	c.setUser("alice@company.com", []string{"engineering"}, "engineering")
-
-	tmpDir := t.TempDir()
-	sharedKeyB64 := base64.StdEncoding.EncodeToString(c.sharedKey)
-	cookieKeyB64 := cryptutil.NewBase64Key()
-
-	allocPorts := func() []string {
-		ports, err := netutil.AllocatePorts(4)
-		require.NoError(t, err)
-		return ports
-	}
-	dbPorts, authzPorts, authnPorts, proxyPorts := allocPorts(), allocPorts(), allocPorts(), allocPorts()
-	dbURL := "https://databroker.localhost.pomerium.io:" + dbPorts[1]
-	authzURL := "https://authorize.localhost.pomerium.io:" + authzPorts[1]
-	authnURL := "https://authenticate.localhost.pomerium.io:" + authnPorts[0]
-	routes := []map[string]any{
-		{
-			"from": "https://authenticate.localhost.pomerium.io", "to": authnURL,
-			"allow_public_unauthenticated_access": true,
-		},
-		{
-			"from": reportsOrigin, "to": c.upstream.srv.URL,
-			"allow_any_authenticated_user": true, "pass_identity_headers": true,
-			"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
-		},
-		{
-			"from": financeOrigin, "to": c.upstream.srv.URL,
-			"allow_any_authenticated_user": true, "pass_identity_headers": true,
-			"set_request_headers": map[string]string{"X-Test-Replica": "split-proxy"},
-		},
-	}
-
-	startSvc := func(name string, ports []string) *pomeriumProc {
-		dir := filepath.Join(tmpDir, name)
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		sockDir, err := os.MkdirTemp("/tmp", "pmr-") //nolint:usetesting // t.TempDir exceeds macOS sockaddr_un path limit
-		require.NoError(t, err)
-		t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-
-		cfg := map[string]any{
-			"services": name, "address": "127.0.0.1:" + ports[0],
-			"grpc_address": "127.0.0.1:" + ports[1], "grpc_insecure": false,
-			"envoy_admin_address": "127.0.0.1:" + ports[2], "health_check_addr": "127.0.0.1:" + ports[3],
-			"autocert": false, "log_level": "info", "proxy_log_level": "warn",
-			"certificate_file": filepath.Join(certDir, "trusted.pem"), "certificate_key_file": filepath.Join(certDir, "trusted-key.pem"),
-			"certificate_authority_file": filepath.Join(certDir, "ca.pem"),
-			"shared_secret":              sharedKeyB64, "cookie_secret": cookieKeyB64,
-			"databroker_storage_type":           config.StorageInMemoryName,
-			"authenticate_service_url":          "https://authenticate.localhost.pomerium.io",
-			"authenticate_internal_service_url": authnURL,
-			"authorize_service_url":             authzURL,
-			"databroker_service_url":            dbURL,
-			"idp_provider":                      "oidc", "idp_provider_url": c.idpURL,
-			"idp_client_id": "test-client", "idp_client_secret": "test-secret",
-			"idp_scopes": []string{"openid", "profile", "email", "groups"},
-			"routes":     routes,
-		}
-		cfgPath := filepath.Join(dir, "config.yaml")
-		bs, err := yaml.Marshal(cfg)
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(cfgPath, bs, 0o600))
-
-		p := &pomeriumProc{
-			t: t, name: name, dir: dir, sockDir: sockDir, cfgPath: cfgPath,
-			proxyAddr: "127.0.0.1:" + ports[0], grpcAddr: "127.0.0.1:" + ports[1], healthAddr: "127.0.0.1:" + ports[3],
-			extraEnv: []string{"DEBUG_FORCE_AUTHENTICATE_FLOW=stateless"},
-		}
-		t.Cleanup(p.stop)
-		p.start()
-		return p
-	}
-
-	_ = startSvc("databroker", dbPorts)
-	authz := startSvc("authorize", authzPorts)
-	authn := startSvc("authenticate", authnPorts)
-	proxy := startSvc("proxy", proxyPorts)
-
-	client := c.newClient(t, proxy.proxyAddr, nil)
-	res, body := c.get(t, client, reportsOrigin+"/split-a", "text/html")
-	require.Equal(t, http.StatusOK, res.StatusCode, "body=%s\nauthn logs:\n%s\nauthz logs:\n%s", string(body), authn.dumpLogs(), authz.dumpLogs())
-	require.True(t, strings.HasPrefix(res.Request.URL.String(), c.idpURL+"/oidc/auth"), "expected redirect to mock IdP, got %s", res.Request.URL)
-	postRes, err := client.http.PostForm(res.Request.URL.String(), url.Values{"email": {"alice@company.com"}})
-	require.NoError(t, err)
-	_, _ = io.ReadAll(postRes.Body)
-	postRes.Body.Close()
-	require.Equal(t, http.StatusOK, postRes.StatusCode)
-
-	repA := c.mustGetApp(t, client, reportsOrigin+"/split-a-verify")
-	assert.Equal(t, "split-proxy", repA.Replica)
-	require.NotEmpty(t, repA.SessionID)
-
-	// Visiting a second route crosses proxy -> authorize -> authenticate -> proxy
-	// in stateless mode and issues a distinct per-route session ID.
-	res, _ = c.get(t, client, financeOrigin+"/split-b", "text/html")
-	require.Equal(t, http.StatusOK, res.StatusCode)
-	repB := c.mustGetApp(t, client, financeOrigin+"/split-b-verify")
-	assert.Equal(t, "split-proxy", repB.Replica)
-	require.NotEmpty(t, repB.SessionID)
-	assert.NotEqual(t, repA.SessionID, repB.SessionID, "stateless split-service flow must issue distinct per-route session IDs")
 }

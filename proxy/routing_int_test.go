@@ -39,19 +39,17 @@ import (
 	"github.com/pomerium/pomerium/pkg/nullable"
 )
 
-// TestProxyIntegration covers end-to-end Envoy + Proxy behaviors that were
-// previously exercised only in the Docker Compose integration suite:
-// query encoding, load balancing policies, overlapping per-route downstream
-// client CAs, /.pomerium/jwt parity and timestamp format, literal-IP HTTPS
-// upstreams, and control-plane endpoints.
 func TestProxyIntegration(t *testing.T) {
+	ca1PEM, cert1, revokedCert1, crl1PEM := newClientCAWithRevokedCert(t, "client-ca-1")
+	ca2PEM, cert2, _, _ := newClientCAWithRevokedCert(t, "client-ca-2")
+
 	env := testenv.New(t)
 	env.Add(scenarios.NewIDP([]*scenarios.User{{Email: "user1@dogs.test"}}))
 	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
 		cfg.Options.RuntimeFlags[config.RuntimeFlagPomeriumJWTEndpoint] = true
+		cfg.Options.DownstreamMTLS.CRL = base64.StdEncoding.EncodeToString(crl1PEM)
 	}))
 
-	// 1. Echo upstream for query encoding, JWT header, and overlapping mTLS paths.
 	echoHandler := func(w http.ResponseWriter, r *http.Request) {
 		q := make(map[string]string, len(r.URL.Query()))
 		for k, v := range r.URL.Query() {
@@ -82,8 +80,6 @@ func TestProxyIntegration(t *testing.T) {
 			p.PassIdentityHeaders = new(true)
 		})
 
-	ca1PEM, cert1 := newSelfSignedClientCert(t, "client-ca-1")
-	ca2PEM, cert2 := newSelfSignedClientCert(t, "client-ca-2")
 	mtlsRoute := func(id, path string, caPEM []byte) testenv.Route {
 		return echoUp.Route().
 			From(env.SubdomainURL("mtls-overlap")).
@@ -97,7 +93,6 @@ func TestProxyIntegration(t *testing.T) {
 	ca1Route := mtlsRoute("mtls-ca1", "/ca1", ca1PEM)
 	ca2Route := mtlsRoute("mtls-ca2", "/ca2", ca2PEM)
 
-	// 2. Three distinct HTTP backends for ROUND_ROBIN, RING_HASH, and MAGLEV.
 	lbURLs := make([]string, 3)
 	for i := range lbURLs {
 		id := string(rune('1' + i))
@@ -123,7 +118,6 @@ func TestProxyIntegration(t *testing.T) {
 	rhRoute := lbRoute("/ring-hash", configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_RING_HASH)
 	maglevRoute := lbRoute("/maglev", configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_MAGLEV)
 
-	// 3. HTTPS upstream addressed by literal IP (127.0.0.1) with IP SAN cert.
 	ipSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil {
 			_, _ = w.Write([]byte("https"))
@@ -178,8 +172,6 @@ func TestProxyIntegration(t *testing.T) {
 
 	t.Run("load balancer", func(t *testing.T) {
 		hook := newSharedHook(t)
-
-		// Sign in once on the lb host so session-hashed policies hash consistently.
 		res, err := echoUp.Get(rrRoute, hook, upstreams.Path("/round-robin"), upstreams.AuthenticateAs("user1@dogs.test"))
 		require.NoError(t, err)
 		res.Body.Close()
@@ -224,8 +216,6 @@ func TestProxyIntegration(t *testing.T) {
 
 	t.Run("multiple downstream client CAs", func(t *testing.T) {
 		req := func(r testenv.Route, path string, cert *tls.Certificate) int {
-			// Use a fresh transport per call so each client certificate negotiates
-			// its own TLS handshake instead of reusing an earlier HTTP/2 connection.
 			var certs []tls.Certificate
 			if cert != nil {
 				certs = []tls.Certificate{*cert}
@@ -238,12 +228,23 @@ func TestProxyIntegration(t *testing.T) {
 			res.Body.Close()
 			return res.StatusCode
 		}
-		assert.Equal(t, http.StatusOK, req(ca1Route, "/ca1", cert1))
-		assert.Equal(t, httputil.StatusInvalidClientCertificate, req(ca2Route, "/ca2", cert1))
-		assert.Equal(t, httputil.StatusInvalidClientCertificate, req(ca1Route, "/ca1", cert2))
-		assert.Equal(t, http.StatusOK, req(ca2Route, "/ca2", cert2))
-		assert.Equal(t, httputil.StatusInvalidClientCertificate, req(ca1Route, "/ca1", nil))
-		assert.Equal(t, httputil.StatusInvalidClientCertificate, req(ca2Route, "/ca2", nil))
+		for _, tc := range []struct {
+			name  string
+			route testenv.Route
+			path  string
+			cert  *tls.Certificate
+			want  int
+		}{
+			{"ca1 valid", ca1Route, "/ca1", cert1, http.StatusOK},
+			{"ca1 revoked", ca1Route, "/ca1", revokedCert1, httputil.StatusInvalidClientCertificate},
+			{"ca1 cert on ca2", ca2Route, "/ca2", cert1, httputil.StatusInvalidClientCertificate},
+			{"ca2 cert on ca1", ca1Route, "/ca1", cert2, httputil.StatusInvalidClientCertificate},
+			{"ca2 valid", ca2Route, "/ca2", cert2, http.StatusOK},
+			{"ca1 no cert", ca1Route, "/ca1", nil, httputil.StatusInvalidClientCertificate},
+			{"ca2 no cert", ca2Route, "/ca2", nil, httputil.StatusInvalidClientCertificate},
+		} {
+			assert.Equal(t, tc.want, req(tc.route, tc.path, tc.cert), tc.name)
+		}
 	})
 
 	t.Run("pomerium jwt parity and timestamps", func(t *testing.T) {
@@ -295,22 +296,58 @@ func TestProxyIntegration(t *testing.T) {
 		assert.Equal(t, "https", string(body))
 	})
 
-	t.Run("control plane endpoints", func(t *testing.T) {
-		for _, path := range []string{endpoints.PathPing, endpoints.PathHealthz} {
-			res, err := echoUp.Get(qsRoute, upstreams.Path(path))
-			require.NoError(t, err)
-			res.Body.Close()
-			assert.Equal(t, http.StatusOK, res.StatusCode, path)
+	t.Run("control plane and hardening", func(t *testing.T) {
+		client := &http.Client{
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: env.ServerCAs()}},
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		}
-		noRedirect := upstreams.ClientHook(func(c *http.Client) *http.Client {
-			cp := *c
-			cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-			return &cp
-		})
-		res, err := echoUp.Get(qsRoute, noRedirect, upstreams.Path("/.pomerium"))
-		require.NoError(t, err)
-		res.Body.Close()
-		assert.Equal(t, 3, res.StatusCode/100, "/.pomerium should redirect")
+		doReq := func(rawURL string, headers map[string]string) (*http.Response, []byte) {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
+			require.NoError(t, err)
+			for k, v := range headers {
+				req.Header[k] = []string{v}
+			}
+			res, err := client.Do(req)
+			require.NoError(t, err)
+			body, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			require.NoError(t, err)
+			return res, body
+		}
+		qsOrigin, jwtOrigin, authOrigin := qsRoute.URL().Value(), jwtRoute.URL().Value(), env.AuthenticateURL().Value()
+		for _, tc := range []struct {
+			name    string
+			url     string
+			headers map[string]string
+			want    int
+		}{
+			{"proxy ping", qsOrigin + endpoints.PathPing, nil, http.StatusOK},
+			{"proxy healthz", qsOrigin + endpoints.PathHealthz, nil, http.StatusOK},
+			{"auth ping", authOrigin + endpoints.PathPing, nil, http.StatusOK},
+			{"auth healthz", authOrigin + endpoints.PathHealthz, nil, http.StatusOK},
+			{"auth dashboard", authOrigin + "/.pomerium/", nil, http.StatusFound},
+			{"signed-out user", jwtOrigin + "/.pomerium/user", map[string]string{"Accept": "text/html"}, http.StatusFound},
+			{"signed-out jwt", jwtOrigin + endpoints.PathPomeriumJWT, map[string]string{"Accept": "text/html"}, http.StatusFound},
+			{"signed-out webauthn", jwtOrigin + "/.pomerium/webauthn", map[string]string{"Accept": "text/html"}, http.StatusFound},
+			{"underscore header rejected", qsOrigin + "/", map[string]string{"Bad_Header": "1"}, http.StatusBadRequest},
+			{"escaped backslash rejected", qsOrigin + "/a%5cb", nil, http.StatusBadRequest},
+		} {
+			res, _ := doReq(tc.url, tc.headers)
+			assert.Equal(t, tc.want, res.StatusCode, tc.name)
+		}
+		for _, origin := range []string{qsOrigin, authOrigin} {
+			res, _ := doReq(origin+"/.pomerium", nil)
+			assert.Equal(t, 3, res.StatusCode/100, origin+"/.pomerium")
+		}
+		res, body := doReq(qsOrigin+endpoints.PathJWKS, nil)
+		require.Equal(t, http.StatusOK, res.StatusCode)
+		var jwks struct {
+			Keys []any `json:"keys"`
+		}
+		require.NoError(t, json.Unmarshal(body, &jwks))
+		assert.NotEmpty(t, jwks.Keys)
 	})
 }
 
@@ -327,25 +364,55 @@ func decodeRawJWTPayload(t *testing.T, raw string) map[string]any {
 	return out
 }
 
-func newSelfSignedClientCert(t *testing.T, cn string) ([]byte, *tls.Certificate) {
+func newClientCAWithRevokedCert(t *testing.T, cn string) (caPEM []byte, validCert, revokedCert *tls.Certificate, crlPEM []byte) {
 	t.Helper()
 	now := time.Now()
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	tmpl := &x509.Certificate{
+	caTmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
 		Subject:               pkix.Name{CommonName: cn},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
 	require.NoError(t, err)
-	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), &tls.Certificate{
-		Certificate: [][]byte{der},
-		PrivateKey:  key,
+	caCert, err := x509.ParseCertificate(caDER)
+	require.NoError(t, err)
+
+	issue := func(serial int64, leafCN string) *tls.Certificate {
+		k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		tmpl := &x509.Certificate{
+			SerialNumber: big.NewInt(serial),
+			Subject:      pkix.Name{CommonName: leafCN},
+			NotBefore:    now.Add(-time.Hour),
+			NotAfter:     now.Add(24 * time.Hour),
+			KeyUsage:     x509.KeyUsageDigitalSignature,
+			ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &k.PublicKey, caKey)
+		require.NoError(t, err)
+		return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: k}
 	}
+
+	validCert = issue(2, cn+"-valid")
+	revokedCert = issue(3, cn+"-revoked")
+	crlDER, err := x509.CreateRevocationList(rand.Reader, &x509.RevocationList{
+		Number:     big.NewInt(1),
+		ThisUpdate: now.Add(-time.Minute),
+		NextUpdate: now.Add(24 * time.Hour),
+		RevokedCertificateEntries: []x509.RevocationListEntry{{
+			SerialNumber:   big.NewInt(3),
+			RevocationTime: now.Add(-time.Minute),
+		}},
+	}, caCert, caKey)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}),
+		validCert,
+		revokedCert,
+		pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: crlDER})
 }
