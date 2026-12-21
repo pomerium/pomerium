@@ -22,7 +22,6 @@ import (
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
-	"github.com/pomerium/pomerium/internal/testenv/values"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
@@ -35,10 +34,6 @@ func newHTTPUpstream(
 	up.Handle("/", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "hello world") })
 	route := up.Route().
 		From(env.SubdomainURL(subdomain)).
-		To(values.Bind(up.Addr(), func(addr string) string {
-			// override the target protocol to use http://
-			return fmt.Sprintf("http://%s", addr)
-		})).
 		Policy(func(p *config.Policy) { p.AllowAnyAuthenticatedUser = true })
 	env.AddUpstream(up)
 	return up, route
@@ -203,11 +198,7 @@ func TestProgrammaticAPILogin(t *testing.T) {
 	up.Handle("/by-domain", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	route := up.Route().
 		From(env.SubdomainURL("api-login")).
-		To(values.Bind(up.Addr(), func(addr string) string { return "http://" + addr })).
-		Policy(func(p *config.Policy) {
-			p.AllowAnyAuthenticatedUser = false
-			p.AllowedDomains = []string{"dogs.test"}
-		})
+		Policy(func(p *config.Policy) { p.AllowedDomains = []string{"dogs.test"} })
 	env.AddUpstream(up)
 	env.Start()
 	snippets.WaitStartupComplete(env)
@@ -243,16 +234,12 @@ func TestProgrammaticAPILogin(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, http.StatusOK, res.StatusCode, "api login endpoint failed: %s", string(body))
 
-			loginURL, err := url.Parse(strings.TrimSpace(string(body)))
-			require.NoError(t, err, "api login must return a valid sign-in URL, got %q", string(body))
-
-			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, loginURL.String(), nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, strings.TrimSpace(string(body)), nil)
 			require.NoError(t, err)
 			req.Header.Set("Accept", "text/html")
 			client := &http.Client{Transport: capturedTransport, Jar: cj}
 			finalRes, err := upstreams.AuthenticateFlow(t.Context(), client, req, tc.email, false)
 			require.NoError(t, err)
-			_, _ = io.ReadAll(finalRes.Body)
 			finalRes.Body.Close()
 			assert.Equal(t, tc.wantStatus, finalRes.StatusCode)
 		})

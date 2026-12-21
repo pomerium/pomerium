@@ -82,35 +82,29 @@ func TestProxyIntegration(t *testing.T) {
 			p.PassIdentityHeaders = new(true)
 		})
 
-	ca1PEM, cert1 := newTestClientCAAndCert(t, "CA 1", "client-1")
-	ca2PEM, cert2 := newTestClientCAAndCert(t, "CA 2", "client-2")
-	ca1Route := echoUp.Route().
-		From(env.SubdomainURL("mtls-overlap")).
-		Policy(func(p *config.Policy) {
-			p.ID = "mtls-ca1"
-			p.Path = "/ca1"
-			p.TLSDownstreamClientCA = base64.StdEncoding.EncodeToString(ca1PEM)
-			p.AllowPublicUnauthenticatedAccess = true
-		})
-	ca2Route := echoUp.Route().
-		From(env.SubdomainURL("mtls-overlap")).
-		Policy(func(p *config.Policy) {
-			p.ID = "mtls-ca2"
-			p.Path = "/ca2"
-			p.TLSDownstreamClientCA = base64.StdEncoding.EncodeToString(ca2PEM)
-			p.AllowPublicUnauthenticatedAccess = true
-		})
+	ca1PEM, cert1 := newSelfSignedClientCert(t, "client-ca-1")
+	ca2PEM, cert2 := newSelfSignedClientCert(t, "client-ca-2")
+	mtlsRoute := func(id, path string, caPEM []byte) testenv.Route {
+		return echoUp.Route().
+			From(env.SubdomainURL("mtls-overlap")).
+			Policy(func(p *config.Policy) {
+				p.ID = id
+				p.Path = path
+				p.TLSDownstreamClientCA = base64.StdEncoding.EncodeToString(caPEM)
+				p.AllowPublicUnauthenticatedAccess = true
+			})
+	}
+	ca1Route := mtlsRoute("mtls-ca1", "/ca1", ca1PEM)
+	ca2Route := mtlsRoute("mtls-ca2", "/ca2", ca2PEM)
 
 	// 2. Three distinct HTTP backends for ROUND_ROBIN, RING_HASH, and MAGLEV.
-	lbServers := make([]*httptest.Server, 3)
 	lbURLs := make([]string, 3)
-	for i := range lbServers {
+	for i := range lbURLs {
 		id := string(rune('1' + i))
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("backend-" + id))
 		}))
 		t.Cleanup(srv.Close)
-		lbServers[i] = srv
 		lbURLs[i] = srv.URL
 	}
 	lbWeighted, err := config.ParseWeightedUrls(lbURLs...)
@@ -128,38 +122,43 @@ func TestProxyIntegration(t *testing.T) {
 	rrRoute := lbRoute("/round-robin", configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_ROUND_ROBIN)
 	rhRoute := lbRoute("/ring-hash", configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_RING_HASH)
 	maglevRoute := lbRoute("/maglev", configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_MAGLEV)
-	env.AddUpstream(echoUp)
 
 	// 3. HTTPS upstream addressed by literal IP (127.0.0.1) with IP SAN cert.
-	ipUp := upstreams.HTTP(values.Bind(env.SubdomainURL("ip-up"), func(_ string) *tls.Config {
-		cert := env.NewServerCert(&x509.Certificate{IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
-		return &tls.Config{
-			RootCAs:      env.ServerCAs(),
-			Certificates: []tls.Certificate{tls.Certificate(*cert)},
-			NextProtos:   []string{"http/1.1", "h2"},
-		}
-	}))
-	ipUp.Handle("/", func(w http.ResponseWriter, r *http.Request) {
+	ipSrv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS != nil {
 			_, _ = w.Write([]byte("https"))
 		} else {
 			_, _ = w.Write([]byte("http"))
 		}
-	})
-	ipRoute := ipUp.Route().
-		From(env.SubdomainURL("ip-up")).
-		To(values.Bind(ipUp.Addr(), func(addr string) string {
-			_, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				panic(err)
-			}
-			return "https://127.0.0.1:" + port
-		})).
-		Policy(func(p *config.Policy) { p.AllowPublicUnauthenticatedAccess = true })
-	env.AddUpstream(ipUp)
+	}))
+	ipCert := env.NewServerCert(&x509.Certificate{IPAddresses: []net.IP{net.IPv4(127, 0, 0, 1)}})
+	ipSrv.TLS = &tls.Config{
+		RootCAs:      env.ServerCAs(),
+		Certificates: []tls.Certificate{tls.Certificate(*ipCert)},
+		NextProtos:   []string{"http/1.1", "h2"},
+	}
+	ipSrv.StartTLS()
+	t.Cleanup(ipSrv.Close)
 
+	ipRoute := echoUp.Route().
+		From(env.SubdomainURL("ip-up")).
+		To(values.Const(ipSrv.URL)).
+		Policy(func(p *config.Policy) { p.AllowPublicUnauthenticatedAccess = true })
+
+	env.AddUpstream(echoUp)
 	env.Start()
 	snippets.WaitStartupComplete(env)
+
+	newSharedHook := func(t *testing.T) upstreams.RequestOption {
+		t.Helper()
+		cj, err := cookiejar.New(nil)
+		require.NoError(t, err)
+		shared := http.Client{Jar: cj}
+		return upstreams.ClientHook(func(c *http.Client) *http.Client {
+			shared.Transport = c.Transport
+			return &shared
+		})
+	}
 
 	t.Run("query string params", func(t *testing.T) {
 		res, err := echoUp.Get(qsRoute, upstreams.Query(url.Values{
@@ -178,18 +177,11 @@ func TestProxyIntegration(t *testing.T) {
 	})
 
 	t.Run("load balancer", func(t *testing.T) {
-		cj, err := cookiejar.New(nil)
-		require.NoError(t, err)
-		shared := http.Client{Jar: cj}
-		hook := upstreams.ClientHook(func(c *http.Client) *http.Client {
-			shared.Transport = c.Transport
-			return &shared
-		})
+		hook := newSharedHook(t)
 
 		// Sign in once on the lb host so session-hashed policies hash consistently.
 		res, err := echoUp.Get(rrRoute, hook, upstreams.Path("/round-robin"), upstreams.AuthenticateAs("user1@dogs.test"))
 		require.NoError(t, err)
-		_, _ = io.ReadAll(res.Body)
 		res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
 
@@ -243,7 +235,6 @@ func TestProxyIntegration(t *testing.T) {
 			}}
 			res, err := echoUp.Get(r, upstreams.Path(path), upstreams.ClientHook(func(*http.Client) *http.Client { return client }))
 			require.NoError(t, err)
-			_, _ = io.ReadAll(res.Body)
 			res.Body.Close()
 			return res.StatusCode
 		}
@@ -256,13 +247,7 @@ func TestProxyIntegration(t *testing.T) {
 	})
 
 	t.Run("pomerium jwt parity and timestamps", func(t *testing.T) {
-		cj, err := cookiejar.New(nil)
-		require.NoError(t, err)
-		shared := http.Client{Jar: cj}
-		hook := upstreams.ClientHook(func(c *http.Client) *http.Client {
-			shared.Transport = c.Transport
-			return &shared
-		})
+		hook := newSharedHook(t)
 
 		res, err := echoUp.Get(jwtRoute, hook, upstreams.AuthenticateAs("user1@dogs.test"))
 		require.NoError(t, err)
@@ -299,7 +284,7 @@ func TestProxyIntegration(t *testing.T) {
 	})
 
 	t.Run("upstream via IP address", func(t *testing.T) {
-		res, err := ipUp.Get(ipRoute)
+		res, err := echoUp.Get(ipRoute)
 		require.NoError(t, err)
 		body, err := io.ReadAll(res.Body)
 		res.Body.Close()
@@ -312,7 +297,6 @@ func TestProxyIntegration(t *testing.T) {
 		for _, path := range []string{endpoints.PathPing, endpoints.PathHealthz} {
 			res, err := echoUp.Get(qsRoute, upstreams.Path(path))
 			require.NoError(t, err)
-			_, _ = io.ReadAll(res.Body)
 			res.Body.Close()
 			assert.Equal(t, http.StatusOK, res.StatusCode, path)
 		}
@@ -323,7 +307,6 @@ func TestProxyIntegration(t *testing.T) {
 		})
 		res, err := echoUp.Get(qsRoute, noRedirect, upstreams.Path("/.pomerium"))
 		require.NoError(t, err)
-		_, _ = io.ReadAll(res.Body)
 		res.Body.Close()
 		assert.Equal(t, 3, res.StatusCode/100, "/.pomerium should redirect")
 	})
@@ -342,40 +325,25 @@ func decodeRawJWTPayload(t *testing.T, raw string) map[string]any {
 	return out
 }
 
-func newTestClientCAAndCert(t *testing.T, caCN, clientCN string) ([]byte, *tls.Certificate) {
+func newSelfSignedClientCert(t *testing.T, cn string) ([]byte, *tls.Certificate) {
 	t.Helper()
 	now := time.Now()
-	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	caTmpl := &x509.Certificate{
+	tmpl := &x509.Certificate{
 		SerialNumber:          big.NewInt(1),
-		Subject:               pkix.Name{CommonName: caCN},
+		Subject:               pkix.Name{CommonName: cn},
 		NotBefore:             now.Add(-time.Hour),
 		NotAfter:              now.Add(24 * time.Hour),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 		IsCA:                  true,
 	}
-	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	require.NoError(t, err)
-	caCert, err := x509.ParseCertificate(caDER)
-	require.NoError(t, err)
-	caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
-
-	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	leafTmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(2),
-		Subject:      pkix.Name{CommonName: clientCN},
-		NotBefore:    now.Add(-time.Hour),
-		NotAfter:     now.Add(24 * time.Hour),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
-	}
-	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
-	require.NoError(t, err)
-	return caPEM, &tls.Certificate{
-		Certificate: [][]byte{leafDER},
-		PrivateKey:  leafKey,
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), &tls.Certificate{
+		Certificate: [][]byte{der},
+		PrivateKey:  key,
 	}
 }
