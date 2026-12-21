@@ -152,16 +152,17 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				warmA := c.mustGetApp(t, aliceA, reportsOrigin+"/rev-warm-a")
 				require.NotEmpty(t, warmA.SessionID)
 				assert.Equal(t, "replica-b", c.mustGetApp(t, aliceB, reportsOrigin+"/rev-warm-b").Replica)
+				revA := c.cloneCookies(t, aliceA, c.replicaA.proxyAddr)
+				revB := c.cloneCookies(t, aliceB, c.replicaB.proxyAddr)
 
 				revokedAt := time.Now()
 				require.NoError(t, session.Delete(t.Context(), c.dbClient(t), warmA.SessionID))
 
-				elA := c.waitStatus(t, revokedAt, aliceA, reportsOrigin+"/poll-rev-a", http.StatusUnauthorized, "replica A did not observe session delete")
-				elB := c.waitStatus(t, revokedAt, aliceB, reportsOrigin+"/poll-rev-b", http.StatusUnauthorized, "replica B did not observe session delete")
+				elA, elB := c.waitBoth(t, revokedAt, revA, reportsOrigin+"/poll-rev-a", revB, reportsOrigin+"/poll-rev-b", http.StatusUnauthorized, "session delete convergence")
 				t.Logf("[%s] administrative revocation convergence: A=%s B=%s", b.name, elA, elB)
 
-				c.assertDenied(t, aliceA, reportsOrigin+"/rev-after-a/", http.StatusUnauthorized, "replica A after revocation")
-				c.assertDenied(t, aliceB, reportsOrigin+"/rev-after-b/", http.StatusUnauthorized, "replica B after revocation")
+				c.assertDenied(t, revA, reportsOrigin+"/rev-after-a/", http.StatusUnauthorized, "replica A after revocation")
+				c.assertDenied(t, revB, reportsOrigin+"/rev-after-b/", http.StatusUnauthorized, "replica B after revocation")
 				c.assertPairReaches(t, bobA, bobB, reportsOrigin+"/rev-bob")
 			})
 
@@ -176,14 +177,15 @@ func TestTwoReplicaConvergence(t *testing.T) {
 				assert.Equal(t, "engineering", c.mustGetApp(t, clientB, financeOrigin+"/claims-init-b").Department)
 
 				// Remove one of two groups (leaving admins) and change department.
+				probeA := c.cloneCookies(t, clientA, c.replicaA.proxyAddr)
+				probeB := c.cloneCookies(t, clientB, c.replicaB.proxyAddr)
 				changedAt := time.Now()
 				c.setUser(email, []string{"admins"}, "research")
 
-				elA := c.waitStatus(t, changedAt, clientA, reportsOrigin+"/claims-poll-a", http.StatusForbidden, "replica A still allowed reports after group removal")
-				elB := c.waitStatus(t, changedAt, clientB, reportsOrigin+"/claims-poll-b", http.StatusForbidden, "replica B still allowed reports after group removal")
+				elA, elB := c.waitBoth(t, changedAt, probeA, reportsOrigin+"/claims-poll-a", probeB, reportsOrigin+"/claims-poll-b", http.StatusForbidden, "changed claims convergence")
 				t.Logf("[%s] changed claims convergence: A=%s B=%s", b.name, elA, elB)
 
-				for name, cli := range map[string]*replicaClient{"replica-a": clientA, "replica-b": clientB} {
+				for name, cli := range map[string]*replicaClient{"replica-a": probeA, "replica-b": probeB} {
 					fin := c.mustGetApp(t, cli, financeOrigin+"/claims-after")
 					assert.Equal(t, upstreamEcho{Replica: name, Groups: "admins", Department: "research", SessionID: fin.SessionID}, fin)
 				}
@@ -447,18 +449,62 @@ func (c *multiReplicaCluster) assertDenied(t *testing.T, client *replicaClient, 
 	return p.RequestID
 }
 
-func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, client *replicaClient, rawURL string, want int, desc string) time.Duration {
-	t.Helper()
+func (c *multiReplicaCluster) pollStatus(ctx context.Context, startedAt time.Time, client *replicaClient, rawURL string, want int, desc string) (time.Duration, error) {
 	deadline := startedAt.Add(convergenceBudget)
+	hc := *client.http
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for {
-		if res, _ := c.get(t, client, rawURL, "application/json"); res.StatusCode == want {
-			return time.Since(startedAt)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return 0, err
+		}
+		req.Header.Set("Accept", "application/json")
+		res, err := hc.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			if res.StatusCode == want {
+				elapsed := time.Since(startedAt)
+				if elapsed > convergenceBudget {
+					return elapsed, fmt.Errorf("%s exceeded budget (elapsed %s, budget %s)", desc, elapsed.Round(time.Millisecond), convergenceBudget)
+				}
+				return elapsed, nil
+			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("%s (elapsed %s, budget %s)", desc, time.Since(startedAt).Round(time.Millisecond), convergenceBudget)
+			return time.Since(startedAt), fmt.Errorf("%s (elapsed %s, budget %s)", desc, time.Since(startedAt).Round(time.Millisecond), convergenceBudget)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+func (c *multiReplicaCluster) waitStatus(t *testing.T, startedAt time.Time, client *replicaClient, rawURL string, want int, desc string) time.Duration {
+	t.Helper()
+	elapsed, err := c.pollStatus(t.Context(), startedAt, client, rawURL, want, desc)
+	require.NoError(t, err)
+	return elapsed
+}
+
+func (c *multiReplicaCluster) waitBoth(t *testing.T, startedAt time.Time, clientA *replicaClient, urlA string, clientB *replicaClient, urlB string, want int, desc string) (time.Duration, time.Duration) {
+	t.Helper()
+	var (
+		elA, elB   time.Duration
+		errA, errB error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		elA, errA = c.pollStatus(t.Context(), startedAt, clientA, urlA, want, desc+" (replica A)")
+	}()
+	go func() {
+		defer wg.Done()
+		elB, errB = c.pollStatus(t.Context(), startedAt, clientB, urlB, want, desc+" (replica B)")
+	}()
+	wg.Wait()
+	require.NoError(t, errA)
+	require.NoError(t, errB)
+	return elA, elB
 }
 
 type pomeriumProc struct {
@@ -466,17 +512,26 @@ type pomeriumProc struct {
 	name, dir, sockDir, cfgPath, proxyAddr, grpcAddr, healthAddr string
 	extraEnv                                                     []string
 
-	mu   sync.Mutex
-	cmd  *exec.Cmd
-	done chan error
+	mu      sync.Mutex
+	cmd     *exec.Cmd
+	done    chan struct{}
+	exitErr error
 }
 
 func (p *pomeriumProc) start() {
 	p.t.Helper()
+	require.NoError(p.t, p.startErr())
+}
+
+func (p *pomeriumProc) startErr() error {
 	exe, err := os.Executable()
-	require.NoError(p.t, err)
+	if err != nil {
+		return err
+	}
 	logFile, err := os.OpenFile(filepath.Join(p.dir, "pomerium.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-	require.NoError(p.t, err)
+	if err != nil {
+		return err
+	}
 
 	cmd := exec.Command(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -492,21 +547,33 @@ func (p *pomeriumProc) start() {
 	)
 	cmd.Env = append(cmd.Env, p.extraEnv...)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	require.NoError(p.t, cmd.Start())
+	if err := cmd.Start(); err != nil {
+		_ = logFile.Close()
+		return err
+	}
 	_ = logFile.Close()
 
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	done := make(chan struct{})
 	p.mu.Lock()
-	p.cmd, p.done = cmd, done
+	p.cmd, p.done, p.exitErr = cmd, done, nil
 	p.mu.Unlock()
+	go func() {
+		err := cmd.Wait()
+		p.mu.Lock()
+		p.exitErr = err
+		p.mu.Unlock()
+		close(done)
+	}()
 
 	client := &http.Client{Timeout: time.Second}
 	lastReadyz := "no response"
 	for deadline := time.Now().Add(startupBudget); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		select {
-		case err := <-done:
-			p.t.Fatalf("pomerium %s exited before ready (%v)\nlogs:\n%s", p.name, err, p.dumpLogs())
+		case <-done:
+			p.mu.Lock()
+			exitErr := p.exitErr
+			p.mu.Unlock()
+			return fmt.Errorf("pomerium %s exited before ready (%w)\nlogs:\n%s", p.name, exitErr, p.dumpLogs())
 		default:
 		}
 		res, err := client.Get("http://" + p.healthAddr + "/readyz")
@@ -517,11 +584,11 @@ func (p *pomeriumProc) start() {
 		body, _ := io.ReadAll(res.Body)
 		res.Body.Close()
 		if res.StatusCode == http.StatusOK {
-			return
+			return nil
 		}
 		lastReadyz = fmt.Sprintf("HTTP %d: %s", res.StatusCode, strings.TrimSpace(string(body)))
 	}
-	p.t.Fatalf("pomerium %s did not become ready within %s (last /readyz: %s)\nlogs:\n%s", p.name, startupBudget, lastReadyz, p.dumpLogs())
+	return fmt.Errorf("pomerium %s did not become ready within %s (last /readyz: %s)\nlogs:\n%s", p.name, startupBudget, lastReadyz, p.dumpLogs())
 }
 
 func (p *pomeriumProc) stop() {
@@ -540,6 +607,41 @@ func (p *pomeriumProc) stop() {
 		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		<-done
 	}
+}
+
+func TestPomeriumProc_EarlyExitCleanupDoesNotHang(t *testing.T) {
+	dir := t.TempDir()
+	p := &pomeriumProc{
+		t: t, name: "bad-cfg", dir: dir, sockDir: dir,
+		cfgPath: filepath.Join(dir, "missing.yaml"), healthAddr: "127.0.0.1:1",
+	}
+	err := p.startErr()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exited before ready")
+
+	stopped := make(chan struct{})
+	go func() {
+		p.stop()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("pomeriumProc.stop hung after early subprocess exit")
+	}
+}
+
+func TestPollStatus_RejectsLateMatch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	c := &multiReplicaCluster{}
+	rc := &replicaClient{http: srv.Client()}
+	_, err := c.pollStatus(t.Context(), time.Now().Add(-convergenceBudget-time.Second), rc, srv.URL, http.StatusUnauthorized, "late match")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exceeded budget")
 }
 
 func (p *pomeriumProc) dumpLogs() string {
