@@ -1,67 +1,6 @@
 local utils = import '../utils.libsonnet';
 local Routes = (import './routes.libsonnet').Routes;
 
-local KubernetesDeployment(name, image, environment) =
-  {
-    apiVersion: 'apps/v1',
-    kind: 'Deployment',
-    metadata: {
-      namespace: 'default',
-      name: name,
-    },
-    spec: {
-      replicas: 1,
-      selector: { matchLabels: { app: name } },
-      template: {
-        metadata: {
-          labels: { app: name },
-        },
-        spec: {
-          containers: [{
-            name: name,
-            image: image,
-            imagePullPolicy: 'IfNotPresent',
-            ports: [
-              { name: 'http', containerPort: 80 },
-              { name: 'https', containerPort: 443 },
-              { name: 'quic', containerPort: 443, protocol: 'UDP' },
-              { name: 'grpc', containerPort: 5443 },
-            ],
-            env: [
-              {
-                name: k,
-                value: environment[k],
-              }
-              for k in std.objectFields(environment)
-            ],
-          }],
-        },
-      },
-    },
-  };
-
-local KubernetesService(name) =
-  {
-    apiVersion: 'v1',
-    kind: 'Service',
-    metadata: {
-      namespace: 'default',
-      name: name,
-      labels: { app: name },
-    },
-    spec: {
-      type: 'NodePort',
-      selector: { app: name },
-      ports: [
-        { name: 'http', port: 80, targetPort: 'http', nodePort: 80 },
-        { name: 'https', port: 443, targetPort: 'https', nodePort: 443 },
-        { name: 'quic', port: 443, targetPort: 'quic', nodePort: 443, protocol: 'UDP' },
-        { name: 'grpc', port: 5443, targetPort: 'grpc', nodePort: 5443 },
-      ],
-    },
-  };
-
-
 local Environment(mode, idp, authentication_flow, dns_suffix) =
   {
     AUTHENTICATE_SERVICE_URL: 'https://authenticate.localhost.pomerium.io',
@@ -212,8 +151,4 @@ function(mode, idp, authentication_flow, dns_suffix='') {
       }, ['authenticate.localhost.pomerium.io']),
     volumes: {},
   },
-  kubernetes: [
-    KubernetesService(name),
-    KubernetesDeployment(name, image, environment),
-  ],
 }
