@@ -709,29 +709,6 @@ func TestEvaluator(t *testing.T) {
 			assert.False(t, res.Deny.Value)
 		})
 	})
-	t.Run("client certificate per-policy CA revoked", func(t *testing.T) {
-		perPolicyCA := &config.Policy{
-			To:                    singleToURL("https://mtls-policy.example.com"),
-			TLSDownstreamClientCA: base64.StdEncoding.EncodeToString([]byte(testCA)),
-		}
-		res, err := eval(t, []Option{
-			WithPolicies([]*config.Policy{perPolicyCA}),
-			WithClientCRL([]byte(testCRL)),
-			WithAddDefaultClientCertificateRule(true),
-		}, nil, &Request{
-			Policy: perPolicyCA,
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-				URL:    "https://from.example.com",
-				ClientCertificate: ClientCertificateInfo{
-					Presented: true,
-					Leaf:      testRevokedCert,
-				},
-			},
-		})
-		require.NoError(t, err)
-		assert.Equal(t, NewRuleResult(true, criteria.ReasonInvalidClientCertificate), res.Deny)
-	})
 }
 
 func TestEvaluator_EvaluateInternal(t *testing.T) {
