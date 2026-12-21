@@ -102,7 +102,7 @@ for (const [name, results, message] of [
   });
 }
 
-test('keeps a completed flaky retry as a warning', () => {
+test('keeps a completed flaky retry as a warning and lists it separately from clean passes', () => {
   const summary = generateSummary(playwrightResults('flaky', {
     attempts: [
       { status: 'failed', duration: 800 },
@@ -112,6 +112,9 @@ test('keeps a completed flaky retry as a warning', () => {
 
   assert.equal(summary.failed, false);
   assert.match(summary.markdown, /## ⚠️ Acceptance Test Summary/);
+  assert.match(summary.markdown, /\| ✅ Passed \| 0 \|/);
+  assert.match(summary.markdown, /\| ⚠️ Flaky \(passed on retry\) \| 1 \|/);
+  assert.match(summary.markdown, /### ⚠️ Flaky Tests \(Passed on Retry\)\n\n- `signs in through OIDC` in `authn\/login\.spec\.ts` \(passed on attempt 2\)/);
 });
 
 test('writes an unavailable summary before exiting nonzero', (t) => {

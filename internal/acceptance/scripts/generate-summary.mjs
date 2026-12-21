@@ -414,7 +414,8 @@ function generateSummary(results, featureMap, fullRun = false) {
   const passed = allTests.filter((test) => categorizeStatus(test.status) === 'passed').length;
   const failed = allTests.filter((test) => categorizeStatus(test.status) === 'failed').length;
   const skipped = allTests.filter((test) => categorizeStatus(test.status) === 'skipped').length;
-  const flaky = allTests.filter((test) => categorizeStatus(test.status) === 'flaky').length;
+  const flakyTests = allTests.filter((test) => categorizeStatus(test.status) === 'flaky');
+  const flaky = flakyTests.length;
   const duration = results.stats?.duration || allTests.reduce((sum, test) => sum + test.duration, 0);
 
   const missingFiles = fullRun
@@ -431,11 +432,20 @@ function generateSummary(results, featureMap, fullRun = false) {
   lines.push(`| ✅ Passed | ${passed} |`);
   lines.push(`| ❌ Failed | ${failed} |`);
   if (flaky > 0) {
-    lines.push(`| ⚠️ Flaky | ${flaky} |`);
+    lines.push(`| ⚠️ Flaky (passed on retry) | ${flaky} |`);
   }
   lines.push(`| ⊘ Skipped | ${skipped} |`);
   lines.push(`| ⏱️ Duration | ${formatDuration(duration)} |`);
   lines.push('');
+
+  if (flakyTests.length > 0) {
+    lines.push('### ⚠️ Flaky Tests (Passed on Retry)\n');
+    for (const test of flakyTests) {
+      const file = test.file ? ` in \`${test.file}\`` : '';
+      lines.push(`- \`${test.fullTitle}\`${file} (passed on attempt ${test.attempts.length})`);
+    }
+    lines.push('');
+  }
 
   if (missingFiles.length > 0) {
     lines.push('### ❌ Mapped Specs Not Executed\n');
