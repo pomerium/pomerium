@@ -389,40 +389,68 @@ func TestEvaluator(t *testing.T) {
 			name      string
 			policy    *config.Policy
 			opts      []Option
+			presented bool
 			cert      string
 			wantAllow RuleResult
 			wantDeny  RuleResult
 		}{
 			{
-				name:     "per-policy CA rejects untrusted cert",
-				policy:   perPolicyCA,
-				opts:     []Option{WithAddDefaultClientCertificateRule(true)},
-				cert:     testUntrustedCert,
-				wantDeny: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+				name:      "per-policy CA rejects missing cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: false,
+				wantDeny:  NewRuleResult(true, criteria.ReasonClientCertificateRequired),
 			},
 			{
-				name:   "per-policy CA accepts valid cert",
-				policy: perPolicyCA,
-				opts:   []Option{WithAddDefaultClientCertificateRule(true)},
-				cert:   testValidCert,
+				name:      "per-policy CA rejects untrusted cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
 			},
 			{
-				name:   "global CA accepts valid cert",
-				policy: globalCAPolicy,
-				opts:   []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
-				cert:   testValidCert,
+				name:      "per-policy CA accepts valid cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testValidCert,
 			},
 			{
-				name:     "explicit invalid_client_certificate rule rejects untrusted cert",
-				policy:   explicitRulePolicy,
-				opts:     []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
-				cert:     testUntrustedCert,
-				wantDeny: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+				name:      "global CA rejects missing cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: false,
+				wantDeny:  NewRuleResult(true, criteria.ReasonClientCertificateRequired),
+			},
+			{
+				name:      "global CA rejects untrusted cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+			{
+				name:      "global CA accepts valid cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testValidCert,
+			},
+			{
+				name:      "explicit invalid_client_certificate rule rejects untrusted cert",
+				policy:    explicitRulePolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
 			},
 			{
 				name:      "explicit invalid_client_certificate allow rule accepts untrusted cert",
 				policy:    allowInvalidPolicy,
 				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				presented: true,
 				cert:      testUntrustedCert,
 				wantAllow: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
 			},
@@ -435,7 +463,7 @@ func TestEvaluator(t *testing.T) {
 						Method: http.MethodGet,
 						URL:    "https://from.example.com",
 						ClientCertificate: ClientCertificateInfo{
-							Presented: true,
+							Presented: tc.presented,
 							Leaf:      tc.cert,
 						},
 					},
