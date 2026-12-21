@@ -50,20 +50,13 @@ func newHTTPUpstream(
 	return up, route
 }
 
-func useNoopTracerForStateless(t *testing.T, flow string) {
-	t.Helper()
-	if flow == "stateless" {
-		// Stateless HPKE key fetch uses otelhttp with the global tracer provider.
-		prev := otel.GetTracerProvider()
-		otel.SetTracerProvider(noop.NewTracerProvider())
-		t.Cleanup(func() { otel.SetTracerProvider(prev) })
-	}
-}
-
 func TestDifferentAudiencesShareSession(t *testing.T) {
 	// ENG-2977: routes with different idp_access_token_allowed_audiences but the
-	// same IdP should share a session.
+	// same IdP should share a session. Before the fix, different audiences caused
+	// different provider hashes, which forced a re-login when navigating between
+	// routes even though the underlying IdP session was the same.
 	env := testenv.New(t)
+
 	env.Add(scenarios.NewIDP([]*scenarios.User{{Email: "test@example.com"}}))
 
 	aud1 := []string{"audience1", "audience2"}
@@ -73,12 +66,19 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	upstreamB, routeB := newHTTPUpstream(env, "aud-b")
 	upstreamC, routeC := newHTTPUpstream(env, "aud-c")
 
+	// Set different audiences on each route.
 	routeA.Policy(func(p *config.Policy) {
 		p.IDPAccessTokenAllowedAudiences = &aud1
-		p.DependsOn = []string{strings.TrimPrefix(routeB.URL().Value(), "https://")}
 	})
 	routeB.Policy(func(p *config.Policy) {
 		p.IDPAccessTokenAllowedAudiences = &aud2
+	})
+
+	// Link routes so that authenticating to A propagates session to B.
+	routeA.Policy(func(p *config.Policy) {
+		p.DependsOn = []string{
+			strings.TrimPrefix(routeB.URL().Value(), "https://"),
+		}
 	})
 
 	env.Start()
@@ -90,12 +90,15 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	withSharedClient := upstreams.ClientHook(
 		func(_ *http.Client) *http.Client { return &sharedClient })
 
+	// Authenticate to route A (which has audience1).
 	resp, err := upstreamA.Get(routeA, withSharedClient, upstreams.AuthenticateAs("test@example.com"))
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
 
+	// Route B (audience2) should be accessible without re-login because both
+	// routes share the same IdP — audiences should not affect provider identity.
 	sharedClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
@@ -103,15 +106,26 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode,
 		"route with different audiences but same IdP should not require re-login")
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
 
+	// Route C is outside depends_on, so the session must not carry over to it.
 	resp, err = upstreamC.Get(routeC, withSharedClient)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusFound, resp.StatusCode,
 		"route outside depends_on must still redirect to sign in")
-	_, _ = io.ReadAll(resp.Body)
+	io.ReadAll(resp.Body)
 	resp.Body.Close()
+}
+
+func useNoopTracerForStateless(t *testing.T, flow string) {
+	t.Helper()
+	if flow == "stateless" {
+		// Stateless HPKE key fetch uses otelhttp with the global tracer provider.
+		prev := otel.GetTracerProvider()
+		otel.SetTracerProvider(noop.NewTracerProvider())
+		t.Cleanup(func() { otel.SetTracerProvider(prev) })
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
