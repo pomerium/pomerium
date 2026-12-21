@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/url"
 	"testing"
@@ -175,6 +176,10 @@ func TestEvaluator(t *testing.T) {
 			{AllowedUsers: []string{"a@example.com"}},
 		},
 	}
+	userIDPolicy := &config.Policy{
+		To:           config.WeightedURLs{{URL: *mustParseURL("https://to6.example.com")}},
+		AllowedUsers: []string{"user1"},
+	}
 	domainPolicy := &config.Policy{
 		To:             config.WeightedURLs{{URL: *mustParseURL("https://to7.example.com")}},
 		AllowedDomains: []string{"example.com"},
@@ -207,7 +212,7 @@ func TestEvaluator(t *testing.T) {
 			},
 		},
 	}
-	policies := []*config.Policy{k8sPolicy, gcpPolicy, emailPolicy, subPolicy, domainPolicy, getPolicy, mcpPolicy}
+	policies := []*config.Policy{k8sPolicy, gcpPolicy, emailPolicy, subPolicy, userIDPolicy, domainPolicy, getPolicy, mcpPolicy}
 	options := []Option{
 		WithAuthenticateURL("https://authn.example.com"),
 		WithPolicies(policies),
@@ -249,6 +254,18 @@ func TestEvaluator(t *testing.T) {
 			&user.User{Id: "user1", Email: "a@example.com"},
 		}, &Request{
 			Policy:  subPolicy,
+			Session: RequestSession{ID: "session1"},
+			HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
+		})
+		require.NoError(t, err)
+		assert.True(t, res.Allow.Value)
+	})
+	t.Run("user id allowed", func(t *testing.T) {
+		res, err := eval(t, options, []proto.Message{
+			&session.Session{Id: "session1", UserId: "user1"},
+			&user.User{Id: "user1", Email: "a@example.com"},
+		}, &Request{
+			Policy:  userIDPolicy,
 			Session: RequestSession{ID: "session1"},
 			HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 		})
@@ -329,6 +346,86 @@ func TestEvaluator(t *testing.T) {
 			assert.True(t, res.Allow.Value)
 			assert.False(t, res.Deny.Value)
 		})
+	})
+	t.Run("client certificates", func(t *testing.T) {
+		encodedCA := base64.StdEncoding.EncodeToString([]byte(testCA))
+		perPolicyCA := &config.Policy{
+			To:                    singleToURL("https://mtls-policy.example.com"),
+			TLSDownstreamClientCA: encodedCA,
+		}
+		globalCAPolicy := &config.Policy{
+			To: singleToURL("https://mtls-global.example.com"),
+		}
+		explicitRulePolicy := &config.Policy{
+			To: singleToURL("https://mtls-explicit.example.com"),
+			Policy: &config.PPLPolicy{
+				Policy: &parser.Policy{
+					Rules: []parser.Rule{{
+						Action: parser.ActionDeny,
+						Or: []parser.Criterion{{
+							Name: "invalid_client_certificate",
+							Data: parser.Boolean(true),
+						}},
+					}},
+				},
+			},
+		}
+
+		for _, tc := range []struct {
+			name     string
+			policy   *config.Policy
+			opts     []Option
+			cert     string
+			wantDeny RuleResult
+		}{
+			{
+				name:     "per-policy CA rejects untrusted cert",
+				policy:   perPolicyCA,
+				opts:     []Option{WithAddDefaultClientCertificateRule(true)},
+				cert:     testUntrustedCert,
+				wantDeny: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+			{
+				name:   "per-policy CA accepts valid cert",
+				policy: perPolicyCA,
+				opts:   []Option{WithAddDefaultClientCertificateRule(true)},
+				cert:   testValidCert,
+			},
+			{
+				name:   "global CA accepts valid cert",
+				policy: globalCAPolicy,
+				opts:   []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				cert:   testValidCert,
+			},
+			{
+				name:     "explicit invalid_client_certificate rule rejects untrusted cert",
+				policy:   explicitRulePolicy,
+				opts:     []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				cert:     testUntrustedCert,
+				wantDeny: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				evalOpts := append([]Option{WithPolicies([]*config.Policy{tc.policy})}, tc.opts...)
+				res, err := eval(t, evalOpts, nil, &Request{
+					Policy: tc.policy,
+					HTTP: RequestHTTP{
+						Method: http.MethodGet,
+						URL:    "https://from.example.com",
+						ClientCertificate: ClientCertificateInfo{
+							Presented: true,
+							Leaf:      tc.cert,
+						},
+					},
+				})
+				require.NoError(t, err)
+				if tc.wantDeny.Value {
+					assert.Equal(t, tc.wantDeny, res.Deny)
+				} else {
+					assert.False(t, res.Deny.Value)
+				}
+			})
+		}
 	})
 }
 

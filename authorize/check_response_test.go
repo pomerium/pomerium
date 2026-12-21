@@ -1,6 +1,7 @@
 package authorize
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -251,12 +252,24 @@ func TestAuthorize_handleResult(t *testing.T) {
 		assert.Equal(t, int32(200), int32(res.GetDeniedResponse().GetStatus().GetCode())) // MCP uses 200 OK with JSON-RPC error
 
 		body := res.GetDeniedResponse().GetBody()
-		assert.Contains(t, body, `"jsonrpc":"2.0"`)
-		assert.Contains(t, body, `"id":42`)
-		assert.Contains(t, body, `"error"`)
-		assert.Contains(t, body, `"code":-32602`) // Invalid params error code
-		assert.Contains(t, body, "access denied")
-		assert.Contains(t, body, "test-request-id-123")
+		var rpcResp struct {
+			JSONRPC string `json:"jsonrpc"`
+			ID      int    `json:"id"`
+			Error   struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Data    struct {
+					RequestID string `json:"request_id"`
+				} `json:"data"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &rpcResp))
+		assert.Equal(t, "2.0", rpcResp.JSONRPC)
+		assert.Equal(t, 42, rpcResp.ID)
+		assert.Equal(t, -32602, rpcResp.Error.Code)
+		assert.Contains(t, rpcResp.Error.Message, "access denied")
+		assert.Contains(t, rpcResp.Error.Message, "test-request-id-123")
+		assert.Equal(t, "test-request-id-123", rpcResp.Error.Data.RequestID)
 
 		headers := res.GetDeniedResponse().GetHeaders()
 
@@ -277,6 +290,13 @@ func TestAuthorize_handleResult(t *testing.T) {
 		assert.True(t, contentTypeFound, "Content-Type header should be set")
 		assert.True(t, cacheControlFound, "Cache-Control header should be set")
 		assert.True(t, corsOriginFound, "CORS Access-Control-Allow-Origin header should be set")
+	})
+	t.Run("mcp-route-denied-zero-id", func(t *testing.T) {
+		ctx := requestid.WithValue(t.Context(), "zero-id-test")
+		res := deniedResponseForMCP(ctx, mustID(0.0))
+		body := res.GetDeniedResponse().GetBody()
+		assert.Contains(t, body, `"id":0`)
+		assert.Contains(t, body, "zero-id-test")
 	})
 	t.Run("mcp-request-with-tool-call-denied", func(t *testing.T) {
 		ctx := t.Context()
@@ -659,6 +679,7 @@ func TestShouldRedirect(t *testing.T) {
 		{name: "grpc-web+json", headers: map[string]string{"content-type": "application/grpc-web+json"}, want: false},
 		{name: "json", headers: map[string]string{"accept": "application/json"}, want: false},
 		{name: "html", headers: map[string]string{"accept": "text/html"}, want: true},
+		{name: "accept wildcard", headers: map[string]string{"accept": "*/*"}, want: true},
 		{name: "x-pomerium-authorization", headers: map[string]string{"x-pomerium-authorization": "jwt"}, want: false},
 		{name: "authorization pomerium", headers: map[string]string{"authorization": "Pomerium jwt"}, want: false},
 		{name: "authorization bearer pomerium", headers: map[string]string{"authorization": "Bearer Pomerium-jwt"}, want: false},
