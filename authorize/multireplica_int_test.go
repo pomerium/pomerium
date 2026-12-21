@@ -144,6 +144,7 @@ func TestTwoReplicaConvergence(t *testing.T) {
 
 			t.Run("administrative revocation converges on both replicas", func(t *testing.T) {
 				aliceA, aliceB := c.signInPair(t, "alice@company.com")
+				bobA, bobB := c.signInPair(t, "bob@company.com")
 
 				warmA := c.mustGetApp(t, aliceA, reportsOrigin+"/rev-warm-a")
 				require.NotEmpty(t, warmA.SessionID)
@@ -158,6 +159,7 @@ func TestTwoReplicaConvergence(t *testing.T) {
 
 				c.assertDenied(t, aliceA, reportsOrigin+"/rev-after-a/", http.StatusUnauthorized, "replica A after revocation")
 				c.assertDenied(t, aliceB, reportsOrigin+"/rev-after-b/", http.StatusUnauthorized, "replica B after revocation")
+				c.assertPairReaches(t, bobA, bobB, reportsOrigin+"/rev-bob")
 			})
 
 			t.Run("changed claims converge on both replicas", func(t *testing.T) {
