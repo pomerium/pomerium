@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_config_route_v3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -467,12 +468,10 @@ func (b *Builder) buildPolicyRouteRouteAction(options *config.Options, policy *c
 				},
 				Terminal: true,
 			},
-			// if the routing key is missing, hash by the ip.
+			// if the routing key is missing, hash by a cookie.
 			{
-				PolicySpecifier: &envoy_config_route_v3.RouteAction_HashPolicy_ConnectionProperties_{
-					ConnectionProperties: &envoy_config_route_v3.RouteAction_HashPolicy_ConnectionProperties{
-						SourceIp: true,
-					},
+				PolicySpecifier: &envoy_config_route_v3.RouteAction_HashPolicy_Cookie_{
+					Cookie: getCookieHashPolicy(options),
 				},
 				Terminal: true,
 			},
@@ -704,4 +703,26 @@ func getRewriteHeadersMetadata(headers []config.RewriteHeader) *structpb.Value {
 	_ = json.Unmarshal(bs, &obj)
 	v, _ := structpb.NewValue(obj)
 	return v
+}
+
+func getCookieHashPolicy(options *config.Options) *envoy_config_route_v3.RouteAction_HashPolicy_Cookie {
+	c := new(envoy_config_route_v3.RouteAction_HashPolicy_Cookie)
+	c.Name = options.CookieName + "_affinity"
+	c.Path = "/"
+	c.Ttl = durationpb.New(365 * 24 * time.Hour)
+	c.Attributes = []*envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{{
+		Name: "Secure",
+	}}
+	if options.CookieSameSite != "" {
+		c.Attributes = append(c.Attributes, &envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{
+			Name:  "SameSite",
+			Value: options.CookieSameSite,
+		})
+	}
+	if options.CookieHTTPOnly {
+		c.Attributes = append(c.Attributes, &envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{
+			Name: "HttpOnly",
+		})
+	}
+	return c
 }
