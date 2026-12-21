@@ -49,6 +49,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 
 	upstreamA, routeA := newHTTPUpstream(env, "aud-a")
 	upstreamB, routeB := newHTTPUpstream(env, "aud-b")
+	upstreamC, routeC := newHTTPUpstream(env, "aud-c")
 
 	// Set different audiences on each route.
 	routeA.Policy(func(p *config.Policy) {
@@ -90,6 +91,14 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusOK, resp.StatusCode,
 		"route with different audiences but same IdP should not require re-login")
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+
+	// Route C is outside depends_on, so the session must not carry over to it.
+	resp, err = upstreamC.Get(routeC, withSharedClient)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusFound, resp.StatusCode,
+		"route outside depends_on must still redirect to sign in")
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
 }
