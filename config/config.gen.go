@@ -156,6 +156,7 @@ type GlobalOptions struct {
 	OriginatorID                       Value[string]                                `json:"originator_id,omitzero" mapstructure:"originator_id" yaml:"originator_id,omitempty"`
 	PathWithEscapedSlashesAction       Value[configpb.PathWithEscapedSlashesAction] `json:"path_with_escaped_slashes_action,omitzero" mapstructure:"path_with_escaped_slashes_action" yaml:"path_with_escaped_slashes_action,omitempty"`
 	ReadonlyConsoleAudiences           Value[[]string]                              `json:"readonly_console_audiences,omitzero" mapstructure:"readonly_console_audiences" yaml:"readonly_console_audiences,omitempty"`
+	RejectPathSemicolons               Value[bool]                                  `json:"reject_path_semicolons,omitzero" mapstructure:"reject_path_semicolons" yaml:"reject_path_semicolons,omitempty"`
 	SessionRecordingConcurrency        Value[uint32]                                `json:"session_recording_concurrency,omitzero" mapstructure:"session_recording_concurrency" yaml:"session_recording_concurrency,omitempty"`
 	SSHTwoPersonApprovalRequestTimeout Value[time.Duration]                         `json:"ssh_two_person_approval_request_timeout,omitzero" mapstructure:"ssh_two_person_approval_request_timeout" yaml:"ssh_two_person_approval_request_timeout,omitempty"`
 	TailscaleListeners                 Value[[]TailscaleListenerSettings]           `json:"tailscale_listeners,omitzero" mapstructure:"tailscale_listeners" yaml:"tailscale_listeners,omitempty"`
@@ -671,6 +672,7 @@ func setGlobalOptionsFromProto(dst *GlobalOptions, src *configpb.Settings) error
 		setNullableStringFromProto(&dst.OriginatorID, src.OriginatorId),
 		setNullablePathWithEscapedSlashesActionFromProto(&dst.PathWithEscapedSlashesAction, src.PathWithEscapedSlashesAction),
 		setNullableStringListFromProto(&dst.ReadonlyConsoleAudiences, src.ReadonlyConsoleAudiences),
+		setNullableBoolFromProto(&dst.RejectPathSemicolons, src.RejectPathSemicolons),
 		setNullableUInt32FromProto(&dst.SessionRecordingConcurrency, src.SessionRecordingConcurrency),
 		setNullableDurationFromProto(&dst.SSHTwoPersonApprovalRequestTimeout, src.SshTwoPersonApprovalRequestTimeout),
 		setNullableSliceOfTailscaleListenerSettingsFromProto(&dst.TailscaleListeners, src.TailscaleListeners),
@@ -1299,6 +1301,7 @@ func setGlobalOptionsToProto(dst **configpb.Settings, src *GlobalOptions) error 
 		setNullableStringToProto(&obj.OriginatorId, src.OriginatorID),
 		setNullablePathWithEscapedSlashesActionToProto(&obj.PathWithEscapedSlashesAction, src.PathWithEscapedSlashesAction),
 		setNullableStringListToProto(&obj.ReadonlyConsoleAudiences, src.ReadonlyConsoleAudiences),
+		setNullableBoolToProto(&obj.RejectPathSemicolons, src.RejectPathSemicolons),
 		setNullableUInt32ToProto(&obj.SessionRecordingConcurrency, src.SessionRecordingConcurrency),
 		setNullableDurationToProto(&obj.SshTwoPersonApprovalRequestTimeout, src.SSHTwoPersonApprovalRequestTimeout),
 		setNullableSliceOfTailscaleListenerSettingsToProto(&obj.TailscaleListeners, src.TailscaleListeners),

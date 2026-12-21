@@ -15,6 +15,7 @@ var luascripts struct {
 	RewriteHeaders               string
 	SetClientCertificateMetadata string
 	LocalReplyType               string
+	RejectPathSemicolons         string
 }
 
 func init() {
@@ -25,6 +26,7 @@ func init() {
 		"luascripts/rewrite-headers.lua":                 &luascripts.RewriteHeaders,
 		"luascripts/set-client-certificate-metadata.lua": &luascripts.SetClientCertificateMetadata,
 		"luascripts/local-reply-type.lua":                &luascripts.LocalReplyType,
+		"luascripts/reject-path-semicolons.lua":          &luascripts.RejectPathSemicolons,
 	}
 
 	err := fs.WalkDir(luaFS, "luascripts", func(p string, d fs.DirEntry, err error) error {

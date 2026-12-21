@@ -5571,6 +5571,10 @@ func (m *Settings) validate(all bool) error {
 		// no validation rules for HeadersWithUnderscoresAction
 	}
 
+	if m.RejectPathSemicolons != nil {
+		// no validation rules for RejectPathSemicolons
+	}
+
 	if m.OidcBridge != nil {
 
 		if all {

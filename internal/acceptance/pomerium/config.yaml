@@ -41,6 +41,9 @@ cookie_expire: 14h
 cookie_http_only: true
 cookie_same_site: lax
 
+# Reject paths containing semicolons (disabled by default)
+reject_path_semicolons: true
+
 # Session settings for testing
 # Allow directory endpoints
 programmatic_redirect_domain_whitelist:
