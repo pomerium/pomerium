@@ -4203,6 +4203,13 @@ type Settings struct {
 	// Action to take when a client request with a header name containing
 	// underscore characters is received. Defaults to rejecting the request.
 	HeadersWithUnderscoresAction *HeadersWithUnderscoresAction `protobuf:"varint,187,opt,name=headers_with_underscores_action,json=headersWithUnderscoresAction,proto3,enum=pomerium.config.HeadersWithUnderscoresAction,oneof" json:"headers_with_underscores_action,omitempty"`
+	// Reject requests whose URL path contains a semicolon (";"), literal or
+	// percent-encoded ("%3B"), with a 400 status. Some upstreams, such as Java
+	// servlet containers, treat ";" as the start of a path parameter and remove
+	// it before resolving the path, so the path they serve can differ from the
+	// path Pomerium used to select the route and evaluate policy. Defaults to
+	// true.
+	RejectPathSemicolons *bool `protobuf:"varint,195,opt,name=reject_path_semicolons,json=rejectPathSemicolons,proto3,oneof" json:"reject_path_semicolons,omitempty"`
 	// Configure default OIDC bridge support for all routes.
 	OidcBridge *OIDCBridge `protobuf:"bytes,189,opt,name=oidc_bridge,json=oidcBridge,proto3,oneof" json:"oidc_bridge,omitempty"`
 	// Embedded enterprise options.
@@ -5284,6 +5291,13 @@ func (x *Settings) GetHeadersWithUnderscoresAction() HeadersWithUnderscoresActio
 		return *x.HeadersWithUnderscoresAction
 	}
 	return HeadersWithUnderscoresAction_HEADERS_WITH_UNDERSCORES_ACTION_UNKNOWN
+}
+
+func (x *Settings) GetRejectPathSemicolons() bool {
+	if x != nil && x.RejectPathSemicolons != nil {
+		return *x.RejectPathSemicolons
+	}
+	return false
 }
 
 func (x *Settings) GetOidcBridge() *OIDCBridge {
@@ -10926,7 +10940,7 @@ const file_config_proto_rawDesc = "" +
 	"\r_tls_key_fileB\x06\n" +
 	"\x04_urlB\x14\n" +
 	"\x12_use_static_assetsB\x12\n" +
-	"\x10_validation_mode\"\xd9n\n" +
+	"\x10_validation_mode\"\xb1o\n" +
 	"\bSettings\x12\x14\n" +
 	"\x02id\x18\x9e\x01 \x01(\tH\x00R\x02id\x88\x01\x01\x12'\n" +
 	"\fnamespace_id\x18\x9f\x01 \x01(\tH\x01R\vnamespaceId\x88\x01\x01\x12#\n" +
@@ -11084,19 +11098,20 @@ const file_config_proto_rawDesc = "" +
 	"\x0enormalize_path\x18\xb8\x01 \x01(\bH|R\rnormalizePath\x88\x01\x01\x12)\n" +
 	"\rmerge_slashes\x18\xb9\x01 \x01(\bH}R\fmergeSlashes\x88\x01\x01\x12{\n" +
 	" path_with_escaped_slashes_action\x18\xba\x01 \x01(\x0e2-.pomerium.config.PathWithEscapedSlashesActionH~R\x1cpathWithEscapedSlashesAction\x88\x01\x01\x12z\n" +
-	"\x1fheaders_with_underscores_action\x18\xbb\x01 \x01(\x0e2-.pomerium.config.HeadersWithUnderscoresActionH\x7fR\x1cheadersWithUnderscoresAction\x88\x01\x01\x12C\n" +
-	"\voidc_bridge\x18\xbd\x01 \x01(\v2\x1b.pomerium.config.OIDCBridgeH\x80\x01R\n" +
+	"\x1fheaders_with_underscores_action\x18\xbb\x01 \x01(\x0e2-.pomerium.config.HeadersWithUnderscoresActionH\x7fR\x1cheadersWithUnderscoresAction\x88\x01\x01\x12;\n" +
+	"\x16reject_path_semicolons\x18\xc3\x01 \x01(\bH\x80\x01R\x14rejectPathSemicolons\x88\x01\x01\x12C\n" +
+	"\voidc_bridge\x18\xbd\x01 \x01(\v2\x1b.pomerium.config.OIDCBridgeH\x81\x01R\n" +
 	"oidcBridge\x88\x01\x01\x12J\n" +
 	"\n" +
-	"enterprise\x18\xc0\x01 \x01(\v2#.pomerium.config.EnterpriseSettingsH\x81\x01R\n" +
+	"enterprise\x18\xc0\x01 \x01(\v2#.pomerium.config.EnterpriseSettingsH\x82\x01R\n" +
 	"enterprise\x88\x01\x01\x12F\n" +
-	"\flicense_type\x18\xc1\x01 \x01(\x0e2\x1c.pomerium.config.LicenseTypeH\x82\x01R\vlicenseType\x88\x01\x01\x12\\\n" +
+	"\flicense_type\x18\xc1\x01 \x01(\x0e2\x1c.pomerium.config.LicenseTypeH\x83\x01R\vlicenseType\x88\x01\x01\x12\\\n" +
 	"\x13tailscale_listeners\x18\xc2\x01 \x03(\v2*.pomerium.config.TailscaleListenerSettingsR\x12tailscaleListeners\x12A\n" +
 	"\n" +
 	"created_at\x18\xa9\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\tcreatedAt\x12C\n" +
 	"\vmodified_at\x18\xaa\x01 \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\n" +
 	"modifiedAt\x12p\n" +
-	"\x1areadonly_console_audiences\x18\xbf\x01 \x01(\v2$.pomerium.config.Settings.StringListB\x05\xbaG\x02\x18\x01H\x83\x01R\x18readonlyConsoleAudiences\x88\x01\x01\x1a_\n" +
+	"\x1areadonly_console_audiences\x18\xbf\x01 \x01(\v2$.pomerium.config.Settings.StringListB\x05\xbaG\x02\x18\x01H\x84\x01R\x18readonlyConsoleAudiences\x88\x01\x01\x1a_\n" +
 	"\vCertificate\x12\x1d\n" +
 	"\n" +
 	"cert_bytes\x18\x03 \x01(\fR\tcertBytes\x12!\n" +
@@ -11256,7 +11271,8 @@ const file_config_proto_rawDesc = "" +
 	"\x0f_normalize_pathB\x10\n" +
 	"\x0e_merge_slashesB#\n" +
 	"!_path_with_escaped_slashes_actionB\"\n" +
-	" _headers_with_underscores_actionB\x0e\n" +
+	" _headers_with_underscores_actionB\x19\n" +
+	"\x17_reject_path_semicolonsB\x0e\n" +
 	"\f_oidc_bridgeB\r\n" +
 	"\v_enterpriseB\x0f\n" +
 	"\r_license_typeB\x1d\n" +
