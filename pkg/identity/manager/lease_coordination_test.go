@@ -18,21 +18,21 @@ import (
 	"github.com/pomerium/pomerium/pkg/identity"
 )
 
-// TestConcurrentRefreshLeaseCoordination runs two Managers against one shared
-// databroker with a single-use rotating refresh token. Only the leaseholder
-// refreshes, and when it stops the standby acquires the lease and takes over.
 func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 	t.Parallel()
 
 	u, s := newTestSession(time.Now(), time.Hour, 300*time.Millisecond)
 	db := seedSession(t, u, s)
 
+	type refreshEvent struct {
+		owner, access, refresh string
+	}
 	var (
 		mu           sync.Mutex
 		activeTok    = s.GetOauthToken().GetRefreshToken()
 		seq          int
 		dupRefreshes atomic.Int32
-		refreshedCh  = make(chan string, 32)
+		refreshedCh  = make(chan refreshEvent, 32)
 	)
 	authFor := func(owner string) identity.Authenticator {
 		return &stubAuthenticator{
@@ -47,13 +47,14 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 					return nil, errors.New("invalid_grant: refresh token already rotated")
 				}
 				seq++
-				activeTok = fmt.Sprintf("rt-%d", seq)
+				accessTok := fmt.Sprintf("at-%s-%d", owner, seq)
+				activeTok = fmt.Sprintf("rt-%s-%d", owner, seq)
 				select {
-				case refreshedCh <- owner:
+				case refreshedCh <- refreshEvent{owner: owner, access: accessTok, refresh: activeTok}:
 				default:
 				}
 				return &oauth2.Token{
-					AccessToken: fmt.Sprintf("at-%d", seq), RefreshToken: activeTok,
+					AccessToken: accessTok, RefreshToken: activeTok,
 					TokenType: "Bearer", Expiry: time.Now().Add(1200 * time.Millisecond),
 				}, nil
 			},
@@ -82,21 +83,21 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 	cancelA, errChA := startMgr("mgr-a")
 	cancelB, errChB := startMgr("mgr-b")
 
-	var firstOwner string
+	var firstEv refreshEvent
 	select {
-	case firstOwner = <-refreshedCh:
+	case firstEv = <-refreshedCh:
 	case <-time.After(10 * time.Second):
 		t.Fatal("neither manager refreshed the session within 10s")
 	}
 
 	require.Eventually(t, func() bool {
 		got, err := session.Get(t.Context(), db, s.Id)
-		return err == nil && got.GetOauthToken().GetRefreshToken() == "rt-1"
+		return err == nil && got.GetOauthToken().GetRefreshToken() == firstEv.refresh
 	}, 5*time.Second, 20*time.Millisecond, "leaseholder did not persist first rotated token")
 	assert.Zero(t, dupRefreshes.Load(), "concurrent managers must not double-refresh")
 
 	expectedStandby := "mgr-b"
-	if firstOwner == "mgr-a" {
+	if firstEv.owner == "mgr-a" {
 		cancelA()
 		<-errChA
 	} else {
@@ -105,21 +106,24 @@ func TestConcurrentRefreshLeaseCoordination(t *testing.T) {
 		<-errChB
 	}
 
+	var standbyEv refreshEvent
 	deadline := time.After(10 * time.Second)
-	for {
+	for standbyEv.owner != expectedStandby {
 		select {
-		case owner := <-refreshedCh:
-			if owner == expectedStandby {
-				goto failoverDone
+		case ev := <-refreshedCh:
+			if ev.owner == expectedStandby {
+				standbyEv = ev
 			}
 		case <-deadline:
-			t.Fatalf("standby %s did not take over refresh after %s stopped", expectedStandby, firstOwner)
+			t.Fatalf("standby %s did not take over refresh after %s stopped", expectedStandby, firstEv.owner)
 		}
 	}
-failoverDone:
 
+	require.Eventually(t, func() bool {
+		got, err := session.Get(t.Context(), db, s.Id)
+		return err == nil &&
+			got.GetOauthToken().GetAccessToken() == standbyEv.access &&
+			got.GetOauthToken().GetRefreshToken() == standbyEv.refresh
+	}, 5*time.Second, 20*time.Millisecond, "standby %s did not persist rotated token %s", expectedStandby, standbyEv.access)
 	assert.Zero(t, dupRefreshes.Load(), "failover must not cause duplicate token refresh")
-	got, err := session.Get(t.Context(), db, s.Id)
-	require.NoError(t, err, "session must remain valid across leaseholder failover")
-	assert.NotEqual(t, "access-1", got.GetOauthToken().GetAccessToken())
 }
