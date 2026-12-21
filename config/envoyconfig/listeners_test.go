@@ -104,7 +104,7 @@ func TestBuildListeners(t *testing.T) {
 							}]
 						}
 					}
-				}`, httpConfig.Get("httpFilters.8").String(),
+				}`, httpConfig.Get("httpFilters.9").String(),
 					"should add alt-svc header")
 			case "quic-ingress":
 				hasQUIC = true
@@ -178,4 +178,29 @@ func Test_buildMainHTTPConnectionManagerFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	testutil.AssertProtoJSONEqual(t, testData(t, "main_http_connection_manager_filter.json", nil), filter)
+}
+
+func Test_buildMainHTTPConnectionManagerFilter_RejectPathSemicolons(t *testing.T) {
+	t.Parallel()
+
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
+
+	hasRejectPathSemicolonsFilter := func(t *testing.T, rejectPathSemicolons nullable.Value[bool]) bool {
+		t.Helper()
+
+		options := config.NewDefaultOptions()
+		options.SharedKey = "2p/Wi2Q6bYDfzmoSEbKqYKtg+DUoLWTEHHs7vOhvL7w="
+		options.RejectPathSemicolons = rejectPathSemicolons
+		filter, err := b.buildMainHTTPConnectionManagerFilter(t.Context(), config.New(options), false, false)
+		require.NoError(t, err)
+
+		bs, err := protojson.Marshal(filter)
+		require.NoError(t, err)
+		return gjson.GetBytes(bs, "typedConfig.httpFilters.0.typedConfig.defaultSourceCode.inlineString").String() ==
+			luascripts.RejectPathSemicolons
+	}
+
+	assert.True(t, hasRejectPathSemicolonsFilter(t, nullable.Value[bool]{}), "should reject path semicolons by default")
+	assert.True(t, hasRejectPathSemicolonsFilter(t, nullable.From(true)))
+	assert.False(t, hasRejectPathSemicolonsFilter(t, nullable.From(false)))
 }
