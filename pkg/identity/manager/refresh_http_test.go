@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/oauth2"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/analytics"
@@ -31,15 +32,16 @@ import (
 func TestRefreshHTTPClassification(t *testing.T) {
 	t.Parallel()
 
-	type endpointResponse struct {
-		status int
-		body   string
+	respondJSON := func(status int, body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(body))
+		}
 	}
 
 	setup := func(
 		t *testing.T,
-		tokenResp, userInfoResp endpointResponse,
-		userInfoHandler http.HandlerFunc,
+		tokenHandler, userInfoHandler http.HandlerFunc,
 	) (*Manager, databroker.DataBrokerServiceClient, *session.Session, *user.User) {
 		t.Helper()
 
@@ -54,15 +56,9 @@ func TestRefreshHTTPClassification(t *testing.T) {
 					"userinfo_endpoint": srv.URL + "/userinfo",
 				})
 			case "/token":
-				w.WriteHeader(tokenResp.status)
-				_, _ = w.Write([]byte(tokenResp.body))
+				tokenHandler(w, r)
 			case "/userinfo":
-				if userInfoHandler != nil {
-					userInfoHandler(w, r)
-					return
-				}
-				w.WriteHeader(userInfoResp.status)
-				_, _ = w.Write([]byte(userInfoResp.body))
+				userInfoHandler(w, r)
 			default:
 				http.NotFound(w, r)
 			}
@@ -118,8 +114,8 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		return mgr, db, s, u
 	}
 
-	okToken := endpointResponse{http.StatusOK, `{"access_token":"access-2","token_type":"Bearer","refresh_token":"refresh-2","expires_in":3600}`}
-	okUserInfo := endpointResponse{http.StatusOK, `{"sub":"user-1","email":"alice@example.com"}`}
+	okToken := respondJSON(http.StatusOK, `{"access_token":"access-2","token_type":"Bearer","refresh_token":"refresh-2","expires_in":3600}`)
+	okUserInfo := respondJSON(http.StatusOK, `{"sub":"user-1","email":"alice@example.com"}`)
 
 	t.Run("token endpoint temporary failures keep session", func(t *testing.T) {
 		t.Parallel()
@@ -132,7 +128,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		} {
 			t.Run(http.StatusText(code), func(t *testing.T) {
 				t.Parallel()
-				mgr, db, s, _ := setup(t, endpointResponse{code, `{"error":"temporarily_unavailable"}`}, okUserInfo, nil)
+				mgr, db, s, _ := setup(t, respondJSON(code, `{"error":"temporarily_unavailable"}`), okUserInfo)
 				mgr.refreshSession(t.Context(), s.Id)
 
 				got, err := session.Get(t.Context(), db, s.Id)
@@ -140,6 +136,27 @@ func TestRefreshHTTPClassification(t *testing.T) {
 				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
 			})
 		}
+	})
+
+	t.Run("token endpoint request timeout keeps session", func(t *testing.T) {
+		t.Parallel()
+		blockCh := make(chan struct{})
+		var tokenCalls atomic.Int32
+		mgr, db, s, _ := setup(t, func(_ http.ResponseWriter, _ *http.Request) {
+			tokenCalls.Add(1)
+			<-blockCh
+		}, okUserInfo)
+		defer close(blockCh)
+
+		// Time out only the outbound HTTP client so t.Context() stays live
+		// and a wrongful deleteSession call would actually delete the record.
+		httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
+		mgr.refreshSession(httpCtx, s.Id)
+
+		assert.Positive(t, tokenCalls.Load())
+		got, err := session.Get(t.Context(), db, s.Id)
+		require.NoError(t, err, "timed-out token refresh must keep session")
+		assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
 	})
 
 	t.Run("token endpoint definitive refusals delete session", func(t *testing.T) {
@@ -154,7 +171,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				mgr, db, s, _ := setup(t, endpointResponse{tc.status, tc.body}, okUserInfo, nil)
+				mgr, db, s, _ := setup(t, respondJSON(tc.status, tc.body), okUserInfo)
 				mgr.refreshSession(t.Context(), s.Id)
 
 				_, err := session.Get(t.Context(), db, s.Id)
@@ -181,7 +198,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			for _, p := range userInfoPaths {
 				t.Run(p.name+"_"+http.StatusText(code), func(t *testing.T) {
 					t.Parallel()
-					mgr, db, s, u := setup(t, okToken, endpointResponse{code, `{"error":"invalid_token"}`}, nil)
+					mgr, db, s, u := setup(t, okToken, respondJSON(code, `{"error":"invalid_token"}`))
 					p.call(t.Context(), mgr, s, u)
 
 					_, err := session.Get(t.Context(), db, s.Id)
@@ -197,24 +214,22 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			t.Run(p.name, func(t *testing.T) {
 				t.Parallel()
 				blockCh := make(chan struct{})
-				t.Cleanup(func() { close(blockCh) })
-
 				var userInfoCalls atomic.Int32
-				mgr, db, s, u := setup(t, okToken, okUserInfo, func(_ http.ResponseWriter, r *http.Request) {
+				mgr, db, s, u := setup(t, okToken, func(_ http.ResponseWriter, _ *http.Request) {
 					userInfoCalls.Add(1)
-					select {
-					case <-r.Context().Done():
-					case <-blockCh:
-					}
+					<-blockCh
 				})
+				defer close(blockCh)
 
-				reqCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-				defer cancel()
-				p.call(reqCtx, mgr, s, u)
+				// Time out only the outbound HTTP client so t.Context() stays live
+				// and a wrongful deleteSession call would actually delete the record.
+				httpCtx := context.WithValue(t.Context(), oauth2.HTTPClient, &http.Client{Timeout: 50 * time.Millisecond})
+				p.call(httpCtx, mgr, s, u)
 
 				assert.Equal(t, int32(1), userInfoCalls.Load())
-				_, err := session.Get(t.Context(), db, s.Id)
-				assert.NoError(t, err, "timed-out userinfo request during %s must keep session", p.name)
+				got, err := session.Get(t.Context(), db, s.Id)
+				require.NoError(t, err, "timed-out userinfo request during %s must keep session", p.name)
+				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
 			})
 		}
 	})

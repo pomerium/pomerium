@@ -25,22 +25,15 @@ import (
 type mockAuthenticator struct {
 	identity.Authenticator
 
-	refreshResult       *oauth2.Token
-	refreshError        error
-	revokeError         error
-	updateUserInfoError error
+	refreshResult *oauth2.Token
 }
 
 func (mock *mockAuthenticator) Refresh(_ context.Context, _ *oauth2.Token, _ identity.State) (*oauth2.Token, error) {
-	return mock.refreshResult, mock.refreshError
-}
-
-func (mock *mockAuthenticator) Revoke(_ context.Context, _ *oauth2.Token) error {
-	return mock.revokeError
+	return mock.refreshResult, nil
 }
 
 func (mock *mockAuthenticator) UpdateUserInfo(_ context.Context, _ *oauth2.Token, _ any) error {
-	return mock.updateUserInfoError
+	return nil
 }
 
 func TestRefreshSession(t *testing.T) {
