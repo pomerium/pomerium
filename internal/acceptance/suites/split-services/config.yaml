@@ -1,0 +1,42 @@
+address: :8443
+grpc_address: :5443
+grpc_insecure: false
+health_check_addr: 127.0.0.1:28080
+
+authenticate_service_url: https://authenticate.localhost.pomerium.io:8443
+authenticate_internal_service_url: https://authenticate:8443
+authorize_service_url: https://authorize:5443
+databroker_service_url: https://databroker:5443
+
+idp_provider: oidc
+idp_provider_url: http://keycloak.localhost.pomerium.io:8080/realms/pomerium-e2e
+idp_client_id: pomerium
+idp_client_secret: pomerium-e2e-secret
+idp_scopes:
+  - openid
+  - profile
+  - email
+  - groups
+
+certificate_file: /certs/pomerium.crt
+certificate_key_file: /certs/pomerium.key
+certificate_authority_file: /certs/ca.crt
+override_certificate_name: "*.localhost.pomerium.io"
+
+cookie_secret: dj5y7E03ULP9YebCgHNIXmxWnWfYlVXCgwbm9IEdysI=
+shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
+
+jwt_claims_headers:
+  X-Pomerium-Claim-Email: email
+  X-Pomerium-Claim-Groups: groups
+
+routes:
+  - from: https://authenticate.localhost.pomerium.io:8443
+    to: https://authenticate:8443
+    tls_server_name: authenticate.localhost.pomerium.io
+    tls_custom_ca_file: /certs/ca.crt
+    allow_public_unauthenticated_access: true
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://upstream:8000
+    allow_any_authenticated_user: true
+    pass_identity_headers: true

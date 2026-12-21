@@ -1,0 +1,11 @@
+{
+  "categories": {
+    "Deployment": {
+      "files": {
+        "split-services.spec.ts": [
+          "Split-service PostgreSQL deployment"
+        ]
+      }
+    }
+  }
+}

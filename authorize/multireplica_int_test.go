@@ -29,6 +29,8 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/google/uuid"
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -759,6 +761,9 @@ func TestSplitServices(t *testing.T) {
 					"idp_scopes": []string{"openid", "profile", "email", "groups"},
 					"routes":     routes,
 				}
+				if name == "proxy" {
+					cfg["codec_type"] = "http3"
+				}
 				cfgPath := filepath.Join(dir, "config.yaml")
 				bs, err := yaml.Marshal(cfg)
 				require.NoError(t, err)
@@ -811,6 +816,30 @@ func TestSplitServices(t *testing.T) {
 			} else {
 				assert.Equal(t, repA.SessionID, repB.SessionID)
 			}
+
+			proxyUDP, err := net.ResolveUDPAddr("udp", proxy.proxyAddr)
+			require.NoError(t, err)
+			h3rt := &http3.Transport{
+				TLSClientConfig: &tls.Config{RootCAs: caPool, NextProtos: []string{http3.NextProtoH3}},
+				QUICConfig:      &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 10 * time.Second},
+				Dial: func(ctx context.Context, _ string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+					udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+					if err != nil {
+						return nil, err
+					}
+					return quic.Dial(ctx, udpConn, proxyUDP, tlsCfg, cfg)
+				},
+			}
+			defer func() { _ = h3rt.Close() }()
+			h3Req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, reportsOrigin+"/split-h3", nil)
+			require.NoError(t, err)
+			h3Req.Header.Set("Accept", "application/json")
+			h3Res, err := (&http.Client{Transport: h3rt, Jar: alice.jar, Timeout: 10 * time.Second}).Do(h3Req)
+			require.NoError(t, err)
+			_, _ = io.Copy(io.Discard, h3Res.Body)
+			h3Res.Body.Close()
+			assert.Equal(t, http.StatusOK, h3Res.StatusCode)
+			assert.Equal(t, 3, h3Res.ProtoMajor)
 
 			bob := signIn("bob@company.com", reportsOrigin+"/split-bob")
 			denyPath := "/split-bob-deny-" + uuid.NewString()

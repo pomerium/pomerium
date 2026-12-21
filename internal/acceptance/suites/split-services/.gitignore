@@ -1,0 +1,4 @@
+.certs/
+test-results/
+playwright-report/
+results.json

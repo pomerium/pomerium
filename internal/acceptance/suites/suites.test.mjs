@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 const SUITES_DIR = path.dirname(fileURLToPath(import.meta.url));
-const SUITES = ["mcp", "downstream-mtls", "upstream-tls"];
+const SUITES = ["mcp", "downstream-mtls", "upstream-tls", "split-services"];
 
 for (const suite of SUITES) {
   const dir = path.join(SUITES_DIR, suite);
