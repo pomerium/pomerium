@@ -819,18 +819,17 @@ func TestSplitServices(t *testing.T) {
 
 			proxyUDP, err := net.ResolveUDPAddr("udp", proxy.proxyAddr)
 			require.NoError(t, err)
+			udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = udpConn.Close() })
 			h3rt := &http3.Transport{
 				TLSClientConfig: &tls.Config{RootCAs: caPool, NextProtos: []string{http3.NextProtoH3}},
 				QUICConfig:      &quic.Config{HandshakeIdleTimeout: 5 * time.Second, MaxIdleTimeout: 10 * time.Second},
 				Dial: func(ctx context.Context, _ string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
-					udpConn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4zero, Port: 0})
-					if err != nil {
-						return nil, err
-					}
 					return quic.Dial(ctx, udpConn, proxyUDP, tlsCfg, cfg)
 				},
 			}
-			defer func() { _ = h3rt.Close() }()
+			t.Cleanup(func() { _ = h3rt.Close() })
 			h3Req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, reportsOrigin+"/split-h3", nil)
 			require.NoError(t, err)
 			h3Req.Header.Set("Accept", "application/json")
