@@ -25,6 +25,14 @@ import (
 )
 
 var (
+	tlsKeyExchangeGroups = []string{
+		"X25519MLKEM768",
+		"MLKEM1024",
+		"P-384",
+		"P-521",
+		"X25519",
+		"P-256",
+	}
 	tlsDownstreamParams = &envoy_extensions_transport_sockets_tls_v3.TlsParameters{
 		CipherSuites: []string{
 			"ECDHE-ECDSA-AES256-GCM-SHA384",
@@ -34,6 +42,7 @@ var (
 			"ECDHE-ECDSA-CHACHA20-POLY1305",
 			"ECDHE-RSA-CHACHA20-POLY1305",
 		},
+		EcdhCurves:                tlsKeyExchangeGroups,
 		TlsMinimumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_2,
 		TlsMaximumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_3,
 	}
@@ -54,12 +63,7 @@ var (
 			"AES256-GCM-SHA384",
 			"AES256-SHA",
 		},
-		EcdhCurves: []string{
-			"X25519",
-			"P-256",
-			"P-384",
-			"P-521",
-		},
+		EcdhCurves:                tlsKeyExchangeGroups,
 		TlsMinimumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_2,
 		TlsMaximumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_3,
 	}
