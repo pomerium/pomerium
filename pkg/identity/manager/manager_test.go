@@ -58,199 +58,53 @@ func TestRefreshSession(t *testing.T) {
 		}
 	}
 
+	newMgr := func(t *testing.T, auth identity.Authenticator, authErr error) (*Manager, *mock_databroker.MockDataBrokerServiceClient) {
+		t.Helper()
+		client := mock_databroker.NewMockDataBrokerServiceClient(gomock.NewController(t))
+		opts := []Option{WithDataBrokerClient(client)}
+		if auth != nil || authErr != nil {
+			opts = append(opts, WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
+				return auth, authErr
+			}))
+		}
+		return New(analytics.New(), opts...), client
+	}
+
 	t.Run("session does not exist", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		mgr := New(analytics.New(), WithDataBrokerClient(client))
+		mgr, _ := newMgr(t, nil, nil)
 		mgr.refreshSession(t.Context(), "session-1")
-		// no databroker calls expected
 	})
 	t.Run("no authenticator", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return nil, errors.New("no authenticator")
-			}),
-		)
-
+		mgr, client := newMgr(t, nil, errors.New("no authenticator"))
 		sess := validSession()
-		expectSessionDelete(client, sess)
-
-		mgr.onUpdateSession(t.Context(), sess)
-		mgr.refreshSession(t.Context(), "session-1")
-	})
-	t.Run("session expired", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
-		sess := validSession()
-		sess.ExpiresAt = timestamppb.New(time.Now().Add(-1 * time.Hour))
-
 		expectSessionDelete(client, sess)
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
 	})
 	t.Run("refresh disabled", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
+		mgr, _ := newMgr(t, &mockAuthenticator{}, nil)
 		sess := validSession()
 		sess.RefreshDisabled = true
-
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
-		// no databroker calls expected
 	})
 	t.Run("missing token", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
+		mgr, _ := newMgr(t, &mockAuthenticator{}, nil)
 		sess := validSession()
 		sess.OauthToken = nil
-
-		mgr.onUpdateSession(t.Context(), sess)
-		mgr.refreshSession(t.Context(), "session-1")
-		// no databroker calls expected
-	})
-	t.Run("refresh temporary error", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{
-			refreshError: context.DeadlineExceeded,
-		}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
-		sess := validSession()
-
-		mgr.onUpdateSession(t.Context(), sess)
-		mgr.refreshSession(t.Context(), "session-1")
-		// no databroker calls expected
-	})
-	t.Run("refresh fatal error", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{
-			refreshError: errors.New("failed to refresh"),
-		}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
-		sess := validSession()
-		expectSessionDelete(client, sess)
-
-		mgr.onUpdateSession(t.Context(), sess)
-		mgr.refreshSession(t.Context(), "session-1")
-	})
-	t.Run("user info temporary error", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{
-			refreshResult: &oauth2.Token{
-				AccessToken:  "new-access-token",
-				RefreshToken: "new-refresh-token",
-				Expiry:       time.Now().Add(1 * time.Hour),
-			},
-			updateUserInfoError: context.DeadlineExceeded,
-		}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
-		sess := validSession()
-
-		mgr.onUpdateSession(t.Context(), sess)
-		mgr.refreshSession(t.Context(), "session-1")
-		// no databroker calls expected
-	})
-	t.Run("user info fatal error", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
-		authenticator := &mockAuthenticator{
-			refreshResult: &oauth2.Token{
-				AccessToken:  "new-access-token",
-				RefreshToken: "new-refresh-token",
-				Expiry:       time.Now().Add(1 * time.Hour),
-			},
-			updateUserInfoError: errors.New("failed to get user info"),
-		}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
-
-		sess := validSession()
-		expectSessionDelete(client, sess)
-
 		mgr.onUpdateSession(t.Context(), sess)
 		mgr.refreshSession(t.Context(), "session-1")
 	})
 	t.Run("ok", func(t *testing.T) {
-		ctrl := gomock.NewController(t)
-		client := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
 		newToken := &oauth2.Token{
 			AccessToken:  "new-access-token",
 			RefreshToken: "new-refresh-token",
-			Expiry:       time.Now().Add(1 * time.Hour),
+			Expiry:       time.Now().Add(time.Hour),
 		}
-		authenticator := &mockAuthenticator{
-			refreshResult: newToken,
-		}
-		mgr := New(
-			analytics.New(),
-			WithDataBrokerClient(client),
-			WithGetAuthenticator(func(_ context.Context, _ string) (identity.Authenticator, error) {
-				return authenticator, nil
-			}),
-		)
+		mgr, client := newMgr(t, &mockAuthenticator{refreshResult: newToken}, nil)
 
 		sess := validSession()
-		updated := proto.Clone(sess).(*session.Session)
+		updated := proto.CloneOf(sess)
 		updated.OauthToken = &session.OAuthToken{
 			AccessToken:  "new-access-token",
 			RefreshToken: "new-refresh-token",
@@ -266,9 +120,7 @@ func TestRefreshSession(t *testing.T) {
 				Paths: []string{"oauth_token", "id_token", "claims"},
 			},
 		})).Return(&databroker.PatchResponse{}, nil)
-		u := &user.User{
-			Id: "user-1",
-		}
+		u := &user.User{Id: "user-1"}
 		client.EXPECT().Put(gomock.Any(), matchers.ProtoEq(&databroker.PutRequest{
 			Records: []*databroker.Record{{
 				Type: "type.googleapis.com/user.User",

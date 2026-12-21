@@ -38,8 +38,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 
 	setup := func(
 		t *testing.T,
-		tokenResp endpointResponse,
-		userInfoResp endpointResponse,
+		tokenResp, userInfoResp endpointResponse,
 		userInfoHandler http.HandlerFunc,
 	) (*Manager, databroker.DataBrokerServiceClient, *session.Session, *user.User) {
 		t.Helper()
@@ -119,14 +118,8 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		return mgr, db, s, u
 	}
 
-	okToken := endpointResponse{
-		status: http.StatusOK,
-		body:   `{"access_token":"access-2","token_type":"Bearer","refresh_token":"refresh-2","expires_in":3600}`,
-	}
-	okUserInfo := endpointResponse{
-		status: http.StatusOK,
-		body:   `{"sub":"user-1","email":"alice@example.com"}`,
-	}
+	okToken := endpointResponse{http.StatusOK, `{"access_token":"access-2","token_type":"Bearer","refresh_token":"refresh-2","expires_in":3600}`}
+	okUserInfo := endpointResponse{http.StatusOK, `{"sub":"user-1","email":"alice@example.com"}`}
 
 	t.Run("token endpoint temporary failures keep session", func(t *testing.T) {
 		t.Parallel()
@@ -139,11 +132,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		} {
 			t.Run(http.StatusText(code), func(t *testing.T) {
 				t.Parallel()
-				mgr, db, s, _ := setup(t, endpointResponse{
-					status: code,
-					body:   `{"error":"temporarily_unavailable"}`,
-				}, okUserInfo, nil)
-
+				mgr, db, s, _ := setup(t, endpointResponse{code, `{"error":"temporarily_unavailable"}`}, okUserInfo, nil)
 				mgr.refreshSession(t.Context(), s.Id)
 
 				got, err := session.Get(t.Context(), db, s.Id)
@@ -165,8 +154,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
-				mgr, db, s, _ := setup(t, endpointResponse{status: tc.status, body: tc.body}, okUserInfo, nil)
-
+				mgr, db, s, _ := setup(t, endpointResponse{tc.status, tc.body}, okUserInfo, nil)
 				mgr.refreshSession(t.Context(), s.Id)
 
 				_, err := session.Get(t.Context(), db, s.Id)
@@ -175,57 +163,59 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		}
 	})
 
+	userInfoPaths := []struct {
+		name string
+		call func(ctx context.Context, mgr *Manager, s *session.Session, u *user.User)
+	}{
+		{"refreshSession", func(ctx context.Context, mgr *Manager, s *session.Session, _ *user.User) {
+			mgr.refreshSession(ctx, s.Id)
+		}},
+		{"updateUserInfo", func(ctx context.Context, mgr *Manager, _ *session.Session, u *user.User) {
+			mgr.updateUserInfo(ctx, u.Id)
+		}},
+	}
+
 	t.Run("userinfo definitive refusals delete session", func(t *testing.T) {
 		t.Parallel()
 		for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
-			t.Run("refreshSession_"+http.StatusText(code), func(t *testing.T) {
-				t.Parallel()
-				mgr, db, s, _ := setup(t, okToken, endpointResponse{
-					status: code,
-					body:   `{"error":"invalid_token"}`,
-				}, nil)
+			for _, p := range userInfoPaths {
+				t.Run(p.name+"_"+http.StatusText(code), func(t *testing.T) {
+					t.Parallel()
+					mgr, db, s, u := setup(t, okToken, endpointResponse{code, `{"error":"invalid_token"}`}, nil)
+					p.call(t.Context(), mgr, s, u)
 
-				mgr.refreshSession(t.Context(), s.Id)
-
-				_, err := session.Get(t.Context(), db, s.Id)
-				assert.True(t, storage.IsNotFound(err), "userinfo HTTP %d during refresh must delete session, got err=%v", code, err)
-			})
-			t.Run("updateUserInfo_"+http.StatusText(code), func(t *testing.T) {
-				t.Parallel()
-				mgr, db, s, u := setup(t, okToken, endpointResponse{
-					status: code,
-					body:   `{"error":"invalid_token"}`,
-				}, nil)
-
-				mgr.updateUserInfo(t.Context(), u.Id)
-
-				_, err := session.Get(t.Context(), db, s.Id)
-				assert.True(t, storage.IsNotFound(err), "userinfo HTTP %d during updateUserInfo must delete session, got err=%v", code, err)
-			})
+					_, err := session.Get(t.Context(), db, s.Id)
+					assert.True(t, storage.IsNotFound(err), "userinfo HTTP %d during %s must delete session, got err=%v", code, p.name, err)
+				})
+			}
 		}
 	})
 
 	t.Run("userinfo request timeout keeps session", func(t *testing.T) {
 		t.Parallel()
+		for _, p := range userInfoPaths {
+			t.Run(p.name, func(t *testing.T) {
+				t.Parallel()
+				blockCh := make(chan struct{})
+				t.Cleanup(func() { close(blockCh) })
 
-		blockCh := make(chan struct{})
-		t.Cleanup(func() { close(blockCh) })
+				var userInfoCalls atomic.Int32
+				mgr, db, s, u := setup(t, okToken, okUserInfo, func(_ http.ResponseWriter, r *http.Request) {
+					userInfoCalls.Add(1)
+					select {
+					case <-r.Context().Done():
+					case <-blockCh:
+					}
+				})
 
-		var userInfoCalls atomic.Int32
-		mgr, db, s, u := setup(t, okToken, okUserInfo, func(_ http.ResponseWriter, r *http.Request) {
-			userInfoCalls.Add(1)
-			select {
-			case <-r.Context().Done():
-			case <-blockCh:
-			}
-		})
+				reqCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+				defer cancel()
+				p.call(reqCtx, mgr, s, u)
 
-		reqCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-		defer cancel()
-		mgr.updateUserInfo(reqCtx, u.Id)
-
-		assert.Equal(t, int32(1), userInfoCalls.Load())
-		_, err := session.Get(t.Context(), db, s.Id)
-		assert.NoError(t, err, "timed-out userinfo request must keep session")
+				assert.Equal(t, int32(1), userInfoCalls.Load())
+				_, err := session.Get(t.Context(), db, s.Id)
+				assert.NoError(t, err, "timed-out userinfo request during %s must keep session", p.name)
+			})
+		}
 	})
 }
