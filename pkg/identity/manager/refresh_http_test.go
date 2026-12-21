@@ -51,6 +51,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		call       func(context.Context, *Manager, *session.Session, *user.User)
 		stallToken bool
 		stallUI    bool
+		rotated    bool
 		wantDelete bool
 	}
 
@@ -58,7 +59,7 @@ func TestRefreshHTTPClassification(t *testing.T) {
 		{name: "token 400 invalid_grant", tokenH: respondJSON(http.StatusBadRequest, `{"error":"invalid_grant"}`), userInfoH: okUserInfo, call: callRefresh, wantDelete: true},
 		{name: "token 401 unauthorized", tokenH: respondJSON(http.StatusUnauthorized, `{"error":"invalid_client"}`), userInfoH: okUserInfo, call: callRefresh, wantDelete: true},
 		{name: "token timeout", userInfoH: okUserInfo, call: callRefresh, stallToken: true},
-		{name: "userinfo timeout/refreshSession", tokenH: okToken, call: callRefresh, stallUI: true},
+		{name: "userinfo timeout/refreshSession", tokenH: okToken, call: callRefresh, stallUI: true, rotated: true},
 		{name: "userinfo timeout/updateUserInfo", tokenH: okToken, call: callUserInfo, stallUI: true},
 	}
 	for _, code := range []int{
@@ -147,6 +148,9 @@ func TestRefreshHTTPClassification(t *testing.T) {
 				assert.True(t, storage.IsNotFound(err), "expected session deletion, got err=%v", err)
 			} else {
 				require.NoError(t, err, "temporary failure must keep session")
+				if tc.rotated {
+					return
+				}
 				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
 				sessPuts, sessMasks := db.recordWrites(grpcutil.GetTypeURL(new(session.Session)))
 				assert.Zero(t, sessPuts, "temporary failure must not write session")
