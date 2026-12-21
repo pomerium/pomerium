@@ -29,7 +29,7 @@ func TestJWKSHandler(t *testing.T) {
 	rnd := rand.New(rand.NewSource(1))
 	signingKey1, err := keygen.ECDSALegacy(elliptic.P256(), rnd)
 	require.NoError(t, err)
-	signingKey2, err := keygen.ECDSALegacy(elliptic.P256(), rnd)
+	signingKey2, err := keygen.ECDSALegacy(elliptic.P384(), rnd)
 	require.NoError(t, err)
 
 	rawSigningKey1, err := cryptutil.EncodePrivateKey(signingKey1)
@@ -86,8 +86,8 @@ func TestJWKSHandler(t *testing.T) {
 				map[string]any{
 					"kty": "EC",
 					"kid": jwkSigningKey2.KeyID,
-					"crv": "P-256",
-					"alg": "ES256",
+					"crv": "P-384",
+					"alg": "ES384",
 					"use": "sig",
 					"x":   base64.RawURLEncoding.EncodeToString(jwkSigningKey2.Key.(*ecdsa.PublicKey).X.Bytes()),
 					"y":   base64.RawURLEncoding.EncodeToString(jwkSigningKey2.Key.(*ecdsa.PublicKey).Y.Bytes()),
