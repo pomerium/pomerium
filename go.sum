@@ -961,8 +961,8 @@ github.com/planetscale/vtprotobuf v0.6.1-0.20240319094008-0393e58bdf10/go.mod h1
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
-github.com/pomerium/datasource v0.34.1-0.20261218032526-adacdec6b2d8 h1:EP8O9Y0yzi/cT7B2szvGMXqSWhdGOFVA59FWpo3sPxk=
-github.com/pomerium/datasource v0.34.1-0.20261218032526-adacdec6b2d8/go.mod h1:BogB2IQozDk8y30KCQwEhTcWrBi42tLa7rPq+udjsXU=
+github.com/pomerium/datasource v0.34.1-0.20261222132514-c3989cf4b81b h1:6acoO3N9YN8CTNtdyA4EoI8+PGVwJUXwMFaZ0OB0Gn4=
+github.com/pomerium/datasource v0.34.1-0.20261222132514-c3989cf4b81b/go.mod h1:BogB2IQozDk8y30KCQwEhTcWrBi42tLa7rPq+udjsXU=
 github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261208184405-ab2d74eef7b3 h1:psKAqI/HtJc2HlIzznkIvJhlcOZabS33SUnqQZbl9eo=
 github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261208184405-ab2d74eef7b3/go.mod h1:7XX22CuI+iU8rSlMPBHwmbWrz9yvQPEhuOIJSwdKXRE=
 github.com/pomerium/protoutil v0.0.0-20261218032356-06a6a8900b91 h1:cubpWrenySVK3ADlK6i3BJn/akb0jNXxd3rcvlMXWz0=
