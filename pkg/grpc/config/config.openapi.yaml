@@ -5863,6 +5863,18 @@ components:
           description: |-
             Action to take when a client request with a header name containing
              underscore characters is received. Defaults to rejecting the request.
+        rejectPathSemicolons:
+          type:
+            - boolean
+            - "null"
+          title: reject_path_semicolons
+          description: |-
+            Reject requests whose URL path contains a semicolon (";"), literal or
+             percent-encoded ("%3B"), with a 400 status. Some upstreams, such as Java
+             servlet containers, treat ";" as the start of a path parameter and remove
+             it before resolving the path, so the path they serve can differ from the
+             path Pomerium used to select the route and evaluate policy. Defaults to
+             false.
         oidcBridge:
           oneOf:
             - $ref: '#/components/schemas/pomerium.config.OIDCBridge'

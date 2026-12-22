@@ -179,3 +179,28 @@ func Test_buildMainHTTPConnectionManagerFilter(t *testing.T) {
 
 	testutil.AssertProtoJSONEqual(t, testData(t, "main_http_connection_manager_filter.json", nil), filter)
 }
+
+func Test_buildMainHTTPConnectionManagerFilter_RejectPathSemicolons(t *testing.T) {
+	t.Parallel()
+
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
+
+	hasRejectPathSemicolonsFilter := func(t *testing.T, rejectPathSemicolons nullable.Value[bool]) bool {
+		t.Helper()
+
+		options := config.NewDefaultOptions()
+		options.SharedKey = "2p/Wi2Q6bYDfzmoSEbKqYKtg+DUoLWTEHHs7vOhvL7w="
+		options.RejectPathSemicolons = rejectPathSemicolons
+		filter, err := b.buildMainHTTPConnectionManagerFilter(t.Context(), config.New(options), false, false)
+		require.NoError(t, err)
+
+		bs, err := protojson.Marshal(filter)
+		require.NoError(t, err)
+		return gjson.GetBytes(bs, "typedConfig.httpFilters.0.typedConfig.defaultSourceCode.inlineString").String() ==
+			luascripts.RejectPathSemicolons
+	}
+
+	assert.False(t, hasRejectPathSemicolonsFilter(t, nullable.Value[bool]{}), "should not reject path semicolons by default")
+	assert.True(t, hasRejectPathSemicolonsFilter(t, nullable.From(true)))
+	assert.False(t, hasRejectPathSemicolonsFilter(t, nullable.From(false)))
+}
