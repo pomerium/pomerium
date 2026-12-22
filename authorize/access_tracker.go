@@ -19,7 +19,7 @@ import (
 
 const (
 	accessTrackerMaxSize        = 1_000
-	accessTrackerDebouncePeriod = 10 * time.Second
+	accessTrackerDebouncePeriod = 5 * time.Minute
 	accessTrackerUpdateTimeout  = 3 * time.Second
 )
 
