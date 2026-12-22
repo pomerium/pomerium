@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 	"time"
 
@@ -167,12 +168,20 @@ func (o *objects) listAfter(ctx context.Context, prefix, startAfter string) ([]l
 			case gcs:
 				var q *storage.Query
 				if as(&q) {
-					q.StartOffset = startAfter
+					// PrefixedBucket prepends the bucket URL prefix to q.Prefix
+					// before calling BeforeList, but leaves StartOffset raw.
+					bucketPrefix := strings.TrimSuffix(q.Prefix, prefix)
+					q.StartOffset = bucketPrefix + startAfter
 				}
 			case s3Provider:
 				var in *s3.ListObjectsV2Input
-				if as(&in) {
-					in.StartAfter = &startAfter
+				if as(&in) && in.ContinuationToken == nil {
+					var bucketPrefix string
+					if in.Prefix != nil {
+						bucketPrefix = strings.TrimSuffix(*in.Prefix, prefix)
+					}
+					sa := bucketPrefix + startAfter
+					in.StartAfter = &sa
 				}
 			}
 			return nil

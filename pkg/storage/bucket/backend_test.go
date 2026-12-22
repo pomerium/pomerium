@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -311,4 +314,118 @@ func TestSnapshotColdStartAndTrailingMarkers(t *testing.T) {
 	got20, err := cold.Get(ctx, "example", "k20")
 	require.NoError(t, err)
 	assert.Equal(t, "v20", value(t, got20))
+}
+
+func TestPrefixedBucketIncrementalPoll(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a container")
+	}
+	endpoint := startGCSEmulator(t, "prefixed")
+	target, err := url.Parse("http://" + endpoint)
+	require.NoError(t, err)
+
+	var mu sync.Mutex
+	var startOffsets []string
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if so := r.URL.Query().Get("startOffset"); so != "" {
+			mu.Lock()
+			startOffsets = append(startOffsets, so)
+			mu.Unlock()
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("STORAGE_EMULATOR_HOST", strings.TrimPrefix(srv.URL, "http://"))
+
+	for _, prefix := range []string{"a/", "z/"} {
+		t.Run("gcs_prefix="+prefix, func(t *testing.T) {
+			mu.Lock()
+			startOffsets = nil
+			mu.Unlock()
+
+			ctx := t.Context()
+			uri := "gs://prefixed?access_id=-&prefix=" + url.QueryEscape(prefix)
+			writer, err := bucket.Open(ctx, noop.NewTracerProvider(), uri, sharedKey,
+				bucket.WithPollInterval(time.Hour),
+				bucket.WithFullSyncInterval(time.Hour))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = writer.Close() })
+
+			_, err = writer.Put(ctx, []*databroker.Record{record("s1", "live")})
+			require.NoError(t, err)
+
+			// Disable periodic full sync so only incremental change-marker polls can deliver updates.
+			peer, err := bucket.Open(ctx, noop.NewTracerProvider(), uri, sharedKey,
+				bucket.WithPollInterval(50*time.Millisecond),
+				bucket.WithFullSyncInterval(time.Hour))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = peer.Close() })
+
+			got, err := peer.Get(ctx, "example", "s1")
+			require.NoError(t, err)
+			assert.Equal(t, "live", value(t, got))
+
+			// Delete s1 on writer; peer must observe the delete on its incremental poll.
+			del := record("s1", "")
+			del.DeletedAt = timestamppb.Now()
+			_, err = writer.Put(ctx, []*databroker.Record{del})
+			require.NoError(t, err)
+
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				_, gerr := peer.Get(ctx, "example", "s1")
+				assert.True(c, storage.IsNotFound(gerr), "expected s1 deleted, got %v", gerr)
+			}, 5*time.Second, 20*time.Millisecond)
+
+			mu.Lock()
+			seen := append([]string(nil), startOffsets...)
+			mu.Unlock()
+			require.NotEmpty(t, seen, "expected incremental list with startOffset")
+			for _, so := range seen {
+				assert.True(t, strings.HasPrefix(so, prefix+"changes/"),
+					"startOffset %q must include bucket prefix %q", so, prefix)
+			}
+		})
+	}
+}
+
+func TestPrefixedS3IncrementalPoll(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a container")
+	}
+	baseURI := startS3Bucket(t, "prefixed")
+	for _, prefix := range []string{"a/", "z/"} {
+		t.Run("s3_prefix="+prefix, func(t *testing.T) {
+			ctx := t.Context()
+			uri := baseURI + "&prefix=" + url.QueryEscape(prefix)
+			writer, err := bucket.Open(ctx, noop.NewTracerProvider(), uri, sharedKey,
+				bucket.WithPollInterval(time.Hour),
+				bucket.WithFullSyncInterval(time.Hour))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = writer.Close() })
+
+			_, err = writer.Put(ctx, []*databroker.Record{record("s1", "live")})
+			require.NoError(t, err)
+
+			peer, err := bucket.Open(ctx, noop.NewTracerProvider(), uri, sharedKey,
+				bucket.WithPollInterval(50*time.Millisecond),
+				bucket.WithFullSyncInterval(time.Hour))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = peer.Close() })
+
+			got, err := peer.Get(ctx, "example", "s1")
+			require.NoError(t, err)
+			assert.Equal(t, "live", value(t, got))
+
+			del := record("s1", "")
+			del.DeletedAt = timestamppb.Now()
+			_, err = writer.Put(ctx, []*databroker.Record{del})
+			require.NoError(t, err)
+
+			assert.EventuallyWithT(t, func(c *assert.CollectT) {
+				_, gerr := peer.Get(ctx, "example", "s1")
+				assert.True(c, storage.IsNotFound(gerr), "expected s1 deleted, got %v", gerr)
+			}, 5*time.Second, 20*time.Millisecond)
+		})
+	}
 }
