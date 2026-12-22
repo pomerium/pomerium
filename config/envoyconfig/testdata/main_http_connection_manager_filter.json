@@ -57,6 +57,15 @@
         "typedConfig": {
           "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
           "defaultSourceCode": {
+            "inlineString": "-- This filter rejects requests whose URL path contains a semicolon, either\n-- literally (\";\") or percent-encoded (\"%3B\" or \"%3b\"). Some upstreams (e.g.\n-- Java servlet containers) treat \";\" as the start of a path parameter and\n-- remove it before resolving the path, so the path they serve can differ from\n-- the path used to select the route and evaluate policy.\n\nfunction envoy_on_request(request_handle)\n    local path = request_handle:headers():get(\":path\")\n    if path == nil then\n        return\n    end\n\n    -- the query string may contain semicolons\n    local query_idx = string.find(path, \"?\", 1, true)\n    if query_idx ~= nil then\n        path = string.sub(path, 1, query_idx - 1)\n    end\n\n    if string.find(path, \";\", 1, true) ~= nil or string.find(string.lower(path), \"%3b\", 1, true) ~= nil then\n        request_handle:respond(\n            { [\":status\"] = \"400\", [\"content-type\"] = \"text/plain; charset=UTF-8\" },\n            \"Bad Request: semicolons are not allowed in the path\\n\"\n        )\n    end\nend\n\nfunction envoy_on_response(response_handle)\n    -- unused\nend\n"
+          }
+        }
+      },
+      {
+        "name": "envoy.filters.http.lua",
+        "typedConfig": {
+          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+          "defaultSourceCode": {
             "inlineString": "local function starts_with(str, start)\n    return str:sub(1, #start) == start\nend\n\nfunction envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local metadata = request_handle:metadata()\n\n    local remove_impersonate_headers = metadata:get(\"remove_impersonate_headers\")\n    if remove_impersonate_headers then\n        local to_remove = {}\n        for k, v in pairs(headers) do\n            if starts_with(k, \"impersonate-\") then\n                table.insert(to_remove, k)\n            end\n        end\n\n        for k, v in pairs(to_remove) do\n            headers:remove(v)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle) end\n"
           }
         }
@@ -287,9 +296,7 @@
                                 "messageTimeout": "10s",
                                 "metadataOptions": {
                                   "forwardingNamespaces": {
-                                    "untyped": [
-                                      "envoy.filters.http.ext_authz"
-                                    ]
+                                    "untyped": ["envoy.filters.http.ext_authz"]
                                   }
                                 }
                               }
@@ -308,15 +315,6 @@
             "typedConfig": {
               "@type": "type.googleapis.com/envoy.extensions.filters.http.composite.v3.Composite"
             }
-          }
-        }
-      },
-      {
-        "name": "envoy.filters.http.lua",
-        "typedConfig": {
-          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
-          "defaultSourceCode": {
-            "inlineString": "function envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local dynamic_meta = request_handle:streamInfo():dynamicMetadata()\n    if headers:get(\"x-pomerium-set-cookie\") ~= nil then\n        dynamic_meta:set(\"envoy.filters.http.lua\", \"pomerium_set_cookie\",\n                         headers:get(\"x-pomerium-set-cookie\"))\n        headers:remove(\"x-pomerium-set-cookie\")\n    end\nend\n\nfunction envoy_on_response(response_handle)\n    local headers = response_handle:headers()\n    local dynamic_meta = response_handle:streamInfo():dynamicMetadata()\n    local tbl = dynamic_meta:get(\"envoy.filters.http.lua\")\n    if tbl ~= nil and tbl[\"pomerium_set_cookie\"] ~= nil then\n        headers:add(\"set-cookie\", tbl[\"pomerium_set_cookie\"])\n    end\nend\n"
           }
         }
       },

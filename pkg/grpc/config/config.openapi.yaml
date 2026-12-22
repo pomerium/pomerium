@@ -1435,14 +1435,7 @@ components:
          http://joda-time.sourceforge.net/apidocs/org/joda/time/format/ISODateTimeFormat.html#dateTime()
          ) to obtain a formatter capable of generating timestamps in this format.
     google.protobuf.UInt32Value:
-      type: object
-      properties:
-        value:
-          type: integer
-          title: value
-          description: The uint32 value.
-      title: UInt32Value
-      additionalProperties: false
+      type: number
       description: |-
         Wrapper message for `uint32`.
 
@@ -1451,17 +1444,9 @@ components:
          Not recommended for use in new APIs, but still useful for legacy APIs and
          has no plan to be removed.
     google.protobuf.UInt64Value:
-      type: object
-      properties:
-        value:
-          type:
-            - integer
-            - string
-          title: value
-          format: int64
-          description: The uint64 value.
-      title: UInt64Value
-      additionalProperties: false
+      oneOf:
+        - type: string
+        - type: number
       description: |-
         Wrapper message for `uint64`.
 
@@ -5863,6 +5848,18 @@ components:
           description: |-
             Action to take when a client request with a header name containing
              underscore characters is received. Defaults to rejecting the request.
+        rejectPathSemicolons:
+          type:
+            - boolean
+            - "null"
+          title: reject_path_semicolons
+          description: |-
+            Reject requests whose URL path contains a semicolon (";"), literal or
+             percent-encoded ("%3B"), with a 400 status. Some upstreams, such as Java
+             servlet containers, treat ";" as the start of a path parameter and remove
+             it before resolving the path, so the path they serve can differ from the
+             path Pomerium used to select the route and evaluate policy. Defaults to
+             true.
         oidcBridge:
           oneOf:
             - $ref: '#/components/schemas/pomerium.config.OIDCBridge'

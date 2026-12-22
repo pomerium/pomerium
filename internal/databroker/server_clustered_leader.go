@@ -72,6 +72,10 @@ func (srv *clusteredLeaderServer) List(ctx context.Context, req *registrypb.List
 	return srv.local.List(ctx, req)
 }
 
+func (srv *clusteredLeaderServer) ListLeases(ctx context.Context, req *databrokerpb.ListLeasesRequest) (res *databrokerpb.ListLeasesResponse, err error) {
+	return srv.local.ListLeases(ctx, req)
+}
+
 func (srv *clusteredLeaderServer) ListTypes(ctx context.Context, req *emptypb.Empty) (res *databrokerpb.ListTypesResponse, err error) {
 	return srv.local.ListTypes(ctx, req)
 }

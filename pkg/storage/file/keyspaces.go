@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
+	"google.golang.org/protobuf/types/known/structpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
@@ -143,30 +145,79 @@ func (ks indexableFieldsKeySpaceType) set(
 
 // lease:
 //   keys: prefix-lease | {leaseName as bytes}
-//   values: {leaseID as bytes} | 0x00 | {expiresAt as timestamp}
+//   values: {leaseID as bytes} | 0x00 | {expiresAt as timestamp} | {metadata as proto}
 
 type leaseKeySpaceType struct{}
 
 var leaseKeySpace leaseKeySpaceType
 
+func (ks leaseKeySpaceType) bounds() (lowerBound, upperBound []byte) {
+	prefix := encodeSimpleKey(prefixLeaseKeySpace, nil)
+	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+}
+
+func (ks leaseKeySpaceType) decodeKey(data []byte) (leaseName string, err error) {
+	if !bytes.HasPrefix(data, []byte{prefixLeaseKeySpace}) {
+		return "", fmt.Errorf("invalid key, expected lease prefix")
+	}
+	data = data[1:]
+
+	return string(data), nil
+}
+
 func (ks leaseKeySpaceType) encodeKey(leaseName string) []byte {
 	return encodeSimpleKey(prefixLeaseKeySpace, []byte(leaseName))
 }
 
-func (ks leaseKeySpaceType) encodeValue(leaseID string, expiresAt time.Time) []byte {
-	return encodeLeaseValue(leaseValue{id: leaseID, expiresAt: expiresAt})
+func (ks leaseKeySpaceType) encodeValue(leaseID string, expiresAt time.Time, metadata *structpb.Struct) []byte {
+	return encodeLeaseValue(leaseValue{id: leaseID, expiresAt: expiresAt, metadata: metadata})
 }
 
-func (ks leaseKeySpaceType) get(r reader, leaseName string) (leaseID string, expiresAt time.Time, err error) {
+func (ks leaseKeySpaceType) get(r reader, leaseName string) (lease *databrokerpb.Lease, err error) {
 	value, err := pebbleGet(r, ks.encodeKey(leaseName), decodeLeaseValue)
 	if err != nil {
-		return leaseID, expiresAt, err
+		return nil, err
 	}
-	return value.id, value.expiresAt, nil
+	return &databrokerpb.Lease{
+		Name:      leaseName,
+		Id:        value.id,
+		ExpiresAt: timestamppb.New(value.expiresAt),
+		Metadata:  value.metadata,
+	}, nil
 }
 
-func (ks leaseKeySpaceType) set(w writer, leaseName, leaseID string, expiresAt time.Time) error {
-	return pebbleSet(w, ks.encodeKey(leaseName), ks.encodeValue(leaseID, expiresAt))
+func (ks leaseKeySpaceType) iterate(r reader) iter.Seq2[*databrokerpb.Lease, error] {
+	return func(yield func(*databrokerpb.Lease, error) bool) {
+		opts := &pebble.IterOptions{}
+		opts.LowerBound, opts.UpperBound = ks.bounds()
+
+		for lease, err := range pebbleutil.Iterate(r, opts, func(it *pebble.Iterator) (lease *databrokerpb.Lease, err error) {
+			lease = new(databrokerpb.Lease)
+
+			lease.Name, err = ks.decodeKey(it.Key())
+			if err != nil {
+				return nil, err
+			}
+
+			value, err := decodeLeaseValue(it.Value())
+			if err != nil {
+				return nil, err
+			}
+			lease.ExpiresAt = timestamppb.New(value.expiresAt)
+			lease.Id = value.id
+			lease.Metadata = value.metadata
+
+			return lease, nil
+		}) {
+			if !yield(lease, err) {
+				return
+			}
+		}
+	}
+}
+
+func (ks leaseKeySpaceType) set(w writer, leaseName, leaseID string, expiresAt time.Time, metadata *structpb.Struct) error {
+	return pebbleSet(w, ks.encodeKey(leaseName), ks.encodeValue(leaseID, expiresAt, metadata))
 }
 
 // metadata:

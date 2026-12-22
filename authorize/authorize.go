@@ -42,13 +42,14 @@ import (
 type Authorize struct {
 	logDuration metric.Int64Histogram
 
-	state         atomic.Pointer[authorizeState]
-	store         *store.Store
-	currentConfig atomic.Pointer[config.Config]
-	extAuthzToken atomic.Pointer[[]byte]
-	accessTracker *AccessTracker
-	ssh           *ssh.StreamManager
-	policyIndexer ssh.PolicyIndexer
+	state            atomic.Pointer[authorizeState]
+	store            *store.Store
+	currentConfig    atomic.Pointer[config.Config]
+	extAuthzToken    atomic.Pointer[[]byte]
+	accessTracker    *AccessTracker
+	ssh              *ssh.StreamManager
+	policyIndexer    ssh.PolicyIndexer
+	accessRequestMgr *ssh.StreamAccessRequestManager
 
 	tracerProvider oteltrace.TracerProvider
 	tracer         oteltrace.Tracer
@@ -127,17 +128,18 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 	rls := ratelimit.NewRateLimiter(trace.NewTracerProvider(ctx, "RLS"), o.rls)
 	a.RateLimiter = rls
 	codeIssuer := code.NewIssuer(ctx, a)
-	accessRequestMgr := ssh.NewStreamAccessRequestManager(ctx, a)
+	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a)
 	a.accessTracker = NewAccessTracker(a, accessTrackerMaxSize, accessTrackerDebouncePeriod)
 	a.policyIndexer = o.policyIndexerCtor(a)
 	a.ssh = ssh.NewStreamManager(
 		ctx,
 		ssh.NewAuth(
-			a, &a.currentConfig, a.tracerProvider, codeIssuer, accessRequestMgr,
+			a, &a.currentConfig, a.tracerProvider, codeIssuer, a.accessRequestMgr,
 			ssh.WithMetricMeter(otel.Meter("ssh_auth_code")),
 			ssh.WithTracer(a.tracerProvider.Tracer(trace.PomeriumCoreTracer)),
 		),
 		a.policyIndexer,
+		a.accessRequestMgr,
 		o.cliController,
 		cfg,
 	)
@@ -168,6 +170,9 @@ func (a *Authorize) Run(ctx context.Context) error {
 	})
 	eg.Go(func() error {
 		return a.policyIndexer.Run(ctx)
+	})
+	eg.Go(func() error {
+		return a.accessRequestMgr.Run(ctx)
 	})
 	eg.Go(func() error {
 		a.accessTracker.Run(ctx)
