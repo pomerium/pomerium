@@ -13,6 +13,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/storage"
@@ -349,13 +351,13 @@ func (a *Authorize) getMatchingPolicy(routeID string) *config.Policy {
 
 func (a *Authorize) withQuerierForCheckRequest(ctx context.Context) context.Context {
 	state := a.state.Load()
-	q := storage.NewQuerier(state.dataBrokerClient)
-	q = storage.NewCachingQuerier(q, storage.GlobalCache)
+	direct := storage.NewQuerier(state.dataBrokerClient)
+	q := storage.NewCachingQuerier(direct, storage.GlobalCache)
 	// if sync queriers are enabled, use those
 	if len(state.syncQueriers) > 0 {
 		m := map[string]storage.Querier{}
 		for recordType, sq := range state.syncQueriers {
-			m[recordType] = storage.NewFallbackQuerier(sq, q)
+			m[recordType] = storage.NewFallbackQuerier(missFallback{sq, direct}, q)
 		}
 		q = storage.NewTypedQuerier(q, m)
 	}
@@ -413,4 +415,23 @@ func hasCookieAndBearer(r *http.Request, cookieName string) bool {
 	}
 	_, err := r.Cookie(cookieName)
 	return err == nil
+}
+
+// missFallback asks the databroker, without a cache, for a record that the
+// synced copy lacks: another databroker replica may have written it a moment
+// ago. If the databroker cannot answer, the synced copy's answer stands.
+type missFallback struct {
+	storage.Querier
+	direct storage.Querier
+}
+
+func (q missFallback) Query(ctx context.Context, req *databroker.QueryRequest, opts ...grpc.CallOption) (*databroker.QueryResponse, error) {
+	res, err := q.Querier.Query(ctx, req, opts...)
+	if err != nil || len(res.GetRecords()) > 0 || req.GetFilter() == nil {
+		return res, err
+	}
+	if direct, err := q.direct.Query(ctx, req, opts...); err == nil {
+		return direct, nil
+	}
+	return res, nil
 }

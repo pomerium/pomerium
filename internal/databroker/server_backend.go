@@ -24,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/internal/registry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/storage"
+	"github.com/pomerium/pomerium/pkg/storage/bucket"
 	"github.com/pomerium/pomerium/pkg/storage/file"
 	"github.com/pomerium/pomerium/pkg/storage/inmemory"
 	"github.com/pomerium/pomerium/pkg/storage/postgres"
@@ -861,6 +862,9 @@ func (srv *backendServer) newBackendLocked(ctx context.Context) (storage.Backend
 	case config.StorageInMemoryName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new in-memory store")
 		return inmemory.New(srv.tracerProvider), nil
+	case config.StorageBucketName:
+		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new bucket store")
+		return bucket.Open(srv.stopCtx, srv.tracerProvider, srv.storageConnectionString, srv.sharedKey)
 	case config.StoragePostgresName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new postgres store")
 		// NB: the context passed to postgres.New here is a separate context scoped

@@ -23,6 +23,9 @@ const (
 	StorageInMemoryName = "memory"
 	// StorageFileName is the name of the file storage backend
 	StorageFileName = "file"
+	// StorageBucketName is the name of the storage backend that replicas share
+	// through an object storage bucket
+	StorageBucketName = "bucket"
 )
 
 // IsAll checks to see if we should be running all services
