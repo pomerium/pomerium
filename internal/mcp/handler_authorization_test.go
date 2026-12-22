@@ -82,6 +82,14 @@ func (s *authorizeTestStorage) GetAuthorizationRequest(ctx context.Context, id s
 	panic("unexpected call to GetAuthorizationRequest")
 }
 
+func (s *authorizeTestStorage) GetAuthorizationRequestVersioned(context.Context, string) (*oauth21proto.AuthorizationRequest, string, error) {
+	panic("unexpected call to GetAuthorizationRequestVersioned")
+}
+
+func (s *authorizeTestStorage) DeleteAuthorizationRequestIfMatch(context.Context, string, string) error {
+	panic("unexpected call to DeleteAuthorizationRequestIfMatch")
+}
+
 func (s *authorizeTestStorage) GetSession(context.Context, string) (*session.Session, uint64, error) {
 	panic("unexpected call to GetSession")
 }
@@ -94,8 +102,16 @@ func (s *authorizeTestStorage) PutMCPRefreshToken(context.Context, *oauth21proto
 	panic("unexpected call to PutMCPRefreshToken")
 }
 
+func (s *authorizeTestStorage) PutMCPRefreshTokenIfMatch(context.Context, *oauth21proto.MCPRefreshToken, string) error {
+	panic("unexpected call to PutMCPRefreshTokenIfMatch")
+}
+
 func (s *authorizeTestStorage) GetMCPRefreshToken(context.Context, string) (*oauth21proto.MCPRefreshToken, error) {
 	panic("unexpected call to GetMCPRefreshToken")
+}
+
+func (s *authorizeTestStorage) GetMCPRefreshTokenVersioned(context.Context, string) (*oauth21proto.MCPRefreshToken, string, error) {
+	panic("unexpected call to GetMCPRefreshTokenVersioned")
 }
 
 func (s *authorizeTestStorage) DeleteMCPRefreshToken(context.Context, string) error {

@@ -269,13 +269,17 @@ func TestRefreshSession(t *testing.T) {
 		u := &user.User{
 			Id: "user-1",
 		}
-		client.EXPECT().Put(gomock.Any(), matchers.ProtoEq(&databroker.PutRequest{
-			Records: []*databroker.Record{{
-				Type: "type.googleapis.com/user.User",
-				Id:   "user-1",
-				Data: protoutil.NewAny(u),
-			}},
-		}))
+		userRec := &databroker.Record{
+			Type: "type.googleapis.com/user.User",
+			Id:   "user-1",
+			Data: protoutil.NewAny(u),
+		}
+		client.EXPECT().Patch(gomock.Any(), matchers.ProtoEq(&databroker.PatchRequest{
+			Records: []*databroker.Record{userRec},
+			FieldMask: &fieldmaskpb.FieldMask{
+				Paths: []string{"name", "email", "claims"},
+			},
+		})).Return(&databroker.PatchResponse{Records: []*databroker.Record{userRec}}, nil)
 
 		mgr.onUpdateUser(t.Context(), u)
 		mgr.onUpdateSession(t.Context(), sess)

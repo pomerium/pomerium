@@ -695,10 +695,12 @@ func TestRefreshTokenGrant(t *testing.T) {
 
 		assertServerError(t, w)
 
-		// The old token should still be valid (not revoked) since we failed before revoking it
+		// The old token MUST stay revoked (CAS revoke happens before storing the new
+		// token so concurrent rotations can never mint two live tokens or leave the
+		// old token replayable after a partial failure).
 		oldRecord, err := storage.GetMCPRefreshToken(ctx, refreshTokenRecord.Id)
 		require.NoError(t, err)
-		assert.False(t, oldRecord.Revoked, "old refresh token should NOT be revoked when new token storage fails")
+		assert.True(t, oldRecord.Revoked, "old refresh token must stay revoked once claimed by CAS")
 	})
 }
 

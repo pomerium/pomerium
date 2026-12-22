@@ -43,11 +43,25 @@ func (s *faultyTokenStorage) GetAuthorizationRequest(ctx context.Context, id str
 	return s.HandlerStorage.GetAuthorizationRequest(ctx, id)
 }
 
+func (s *faultyTokenStorage) GetAuthorizationRequestVersioned(ctx context.Context, id string) (*oauth21proto.AuthorizationRequest, string, error) {
+	if s.getAuthorizationRequestErr != nil {
+		return nil, "", s.getAuthorizationRequestErr
+	}
+	return s.HandlerStorage.GetAuthorizationRequestVersioned(ctx, id)
+}
+
 func (s *faultyTokenStorage) DeleteAuthorizationRequest(ctx context.Context, id string) error {
 	if s.deleteAuthorizationRequestErr != nil {
 		return s.deleteAuthorizationRequestErr
 	}
 	return s.HandlerStorage.DeleteAuthorizationRequest(ctx, id)
+}
+
+func (s *faultyTokenStorage) DeleteAuthorizationRequestIfMatch(ctx context.Context, id, version string) error {
+	if s.deleteAuthorizationRequestErr != nil {
+		return s.deleteAuthorizationRequestErr
+	}
+	return s.HandlerStorage.DeleteAuthorizationRequestIfMatch(ctx, id, version)
 }
 
 func (s *faultyTokenStorage) GetSession(ctx context.Context, id string) (*session.Session, uint64, error) {
@@ -68,11 +82,25 @@ func (s *faultyTokenStorage) PutMCPRefreshToken(ctx context.Context, token *oaut
 	return s.HandlerStorage.PutMCPRefreshToken(ctx, token)
 }
 
+func (s *faultyTokenStorage) PutMCPRefreshTokenIfMatch(ctx context.Context, token *oauth21proto.MCPRefreshToken, version string) error {
+	if s.putMCPRefreshTokenErr != nil {
+		return s.putMCPRefreshTokenErr
+	}
+	return s.HandlerStorage.PutMCPRefreshTokenIfMatch(ctx, token, version)
+}
+
 func (s *faultyTokenStorage) GetMCPRefreshToken(ctx context.Context, id string) (*oauth21proto.MCPRefreshToken, error) {
 	if s.getMCPRefreshTokenErr != nil {
 		return nil, s.getMCPRefreshTokenErr
 	}
 	return s.HandlerStorage.GetMCPRefreshToken(ctx, id)
+}
+
+func (s *faultyTokenStorage) GetMCPRefreshTokenVersioned(ctx context.Context, id string) (*oauth21proto.MCPRefreshToken, string, error) {
+	if s.getMCPRefreshTokenErr != nil {
+		return nil, "", s.getMCPRefreshTokenErr
+	}
+	return s.HandlerStorage.GetMCPRefreshTokenVersioned(ctx, id)
 }
 
 // assertServerError checks that w carries an RFC 6749 5.2 error response with

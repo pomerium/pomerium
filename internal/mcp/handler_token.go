@@ -188,7 +188,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		Time("code-expires", code.ExpiresAt.AsTime()).
 		Msg("mcp/token/auth-code: authorization code decrypted, fetching authorization request")
 
-	authReq, err := srv.storage.GetAuthorizationRequest(ctx, code.Id)
+	authReq, authReqVersion, err := srv.storage.GetAuthorizationRequestVersioned(ctx, code.Id)
 	if status.Code(err) == codes.NotFound {
 		log.Ctx(ctx).Error().
 			Str("auth-req-id", code.Id).
@@ -239,7 +239,12 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 
 	// The authorization server MUST return an access token only once for a given authorization code.
 	// https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-12#section-4.1.3
-	err = srv.storage.DeleteAuthorizationRequest(ctx, code.Id)
+	err = srv.storage.DeleteAuthorizationRequestIfMatch(ctx, code.Id, authReqVersion)
+	if errors.Is(err, ErrAlreadyConsumed) || status.Code(err) == codes.NotFound {
+		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/auth-code: authorization request already consumed")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
+		return
+	}
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/auth-code: failed to delete authorization request")
 		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
@@ -492,7 +497,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		Msg("mcp/token/refresh: refresh token decrypted, fetching stored record")
 
 	// Get the stored refresh token record
-	refreshTokenRecord, err := srv.storage.GetMCPRefreshToken(ctx, refreshCode.Id)
+	refreshTokenRecord, refreshTokenVersion, err := srv.storage.GetMCPRefreshTokenVersioned(ctx, refreshCode.Id)
 	if status.Code(err) == codes.NotFound {
 		log.Ctx(ctx).Error().
 			Str("refresh-token-id", refreshCode.Id).
@@ -596,8 +601,28 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		Time("new-expires-at", newRefreshTokenRecord.ExpiresAt.AsTime()).
 		Msg("mcp/token/refresh: rotating refresh token (creating new, then revoking old)")
 
-	// Store new refresh token first, then revoke old one.
-	// This order ensures that if revoking fails, the user still has a valid token.
+	// Revoke the old refresh token atomically with CAS first so two concurrent
+	// rotations never mint two live tokens and a subsequent storage failure does
+	// not leave the old token replayable.
+	refreshTokenRecord.Revoked = true
+	if err := srv.storage.PutMCPRefreshTokenIfMatch(ctx, refreshTokenRecord, refreshTokenVersion); errors.Is(err, ErrAlreadyConsumed) {
+		log.Ctx(ctx).Warn().
+			Str("refresh-token-id", refreshTokenRecord.Id).
+			Msg("mcp/token/refresh: refresh token was already rotated concurrently")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
+		return
+	} else if err != nil {
+		log.Ctx(ctx).Error().Err(err).
+			Str("refresh-token-id", refreshTokenRecord.Id).
+			Msg("mcp/token/refresh: failed to revoke old refresh token")
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
+		return
+	}
+
+	log.Ctx(ctx).Debug().
+		Str("refresh-token-id", refreshTokenRecord.Id).
+		Msg("mcp/token/refresh: old refresh token revoked via CAS")
+
 	if err := srv.storage.PutMCPRefreshToken(ctx, newRefreshTokenRecord); err != nil {
 		log.Ctx(ctx).Error().Err(err).
 			Str("refresh-token-id", newRefreshTokenRecord.Id).
@@ -609,19 +634,6 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 	log.Ctx(ctx).Debug().
 		Str("refresh-token-id", newRefreshTokenRecord.Id).
 		Msg("mcp/token/refresh: new refresh token stored")
-
-	refreshTokenRecord.Revoked = true
-	if err := srv.storage.PutMCPRefreshToken(ctx, refreshTokenRecord); err != nil {
-		// Log the error but don't fail the request - the new token is already stored
-		// and the user can continue. The old token will eventually expire.
-		log.Ctx(ctx).Warn().Err(err).
-			Str("refresh-token-id", refreshTokenRecord.Id).
-			Msg("mcp/token/refresh: failed to revoke old refresh token (new token already issued)")
-	} else {
-		log.Ctx(ctx).Debug().
-			Str("refresh-token-id", refreshTokenRecord.Id).
-			Msg("mcp/token/refresh: old refresh token revoked")
-	}
 
 	sessionExpiresAt := newSession.ExpiresAt.AsTime()
 	resp, err := srv.createTokenResponse(newSession.Id, newSessionRecordVersion, sessionExpiresAt, newRefreshTokenRecord, refreshTokenRecord.Scopes)

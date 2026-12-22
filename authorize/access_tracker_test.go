@@ -142,3 +142,42 @@ func TestAccessTracker(t *testing.T) {
 			serviceAccounts["service-account-2"].GetAccessedAt().IsValid()
 	}, time.Second*10, time.Millisecond*100)
 }
+
+func TestAccessTrackerServiceAccountPreservesFields(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	var mu sync.Mutex
+	sa := &user.ServiceAccount{Id: "sa-1", UserId: "u-1", Description: new("initial")}
+	tracker := NewAccessTracker(&testAccessTrackerProvider{
+		dataBrokerServiceClient: &mockDataBrokerServiceClient{
+			get: func(_ context.Context, in *databroker.GetRequest, _ ...grpc.CallOption) (*databroker.GetResponse, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				// Simulate a concurrent writer updating Description before Patch merges.
+				sa.Description = new("updated-concurrently")
+				return &databroker.GetResponse{
+					Record: &databroker.Record{Type: in.GetType(), Id: in.GetId(), Data: protoutil.NewAny(sa)},
+				}, nil
+			},
+			put: func(_ context.Context, in *databroker.PutRequest, _ ...grpc.CallOption) (*databroker.PutResponse, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				for _, r := range in.GetRecords() {
+					data, _ := r.GetData().UnmarshalNew()
+					sa = data.(*user.ServiceAccount)
+				}
+				return &databroker.PutResponse{Records: in.GetRecords()}, nil
+			},
+		},
+	}, 10, 50*time.Millisecond)
+	go tracker.Run(ctx)
+
+	tracker.TrackServiceAccountAccess("sa-1")
+	assert.Eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return sa.GetAccessedAt().IsValid() && sa.GetDescription() == "updated-concurrently"
+	}, 5*time.Second, 20*time.Millisecond)
+}

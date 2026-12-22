@@ -395,7 +395,23 @@ func (mgr *Manager) updateUser(ctx context.Context, u *user.User) {
 		Str("user-id", u.GetId()).
 		Msg("updating user")
 
-	_, err := databroker.Put(ctx, mgr.cfg.Load().dataBrokerClient, u)
+	client := mgr.cfg.Load().dataBrokerClient
+	mask, err := fieldmaskpb.New(u, "name", "email", "claims")
+	if err != nil {
+		log.Ctx(ctx).Error().
+			Str("user-id", u.GetId()).
+			Err(err).
+			Msg("failed to construct user field mask")
+		return
+	}
+	rec := databroker.NewRecord(u)
+	patchRes, err := client.Patch(ctx, &databroker.PatchRequest{
+		Records:   []*databroker.Record{rec},
+		FieldMask: mask,
+	})
+	if err == nil && len(patchRes.GetRecords()) == 0 {
+		_, err = databroker.Put(ctx, client, u)
+	}
 	if err != nil {
 		log.Ctx(ctx).Error().
 			Str("user-id", u.GetId()).

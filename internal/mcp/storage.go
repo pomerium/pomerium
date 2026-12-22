@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -20,6 +22,10 @@ import (
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
+// ErrAlreadyConsumed indicates a one-time authorization code or refresh token
+// was already consumed or rotated by another concurrent request.
+var ErrAlreadyConsumed = errors.New("record already consumed")
+
 // HandlerStorage defines the storage operations used by Handler.
 // This interface exists primarily for testing - the concrete Storage type
 // implements it, and tests can provide mock implementations to simulate failures.
@@ -28,11 +34,15 @@ type HandlerStorage interface {
 	GetClient(ctx context.Context, id string) (*rfc7591v1.ClientRegistration, error)
 	CreateAuthorizationRequest(ctx context.Context, req *oauth21proto.AuthorizationRequest) (string, error)
 	GetAuthorizationRequest(ctx context.Context, id string) (*oauth21proto.AuthorizationRequest, error)
+	GetAuthorizationRequestVersioned(ctx context.Context, id string) (*oauth21proto.AuthorizationRequest, string, error)
 	DeleteAuthorizationRequest(ctx context.Context, id string) error
+	DeleteAuthorizationRequestIfMatch(ctx context.Context, id, version string) error
 	GetSession(ctx context.Context, id string) (*session.Session, uint64, error)
 	PutSession(ctx context.Context, s *session.Session) (uint64, error)
 	PutMCPRefreshToken(ctx context.Context, token *oauth21proto.MCPRefreshToken) error
+	PutMCPRefreshTokenIfMatch(ctx context.Context, token *oauth21proto.MCPRefreshToken, version string) error
 	GetMCPRefreshToken(ctx context.Context, id string) (*oauth21proto.MCPRefreshToken, error)
+	GetMCPRefreshTokenVersioned(ctx context.Context, id string) (*oauth21proto.MCPRefreshToken, string, error)
 	DeleteMCPRefreshToken(ctx context.Context, id string) error
 	PutUpstreamMCPToken(ctx context.Context, token *oauth21proto.UpstreamMCPToken) error
 	GetUpstreamMCPToken(ctx context.Context, userID, routeID, upstreamServer string) (*oauth21proto.UpstreamMCPToken, error)
@@ -124,21 +134,54 @@ func (storage *Storage) GetAuthorizationRequest(
 	ctx context.Context,
 	id string,
 ) (*oauth21proto.AuthorizationRequest, error) {
+	v, _, err := storage.GetAuthorizationRequestVersioned(ctx, id)
+	return v, err
+}
+
+func (storage *Storage) GetAuthorizationRequestVersioned(
+	ctx context.Context,
+	id string,
+) (*oauth21proto.AuthorizationRequest, string, error) {
 	v := new(oauth21proto.AuthorizationRequest)
 	rec, err := storage.client().Get(ctx, &databroker.GetRequest{
 		Type: protoutil.GetTypeURL(v),
 		Id:   id,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get authorization request by ID: %w", err)
+		return nil, "", fmt.Errorf("failed to get authorization request by ID: %w", err)
 	}
 
 	err = anypb.UnmarshalTo(rec.Record.Data, v, proto.UnmarshalOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal authorization request: %w", err)
+		return nil, "", fmt.Errorf("failed to unmarshal authorization request: %w", err)
 	}
 
-	return v, nil
+	return v, strconv.FormatUint(rec.GetRecord().GetVersion(), 10), nil
+}
+
+func (storage *Storage) DeleteAuthorizationRequestIfMatch(
+	ctx context.Context,
+	id, version string,
+) error {
+	v, err := strconv.ParseUint(version, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid authorization request version %q: %w", version, err)
+	}
+	data := protoutil.NewAny(&oauth21proto.AuthorizationRequest{})
+	_, err = databroker.PutIfMatchVersion(ctx, storage.client(), &databroker.Record{
+		Id:        id,
+		Data:      data,
+		Type:      data.TypeUrl,
+		Version:   v,
+		DeletedAt: timestamppb.Now(),
+	})
+	if databroker.IsRecordVersionMismatch(err) {
+		return ErrAlreadyConsumed
+	}
+	if err != nil {
+		return fmt.Errorf("failed to delete authorization request by ID: %w", err)
+	}
+	return nil
 }
 
 func (storage *Storage) DeleteAuthorizationRequest(
@@ -216,21 +259,54 @@ func (storage *Storage) GetMCPRefreshToken(
 	ctx context.Context,
 	id string,
 ) (*oauth21proto.MCPRefreshToken, error) {
+	v, _, err := storage.GetMCPRefreshTokenVersioned(ctx, id)
+	return v, err
+}
+
+func (storage *Storage) GetMCPRefreshTokenVersioned(
+	ctx context.Context,
+	id string,
+) (*oauth21proto.MCPRefreshToken, string, error) {
 	v := new(oauth21proto.MCPRefreshToken)
 	rec, err := storage.client().Get(ctx, &databroker.GetRequest{
 		Type: protoutil.GetTypeURL(v),
 		Id:   id,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to get MCP refresh token by ID: %w", err)
+		return nil, "", fmt.Errorf("failed to get MCP refresh token by ID: %w", err)
 	}
 
 	err = anypb.UnmarshalTo(rec.Record.Data, v, proto.UnmarshalOptions{})
 	if err != nil {
-		return nil, fmt.Errorf("failed to unmarshal MCP refresh token: %w", err)
+		return nil, "", fmt.Errorf("failed to unmarshal MCP refresh token: %w", err)
 	}
 
-	return v, nil
+	return v, strconv.FormatUint(rec.GetRecord().GetVersion(), 10), nil
+}
+
+func (storage *Storage) PutMCPRefreshTokenIfMatch(
+	ctx context.Context,
+	token *oauth21proto.MCPRefreshToken,
+	version string,
+) error {
+	v, err := strconv.ParseUint(version, 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid refresh token version %q: %w", version, err)
+	}
+	data := protoutil.NewAny(token)
+	_, err = databroker.PutIfMatchVersion(ctx, storage.client(), &databroker.Record{
+		Id:      token.Id,
+		Data:    data,
+		Type:    data.TypeUrl,
+		Version: v,
+	})
+	if databroker.IsRecordVersionMismatch(err) {
+		return ErrAlreadyConsumed
+	}
+	if err != nil {
+		return fmt.Errorf("failed to store MCP refresh token: %w", err)
+	}
+	return nil
 }
 
 // DeleteMCPRefreshToken removes an MCP refresh token record.

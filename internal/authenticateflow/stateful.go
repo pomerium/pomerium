@@ -237,8 +237,18 @@ func (s *Stateful) AuthenticatePendingSession(
 	h *session.Handle,
 ) error {
 	sbrID := getSessionBindingRequestID(r)
-	sbr, ok := s.codeReader.GetBindingRequest(r.Context(), code.CodeID(sbrID))
-	if !ok {
+	sbrResp, err := s.dataBrokerClient.Get(r.Context(), &databroker.GetRequest{
+		Type: "type.googleapis.com/session.SessionBindingRequest",
+		Id:   sbrID,
+	})
+	if databroker.IsNotFound(err) {
+		return httputil.NewError(http.StatusBadRequest, fmt.Errorf("code invalid"))
+	} else if err != nil {
+		return httputil.NewError(http.StatusServiceUnavailable, err)
+	}
+	sbrRecord := sbrResp.GetRecord()
+	sbr := new(session.SessionBindingRequest)
+	if err := sbrRecord.GetData().UnmarshalTo(sbr); err != nil {
 		return httputil.NewError(http.StatusBadRequest, fmt.Errorf("code invalid"))
 	}
 	if sbr.State != session.SessionBindingRequestState_InFlight {
@@ -300,16 +310,26 @@ func (s *Stateful) AuthenticatePendingSession(
 		expiresAt = nil
 	}
 
-	// sbr / code is always processed
-	recordsToProcess = append(recordsToProcess, &databroker.Record{
-		Id:   sbrID,
-		Type: grpcutil.GetTypeURL(sbr),
-		Data: protoutil.NewAny(sbr),
-	})
+	// Populate current versions on any binding records we are writing so the
+	// entire state transition (SBR + bindings) commits in one atomic PutIfMatchVersion batch.
+	for _, rec := range recordsToProcess {
+		existing, gerr := s.dataBrokerClient.Get(r.Context(), &databroker.GetRequest{
+			Type: rec.GetType(),
+			Id:   rec.GetId(),
+		})
+		if gerr == nil {
+			rec.Version = existing.GetRecord().GetVersion()
+		} else if !databroker.IsNotFound(gerr) {
+			return httputil.NewError(http.StatusServiceUnavailable, gerr)
+		}
+	}
 
-	if _, err := s.dataBrokerClient.Put(r.Context(), &databroker.PutRequest{
-		Records: recordsToProcess,
-	}); err != nil {
+	sbrRecord.Data = protoutil.NewAny(sbr)
+	recordsToProcess = append(recordsToProcess, sbrRecord)
+	if _, err := databroker.PutIfMatchVersion(r.Context(), s.dataBrokerClient, recordsToProcess...); err != nil {
+		if databroker.IsRecordVersionMismatch(err) {
+			return httputil.NewError(http.StatusConflict, fmt.Errorf("code already processed"))
+		}
 		return httputil.NewError(http.StatusInternalServerError, err)
 	}
 
