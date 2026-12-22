@@ -156,14 +156,39 @@ type listed struct {
 }
 
 func (o *objects) list(ctx context.Context, prefix string) ([]listed, error) {
+	return o.listAfter(ctx, prefix, "")
+}
+
+func (o *objects) listAfter(ctx context.Context, prefix, startAfter string) ([]listed, error) {
+	opts := &blob.ListOptions{Prefix: prefix}
+	if startAfter != "" {
+		opts.BeforeList = func(as func(any) bool) error {
+			switch o.provider {
+			case gcs:
+				var q *storage.Query
+				if as(&q) {
+					q.StartOffset = startAfter
+				}
+			case s3Provider:
+				var in *s3.ListObjectsV2Input
+				if as(&in) {
+					in.StartAfter = &startAfter
+				}
+			}
+			return nil
+		}
+	}
 	var out []listed
-	it := o.bucket.List(&blob.ListOptions{Prefix: prefix})
+	it := o.bucket.List(opts)
 	for {
 		obj, err := it.Next(ctx)
 		if errors.Is(err, io.EOF) {
 			return out, nil
 		} else if err != nil {
 			return nil, err
+		}
+		if startAfter != "" && obj.Key <= startAfter {
+			continue
 		}
 		out = append(out, listed{key: obj.Key, sum: toSum(obj.MD5), modTime: obj.ModTime})
 	}

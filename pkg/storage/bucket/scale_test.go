@@ -88,49 +88,81 @@ func TestScaleGCSEmulator(t *testing.T) {
 	for _, s := range strings.Split(os.Getenv("BUCKET_SCALE"), ",") {
 		n, err := strconv.Atoi(s)
 		require.NoError(t, err)
-		name := fmt.Sprintf("scale-%d", n)
-		res, err := http.Post(srv.URL+"/storage/v1/b?project=test", "application/json", strings.NewReader(`{"name":"`+name+`"}`))
-		require.NoError(t, err)
-		res.Body.Close()
-		open := func() *Backend {
-			b, err := Open(ctx, noop.NewTracerProvider(), "gs://"+name+"?access_id=-", key, WithPollInterval(time.Hour))
+		func() {
+			name := fmt.Sprintf("scale-%d", n)
+			res, err := http.Post(srv.URL+"/storage/v1/b?project=test", "application/json", strings.NewReader(`{"name":"`+name+`"}`))
 			require.NoError(t, err)
-			t.Cleanup(func() { _ = b.Close() })
-			return b
-		}
-		report := func(what string, d time.Duration, calls map[string]int) {
-			t.Logf("n=%d %-28s %10s  calls %v", n, what, d.Round(time.Millisecond), calls)
-		}
+			res.Body.Close()
+			open := func() *Backend {
+				b, err := Open(ctx, noop.NewTracerProvider(), "gs://"+name+"?access_id=-", key, WithPollInterval(time.Hour))
+				require.NoError(t, err)
+				return b
+			}
+			report := func(what string, d time.Duration, calls map[string]int) {
+				t.Logf("n=%d %-38s %10s  calls %v", n, what, d.Round(time.Millisecond), calls)
+			}
 
-		writer := open()
-		c.reset()
-		start := time.Now()
-		parallel(n, 32, func(i int) { put(ctx, t, writer, i) })
-		report("seed (32 writers)", time.Since(start), c.reset())
+			writer := open()
+			defer func() { _ = writer.Close() }()
+			c.reset()
+			start := time.Now()
+			parallel(n, 32, func(i int) { put(ctx, t, writer, i) })
+			report("seed (32 writers)", time.Since(start), c.reset())
 
-		var before runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
-		start = time.Now()
-		reader := open()
-		report("cold start of a replica", time.Since(start), c.reset())
-		var after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&after)
-		t.Logf("n=%d heap growth of one replica: %d MiB", n, (int64(after.HeapAlloc)-int64(before.HeapAlloc))>>20)
+			start = time.Now()
+			require.NoError(t, writer.WriteSnapshot(ctx))
+			report("write snapshot (lease holder)", time.Since(start), c.reset())
+			if attrs, aerr := writer.objects.bucket.Attributes(ctx, snapshotKey); aerr == nil {
+				t.Logf("n=%d snapshot object size: %.2f MiB (%d bytes)", n, float64(attrs.Size)/(1<<20), attrs.Size)
+			}
 
-		start = time.Now()
-		require.NoError(t, reader.poll(ctx))
-		report("poll, nothing changed", time.Since(start), c.reset())
+			var before runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&before)
+			start = time.Now()
+			reader := open()
+			defer func() { _ = reader.Close() }()
+			report("cold start (post-burst)", time.Since(start), c.reset())
+			var after runtime.MemStats
+			runtime.GC()
+			runtime.ReadMemStats(&after)
+			t.Logf("n=%d heap growth of one replica: %d MiB", n, (int64(after.HeapAlloc)-int64(before.HeapAlloc))>>20)
 
-		changed := max(n/100, 1)
-		parallel(changed, 32, func(i int) { put(ctx, t, writer, i) })
-		c.reset()
-		start = time.Now()
-		require.NoError(t, reader.poll(ctx))
-		report(fmt.Sprintf("poll, %d changed", changed), time.Since(start), c.reset())
+			start = time.Now()
+			require.NoError(t, reader.poll(ctx))
+			report("poll, nothing changed (post-burst)", time.Since(start), c.reset())
 
-		workload(ctx, t, n, writer, reader, c)
+			changed := max(n/100, 1)
+			parallel(changed, 32, func(i int) { put(ctx, t, writer, i) })
+			c.reset()
+			start = time.Now()
+			require.NoError(t, reader.poll(ctx))
+			report(fmt.Sprintf("poll, %d changed", changed), time.Since(start), c.reset())
+
+			workload(ctx, t, n, writer, reader, c)
+
+			// Steady-state poll right after 15s workload at the workload write rate.
+			c.reset()
+			start = time.Now()
+			require.NoError(t, reader.poll(ctx))
+			report("poll, steady-state after 15s workload", time.Since(start), c.reset())
+
+			// Refresh snapshot once, then wait longer than markerLagWindow (30s)
+			// with zero writes to measure idle poll and cold start after the lag window.
+			require.NoError(t, writer.WriteSnapshot(ctx))
+			time.Sleep(markerLagWindow + time.Second)
+
+			c.reset()
+			start = time.Now()
+			require.NoError(t, reader.poll(ctx))
+			report("poll, nothing changed (after 30s lag)", time.Since(start), c.reset())
+
+			c.reset()
+			start = time.Now()
+			coldAfterLag := open()
+			report("cold start (after 30s lag)", time.Since(start), c.reset())
+			_ = coldAfterLag.Close()
+		}()
 	}
 }
 
@@ -184,6 +216,15 @@ func workload(ctx context.Context, t *testing.T, n int, a, b *Backend, c *counte
 		t.Logf("n=%d workload %-24s %6d ops  %6.0f/s  p50 %8s  p99 %8s", n, op, len(l),
 			float64(len(l))/duration.Seconds(), l[len(l)/2].Round(time.Microsecond), l[len(l)*99/100].Round(time.Microsecond))
 	}
+	authOps := len(latency["authorize read (local)"])
+	bucketReadsPerAuth := 0.0
+	hitRatio := 100.0
+	if authOps > 0 {
+		bucketReadsPerAuth = float64(calls["read"]) / float64(authOps)
+		hitRatio = max(0, (1.0-bucketReadsPerAuth)*100.0)
+	}
+	t.Logf("n=%d authorize cache: hit_ratio=%.1f%% http_bucket_reads=%d bucket_reads_per_auth=%.4f",
+		n, hitRatio, calls["read"], bucketReadsPerAuth)
 	t.Logf("n=%d workload errors %d, calls %v", n, errs.Load(), calls)
 }
 

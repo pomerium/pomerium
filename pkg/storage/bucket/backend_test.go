@@ -283,3 +283,32 @@ func TestImport(t *testing.T) {
 	_, err = bucket.Import(ctx, old, replica(t, shared))
 	assert.ErrorContains(t, err, "already holds records")
 }
+
+func TestSnapshotColdStartAndTrailingMarkers(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	shared := memblob.OpenBucket(nil)
+
+	writer := replica(t, shared, bucket.WithPollInterval(time.Hour))
+	for i := range 20 {
+		_, err := writer.Put(ctx, []*databroker.Record{record(fmt.Sprintf("k%d", i), fmt.Sprintf("v%d", i))})
+		require.NoError(t, err)
+	}
+	require.NoError(t, writer.WriteSnapshot(ctx))
+
+	// Write an update and a new record AFTER the snapshot.
+	_, err := writer.Put(ctx, []*databroker.Record{record("k0", "v0-updated"), record("k20", "v20")})
+	require.NoError(t, err)
+
+	// Cold replica must boot from snapshot and replay trailing markers.
+	cold := replica(t, shared, bucket.WithPollInterval(time.Hour))
+	got0, err := cold.Get(ctx, "example", "k0")
+	require.NoError(t, err)
+	assert.Equal(t, "v0-updated", value(t, got0))
+	got19, err := cold.Get(ctx, "example", "k19")
+	require.NoError(t, err)
+	assert.Equal(t, "v19", value(t, got19))
+	got20, err := cold.Get(ctx, "example", "k20")
+	require.NoError(t, err)
+	assert.Equal(t, "v20", value(t, got20))
+}

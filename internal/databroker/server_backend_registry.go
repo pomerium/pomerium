@@ -103,7 +103,7 @@ func (srv *backendServer) newRegistryLocked(ctx context.Context, backend storage
 	}
 
 	switch srv.storageType {
-	case config.StorageInMemoryName:
+	case config.StorageInMemoryName, config.StorageBucketName:
 		log.Ctx(ctx).Info().Msg("using in-memory registry")
 		return inmemory.New(ctx, DefaultRegistryTTL), nil
 	}

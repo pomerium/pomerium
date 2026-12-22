@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	oteltrace "go.opentelemetry.io/otel/trace"
@@ -34,10 +35,9 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/storage/blob/providers"
-	"github.com/pomerium/pomerium/pkg/storage/file"
-	"github.com/pomerium/pomerium/pkg/storage/inmemory"
 )
 
 const (
@@ -62,26 +62,48 @@ type entry struct {
 
 // Backend is a storage.Backend shared through a bucket.
 type Backend struct {
-	*file.Backend // the local copy
+	*localStore // Pebble-free indexed in-memory local copy
 
-	objects  *objects
-	interval time.Duration
-	stripes  [64]sync.Mutex
+	objects          *objects
+	replicaID        string
+	interval         time.Duration
+	fullSyncInterval time.Duration
+	snapshotInterval time.Duration
+	stripes          [64]sync.Mutex
 
-	mu      sync.Mutex
-	entries map[string]entry
-	misses  map[string]time.Time
+	hlcNano        atomic.Int64
+	dirtySinceSnap atomic.Int64
 
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu            sync.Mutex
+	entries       map[string]entry
+	misses        map[string]time.Time
+	seenMarkers   map[string]int64
+	lastChangeKey string
+	lastFullSync  time.Time
+	lastSnapshot  time.Time
+
+	cancel    context.CancelFunc
+	done      chan struct{}
+	closeOnce sync.Once
+	closeErr  error
 }
 
 // Option configures a Backend.
 type Option func(*Backend)
 
-// WithPollInterval sets how often the backend lists the bucket.
+// WithPollInterval sets how often the backend polls for changes.
 func WithPollInterval(d time.Duration) Option {
 	return func(b *Backend) { b.interval = d }
+}
+
+// WithFullSyncInterval sets how often the backend performs a full safety-net list.
+func WithFullSyncInterval(d time.Duration) Option {
+	return func(b *Backend) { b.fullSyncInterval = d }
+}
+
+// WithSnapshotInterval sets how often the snapshot lease holder writes a compacted snapshot.
+func WithSnapshotInterval(d time.Duration) Option {
+	return func(b *Backend) { b.snapshotInterval = d }
 }
 
 // Open opens the bucket at uri and returns a backend that has loaded every
@@ -101,18 +123,23 @@ func Open(ctx context.Context, tracerProvider oteltrace.TracerProvider, uri stri
 
 // New returns a backend for bucket that has loaded every record in it.
 // Objects are encrypted with sharedKey. Close closes the bucket.
-func New(ctx context.Context, tracerProvider oteltrace.TracerProvider, bucket *blob.Bucket, sharedKey []byte, opts ...Option) (*Backend, error) {
+func New(ctx context.Context, _ oteltrace.TracerProvider, bucket *blob.Bucket, sharedKey []byte, opts ...Option) (*Backend, error) {
 	aead, err := cryptutil.NewAEADCipher(sharedKey)
 	if err != nil {
 		return nil, err
 	}
 	b := &Backend{
-		Backend:  inmemory.New(tracerProvider),
-		objects:  newObjects(bucket, aead),
-		interval: DefaultPollInterval,
-		entries:  make(map[string]entry),
-		misses:   make(map[string]time.Time),
-		done:     make(chan struct{}),
+		localStore:       newLocalStore(),
+		objects:          newObjects(bucket, aead),
+		replicaID:        randomHex(6),
+		interval:         DefaultPollInterval,
+		fullSyncInterval: DefaultFullSyncInterval,
+		snapshotInterval: DefaultSnapshotInterval,
+		entries:          make(map[string]entry),
+		misses:           make(map[string]time.Time),
+		seenMarkers:      make(map[string]int64),
+		lastSnapshot:     time.Now(),
+		done:             make(chan struct{}),
 	}
 	for _, opt := range opts {
 		opt(b)
@@ -120,10 +147,12 @@ func New(ctx context.Context, tracerProvider oteltrace.TracerProvider, bucket *b
 	if b.objects.provider == emulated {
 		log.Ctx(ctx).Warn().Msg("databroker/bucket: this bucket has no native conditional writes; use it only with replicas in one process")
 	}
-	if err := b.poll(ctx); err != nil {
-		b.Backend.Close()
+	if err := b.loadInitial(ctx); err != nil {
+		b.localStore.Close()
+		health.ReportError(health.StorageBackend, err, health.StrAttr("backend", "bucket"))
 		return nil, fmt.Errorf("databroker/bucket: initial load: %w", err)
 	}
+	health.ReportRunning(health.StorageBackend, health.StrAttr("backend", "bucket"))
 
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	b.cancel = cancel
@@ -133,9 +162,12 @@ func New(ctx context.Context, tracerProvider oteltrace.TracerProvider, bucket *b
 
 // Close stops polling and closes the local copy and the bucket.
 func (b *Backend) Close() error {
-	b.cancel()
-	<-b.done
-	return errors.Join(b.Backend.Close(), b.objects.bucket.Close())
+	b.closeOnce.Do(func() {
+		b.cancel()
+		<-b.done
+		b.closeErr = errors.Join(b.localStore.Close(), b.objects.bucket.Close())
+	})
+	return b.closeErr
 }
 
 func (b *Backend) run(ctx context.Context) {
@@ -151,12 +183,69 @@ func (b *Backend) run(ctx context.Context) {
 		if err := b.poll(ctx); err != nil && ctx.Err() == nil {
 			log.Ctx(ctx).Error().Err(err).Msg("databroker/bucket: poll")
 		}
+		b.maybeWriteSnapshot(ctx)
 	}
 }
 
-// poll lists the bucket and applies every object that changed since the last
-// poll.
+func (b *Backend) maybeWriteSnapshot(ctx context.Context) {
+	b.mu.Lock()
+	since := time.Since(b.lastSnapshot)
+	b.mu.Unlock()
+	if b.dirtySinceSnap.Load() < snapshotMinChanges && since < b.snapshotInterval {
+		return
+	}
+	if err := b.WriteSnapshot(ctx); err != nil && ctx.Err() == nil {
+		log.Ctx(ctx).Error().Err(err).Msg("databroker/bucket: snapshot")
+	}
+}
+
+func (b *Backend) loadInitial(ctx context.Context) error {
+	loaded, err := b.loadSnapshot(ctx)
+	if err != nil {
+		return err
+	}
+	if loaded {
+		return b.pollChanges(ctx)
+	}
+	// Capture the current change-marker high-water mark before listing records/
+	// so any write concurrent with the initial full list is caught on the next poll.
+	if markers, merr := b.objects.list(ctx, changesPrefix); merr == nil && len(markers) > 0 {
+		last := markers[len(markers)-1].key
+		lastTS, _ := parseMarkerNano(last)
+		cutoff := lastTS - (2 * markerLagWindow).Nanoseconds()
+		b.observeHLC(last)
+		b.mu.Lock()
+		b.lastChangeKey = last
+		for _, m := range markers {
+			if ts, ok := parseMarkerNano(m.key); ok && ts >= cutoff {
+				b.seenMarkers[m.key] = ts
+			}
+		}
+		b.mu.Unlock()
+	}
+	if err := b.fullPoll(ctx); err != nil {
+		return err
+	}
+	return b.pollChanges(ctx)
+}
+
+// poll applies incremental change markers, falling back to a full safety-net
+// list every fullSyncInterval.
 func (b *Backend) poll(ctx context.Context) error {
+	b.mu.Lock()
+	dueFull := b.lastFullSync.IsZero() || time.Since(b.lastFullSync) >= b.fullSyncInterval
+	b.mu.Unlock()
+	if dueFull {
+		if err := b.fullPoll(ctx); err != nil {
+			return err
+		}
+	}
+	return b.pollChanges(ctx)
+}
+
+// fullPoll lists all records/ objects and applies any that changed since the
+// last observation.
+func (b *Backend) fullPoll(ctx context.Context) error {
 	start := time.Now()
 	objs, err := b.objects.list(ctx, recordsPrefix)
 	if err != nil {
@@ -181,6 +270,7 @@ func (b *Backend) poll(ctx context.Context) error {
 			delete(b.entries, key) // removed by Clean
 		}
 	}
+	b.lastFullSync = start
 	b.mu.Unlock()
 
 	eg, ctx := errgroup.WithContext(ctx)
@@ -223,11 +313,11 @@ func (b *Backend) refreshLocked(ctx context.Context, key string) error {
 	}
 	b.setEntry(key, entry{sum: sum, recordType: record.GetType(), deleted: record.GetDeletedAt() != nil, modTime: time.Now()})
 	if record.GetDeletedAt() != nil {
-		if _, err := b.Backend.Get(ctx, record.GetType(), record.GetId()); storage.IsNotFound(err) {
+		if _, err := b.localStore.Get(ctx, record.GetType(), record.GetId()); storage.IsNotFound(err) {
 			return nil
 		}
 	}
-	_, err = b.Backend.Put(ctx, []*databroker.Record{record})
+	_, err = b.localStore.Put(ctx, []*databroker.Record{record})
 	return err
 }
 
@@ -235,7 +325,7 @@ func (b *Backend) refreshLocked(ctx context.Context, key string) error {
 // not know is read from the bucket, so a record written by another replica is
 // readable before the next poll.
 func (b *Backend) Get(ctx context.Context, recordType, recordID string) (*databroker.Record, error) {
-	record, err := b.Backend.Get(ctx, recordType, recordID)
+	record, err := b.localStore.Get(ctx, recordType, recordID)
 	if !storage.IsNotFound(err) {
 		return record, err
 	}
@@ -265,7 +355,7 @@ func (b *Backend) Get(ctx context.Context, recordType, recordID string) (*databr
 	} else if refreshErr != nil {
 		return nil, refreshErr
 	}
-	return b.Backend.Get(ctx, recordType, recordID)
+	return b.localStore.Get(ctx, recordType, recordID)
 }
 
 // SyncLatest serves a query from the local copy. A record that the query names
@@ -276,7 +366,7 @@ func (b *Backend) SyncLatest(ctx context.Context, recordType string, filter stor
 			return 0, 0, nil, err
 		}
 	}
-	return b.Backend.SyncLatest(ctx, recordType, filter)
+	return b.localStore.SyncLatest(ctx, recordType, filter)
 }
 
 func filterID(filter storage.FilterExpression) (string, bool) {
@@ -316,7 +406,7 @@ func (b *Backend) Put(ctx context.Context, records []*databroker.Record, opts ..
 	if options.IfMatchVersion {
 		for _, record := range records {
 			var current uint64
-			existing, err := b.Backend.Get(ctx, record.GetType(), record.GetId())
+			existing, err := b.localStore.Get(ctx, record.GetType(), record.GetId())
 			if err == nil {
 				current = existing.GetVersion()
 			} else if !storage.IsNotFound(err) {
@@ -338,7 +428,7 @@ func (b *Backend) Put(ctx context.Context, records []*databroker.Record, opts ..
 		}
 		err := b.writeRecord(ctx, keys[i], record, cond)
 		if err != nil {
-			serverVersion, applyErr := b.Backend.Put(ctx, records[:i])
+			serverVersion, applyErr := b.localStore.Put(ctx, records[:i])
 			if errors.Is(err, errConflict) {
 				err = fmt.Errorf("record (type=%s id=%s) changed on another replica: %w",
 					record.GetType(), record.GetId(), databroker.ErrRecordVersionMismatch)
@@ -349,7 +439,7 @@ func (b *Backend) Put(ctx context.Context, records []*databroker.Record, opts ..
 			return serverVersion, errors.Join(err, applyErr)
 		}
 	}
-	return b.Backend.Put(ctx, records)
+	return b.localStore.Put(ctx, records)
 }
 
 func (b *Backend) writeRecord(ctx context.Context, key string, record *databroker.Record, cond *precondition) error {
@@ -363,6 +453,10 @@ func (b *Backend) writeRecord(ctx context.Context, key string, record *databroke
 	sum, err := b.objects.write(ctx, key, plaintext, cond)
 	if err != nil {
 		return err
+	}
+	// Marker must be written after the record so a failed or lost CAS write never publishes a phantom hint.
+	if err := b.writeChangeMarker(ctx, changeOpRecord, key); err != nil {
+		return fmt.Errorf("databroker/bucket: write change marker for %s: %w", key, err)
 	}
 	b.setEntry(key, entry{sum: sum, recordType: record.GetType(), deleted: record.GetDeletedAt() != nil, modTime: time.Now()})
 	return nil
@@ -461,7 +555,7 @@ func (b *Backend) ListLeases(ctx context.Context) ([]*databroker.Lease, error) {
 // Clean cleans the local copy and removes deleted and expired record objects
 // from the bucket. Every replica runs it; removing an object twice is harmless.
 func (b *Backend) Clean(ctx context.Context, options storage.CleanOptions) error {
-	if err := b.Backend.Clean(ctx, options); err != nil {
+	if err := b.localStore.Clean(ctx, options); err != nil {
 		return err
 	}
 	now := time.Now()
@@ -489,25 +583,42 @@ func (b *Backend) Clean(ctx context.Context, options storage.CleanOptions) error
 			return err
 		}
 	}
+	// Prune old change markers beyond 2x fullSyncInterval.
+	cutoff := now.Add(-2 * b.fullSyncInterval).UnixNano()
+	if markers, err := b.objects.list(ctx, changesPrefix); err == nil {
+		for _, m := range markers {
+			if ts, ok := parseMarkerNano(m.key); ok && ts < cutoff {
+				_ = b.objects.delete(ctx, m.key)
+			}
+		}
+	}
 	return nil
 }
 
-// Clear removes every record from the bucket and the local copy. Leases stay.
+// Clear removes every record, change marker, and snapshot from the bucket and
+// the local copy, then emits a clear marker so peers clear on their next poll.
 func (b *Backend) Clear(ctx context.Context) error {
-	objs, err := b.objects.list(ctx, recordsPrefix)
-	if err != nil {
-		return err
-	}
-	for _, o := range objs {
-		if err := b.objects.delete(ctx, o.key); err != nil {
+	for _, prefix := range []string{recordsPrefix, changesPrefix} {
+		objs, err := b.objects.list(ctx, prefix)
+		if err != nil {
 			return err
 		}
+		for _, o := range objs {
+			if err := b.objects.delete(ctx, o.key); err != nil {
+				return err
+			}
+		}
+	}
+	_ = b.objects.delete(ctx, snapshotKey)
+	if err := b.writeChangeMarker(ctx, changeOpClear, ""); err != nil {
+		return fmt.Errorf("databroker/bucket: write clear marker: %w", err)
 	}
 	b.mu.Lock()
 	clear(b.entries)
 	clear(b.misses)
+	clear(b.seenMarkers)
 	b.mu.Unlock()
-	return b.Backend.Clear(ctx)
+	return b.localStore.Clear(ctx)
 }
 
 func (b *Backend) setEntry(key string, e entry) {
