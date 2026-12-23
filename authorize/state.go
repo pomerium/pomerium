@@ -80,7 +80,7 @@ func newAuthorizeStateFromConfig(
 			OutboundPort: cfg.OutboundPort,
 			SignedJWTKey: sharedKey,
 		},
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		googlegrpc.WithChainUnaryInterceptor(cacheInvalidator.UnaryClientInterceptor),
 		googlegrpc.WithChainStreamInterceptor(cacheInvalidator.StreamClientInterceptor),
 	)
@@ -100,7 +100,7 @@ func newAuthorizeStateFromConfig(
 		evaluatorOptions = append(evaluatorOptions, evaluator.WithMCPAccessTokenProvider(mcp))
 	}
 
-	state.evaluator, err = newPolicyEvaluator(ctx, cfg.Options, store, previousEvaluator, evaluatorOptions...)
+	state.evaluator, err = newPolicyEvaluator(ctx, telemetryProvider, cfg.Options, store, previousEvaluator, evaluatorOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("authorize: failed to update policy with options: %w", err)
 	}

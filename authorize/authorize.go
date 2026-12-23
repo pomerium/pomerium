@@ -12,7 +12,6 @@ import (
 	envoy_eds_v3 "github.com/envoyproxy/go-control-plane/envoy/service/endpoint/v3"
 	envoy_service_ratelimit_v3 "github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3"
 	"github.com/rs/zerolog"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
@@ -108,7 +107,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 	}
 
 	a := &Authorize{
-		logDuration: metrics.Int64Histogram("authorize.log.duration",
+		logDuration: metrics.Int64Histogram(telemetryProvider, "authorize.log.duration",
 			metric.WithDescription("Duration of authorize log execution."),
 			metric.WithUnit("ms")),
 
@@ -128,15 +127,15 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 	a.state.Store(state)
 	rls := ratelimit.NewRateLimiter(telemetry.NewProvider(ctx, "RLS"), o.rls)
 	a.RateLimiter = rls
-	codeIssuer := code.NewIssuer(ctx, a)
-	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a)
+	codeIssuer := code.NewIssuer(ctx, a.telemetryProvider, a)
+	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a.telemetryProvider, a)
 	a.accessTracker = NewAccessTracker(a, accessTrackerMaxSize, accessTrackerDebouncePeriod)
 	a.policyIndexer = o.policyIndexerCtor(a)
 	a.ssh = ssh.NewStreamManager(
 		ctx,
+		a.telemetryProvider,
 		ssh.NewAuth(
 			a, &a.currentConfig, a.telemetryProvider, codeIssuer, a.accessRequestMgr,
-			ssh.WithMetricMeter(otel.Meter("ssh_auth_code")),
 			ssh.WithTracer(a.telemetryProvider.Tracer(trace.PomeriumCoreTracer)),
 		),
 		a.policyIndexer,
@@ -204,6 +203,7 @@ func validateOptions(o *config.Options) error {
 // newPolicyEvaluator returns an policy evaluator.
 func newPolicyEvaluator(
 	ctx context.Context,
+	telemetryProvider telemetry.Provider,
 	opts *config.Options, store *store.Store, previous *evaluator.Evaluator,
 	evaluatorOpts ...evaluator.Option,
 ) (*evaluator.Evaluator, error) {
@@ -263,7 +263,7 @@ func newPolicyEvaluator(
 		evaluator.WithJWTGroupsFilter(opts.JWTGroupsFilter),
 		evaluator.WithDefaultJWTIssuerFormat(opts.JWTIssuerFormat),
 	}, evaluatorOpts...)
-	return evaluator.New(ctx, store, previous, evaluatorOpts...)
+	return evaluator.New(ctx, telemetryProvider, store, previous, evaluatorOpts...)
 }
 
 // OnConfigChange updates internal structures based on config.Options

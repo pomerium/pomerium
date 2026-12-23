@@ -82,7 +82,7 @@ func NewAuthenticator(ctx context.Context, telemetryProvider telemetry.Provider,
 
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
 		Transport: otelhttp.NewTransport(nil,
-			otelhttp.WithTracerProvider(telemetryProvider),
+			otelhttp.WithTracerProvider(telemetryProvider), otelhttp.WithMeterProvider(telemetryProvider),
 			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 				return fmt.Sprintf("OAuth2 Client: %s %s", r.Method, r.URL.Path)
 			}),

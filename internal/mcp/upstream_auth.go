@@ -158,7 +158,7 @@ func (h *UpstreamAuthHandler) updateDataBrokerClient(ctx context.Context, cfg *c
 	cc, err := h.outboundGRPCConnection.Get(ctx, &grpc.OutboundOptions{
 		OutboundPort: cfg.OutboundPort,
 		SignedJWTKey: sharedKey,
-	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(h.telemetryProvider))))
+	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(h.telemetryProvider), otelgrpc.WithMeterProvider(h.telemetryProvider))))
 	if err != nil {
 		return fmt.Errorf("mcp_upstream_auth: databroker connection: %w", err)
 	}

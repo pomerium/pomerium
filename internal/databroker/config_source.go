@@ -333,7 +333,7 @@ func (src *ConfigSource) runUpdater(ctx context.Context, cfg *config.Config) {
 	ctx, src.cancel = context.WithCancel(ctx)
 
 	cc, err := src.outboundGRPCConnection.Get(ctx, connectionOptions,
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(src.telemetryProvider))))
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(src.telemetryProvider), otelgrpc.WithMeterProvider(src.telemetryProvider))))
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("databroker: failed to create gRPC connection to data broker")
 		return

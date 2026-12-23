@@ -54,9 +54,10 @@ func TestStreamManager(t *testing.T) {
 	}
 	m := ssh.NewStreamManager(
 		t.Context(),
+		telemetry.NewNoopProvider(),
 		auth,
 		ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient)),
-		ssh.NewStreamAccessRequestManager(auth),
+		ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth),
 		ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)),
 		cfg,
 	)
@@ -543,9 +544,10 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth)
 		m := ssh.NewStreamManager(
 			t.Context(),
+			telemetry.NewNoopProvider(),
 			auth,
 			indexer,
 			accessRequestMgr,
@@ -724,9 +726,10 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth)
 		m := ssh.NewStreamManager(
 			t.Context(),
+			telemetry.NewNoopProvider(),
 			auth,
 			indexer,
 			accessRequestMgr,

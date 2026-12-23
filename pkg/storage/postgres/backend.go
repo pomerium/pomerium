@@ -465,7 +465,7 @@ func (backend *Backend) init(ctx context.Context) (serverVersion uint64, pool *p
 
 	if backend.cfg.telemetryProvider != nil {
 		config.ConnConfig.Tracer = otelpgx.NewTracer(
-			otelpgx.WithTracerProvider(backend.cfg.telemetryProvider))
+			otelpgx.WithTracerProvider(backend.cfg.telemetryProvider), otelpgx.WithMeterProvider(backend.cfg.telemetryProvider))
 	}
 
 	pool, err = pgxpool.NewWithConfig(context.Background(), config)

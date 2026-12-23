@@ -41,14 +41,17 @@ func getSyncerConfig(options ...SyncerOption) *syncerConfig {
 	bo.MaxElapsedTime = 0
 	cfg.BackOff = bo
 	WithSyncerTelemetryProvider(telemetry.CombineProviders(nooptrace.NewTracerProvider(), otel.GetMeterProvider()))(cfg)
-	m, _ := NewSyncerMetrics(otel.Meter("syncer"))
-	WithSyncerMetrics(m)(cfg)
 	for _, option := range options {
 		option(cfg)
+	}
+	if cfg.metrics == nil {
+		cfg.metrics, _ = NewSyncerMetrics(cfg.telemetryProvider.Meter("syncer"))
 	}
 	return cfg
 }
 
+// WithSyncerMetrics sets the metrics for the syncer. By default they are created
+// using the telemetry provider.
 func WithSyncerMetrics(m *SyncerMetrics) SyncerOption {
 	return func(cfg *syncerConfig) {
 		cfg.metrics = m

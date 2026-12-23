@@ -74,7 +74,7 @@ func (srv *Server) mountCommonEndpoints(root *mux.Router, cfg *config.Config) er
 	root.HandleFunc(endpoints.PathHealthz, handlers.HealthCheck)
 	root.HandleFunc(endpoints.PathPing, handlers.HealthCheck)
 
-	traceHandler := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(srv.telemetryProvider))
+	traceHandler := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(srv.telemetryProvider), otelhttp.WithMeterProvider(srv.telemetryProvider))
 	root.Handle(endpoints.PathWellKnownPomerium, traceHandler(handlers.WellKnownPomerium(authenticateURL)))
 	root.Handle(endpoints.PathWellKnownPomerium+"/", traceHandler(handlers.WellKnownPomerium(authenticateURL)))
 	root.Path(endpoints.PathJWKS).Methods(http.MethodGet).Handler(traceHandler(handlers.JWKSHandler(signingKey)))

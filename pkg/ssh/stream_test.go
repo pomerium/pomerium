@@ -40,6 +40,7 @@ import (
 
 	extensions_ssh "github.com/pomerium/envoy-custom/api/extensions/filters/network/ssh"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/ssh"
@@ -197,9 +198,10 @@ func (s *StreamHandlerSuite) SetupTest() {
 
 	s.mgr = ssh.NewStreamManager(
 		s.T().Context(),
+		telemetry.NewNoopProvider(),
 		s.mockAuth,
 		ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil)),
-		ssh.NewStreamAccessRequestManager(s.mockAuth),
+		ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), s.mockAuth),
 		ssh.NewDefaultCLIController(s.cfg, style.NewTheme(style.Ansi16Colors)),
 		s.cfg,
 	)

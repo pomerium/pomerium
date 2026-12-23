@@ -265,7 +265,7 @@ func (cfg *Config) resolveAuthenticateURL(telemetryProvider telemetry.Provider) 
 	if cfg.Options.UseProxyProtocol {
 		transport = httputil.NewLocalProxyProtocolTransport(transport)
 	}
-	return authenticateURL, otelhttp.NewTransport(transport, otelhttp.WithTracerProvider(telemetryProvider)), nil
+	return authenticateURL, otelhttp.NewTransport(transport, otelhttp.WithTracerProvider(telemetryProvider), otelhttp.WithMeterProvider(telemetryProvider)), nil
 }
 
 func (cfg *Config) getAuthenticateTransport(serverName string) (*http.Transport, error) {

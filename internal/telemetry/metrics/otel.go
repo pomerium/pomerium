@@ -11,9 +11,6 @@ import (
 	semconv "go.opentelemetry.io/otel/semconv/v1.40.0"
 )
 
-// Meter is the global meter for Pomerium.
-var Meter metric.Meter
-
 // httpServerAddressView drops server.address and server.port from otelhttp
 // server metrics. otelhttp takes both from the request Host header, which is
 // client-controlled; the semantic conventions make them opt-in on server
@@ -41,22 +38,20 @@ func init() {
 		sdk_metric.WithReader(e),
 		sdk_metric.WithView(httpServerAddressView),
 	))
-
-	Meter = otel.Meter("")
 }
 
-// Int64Counter returns an int64 counter.
-func Int64Counter(name string, options ...metric.Int64CounterOption) metric.Int64Counter {
-	c, err := Meter.Int64Counter(name, options...)
+// Int64Counter returns an int64 counter created using the meter provider.
+func Int64Counter(meterProvider metric.MeterProvider, name string, options ...metric.Int64CounterOption) metric.Int64Counter {
+	c, err := meterProvider.Meter("").Int64Counter(name, options...)
 	if err != nil {
 		panic(err)
 	}
 	return c
 }
 
-// Int64Histogram returns an int64 histogram.
-func Int64Histogram(name string, options ...metric.Int64HistogramOption) metric.Int64Histogram {
-	c, err := Meter.Int64Histogram(name, options...)
+// Int64Histogram returns an int64 histogram created using the meter provider.
+func Int64Histogram(meterProvider metric.MeterProvider, name string, options ...metric.Int64HistogramOption) metric.Int64Histogram {
+	c, err := meterProvider.Meter("").Int64Histogram(name, options...)
 	if err != nil {
 		panic(err)
 	}

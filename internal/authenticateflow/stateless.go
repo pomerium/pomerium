@@ -129,7 +129,7 @@ func NewStateless(
 		OutboundPort: cfg.OutboundPort,
 		SignedJWTKey: sharedKey,
 	}, googlegrpc.WithStatsHandler(trace.NewClientStatsHandler(
-		otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider)),
+		otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider)),
 		outboundDatabrokerTraceClientOpts...,
 	)))
 	if err != nil {

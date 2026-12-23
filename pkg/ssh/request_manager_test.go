@@ -280,7 +280,7 @@ func TestRequestManager(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	t.Run("approve request", func(t *testing.T) {
@@ -345,7 +345,7 @@ func TestRequestManager_MultiInstance(t *testing.T) {
 
 	for i := range n {
 		go func() {
-			mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+			mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 			runAccessRequestManager(t, mgr)
 
 			streamCtx, streamCa := context.WithCancel(t.Context())
@@ -392,7 +392,7 @@ func TestRequestManager_ConcurrentApprovalOrDenial(t *testing.T) {
 	t.Parallel()
 
 	client, clientGetter := initDatabrokerServer(t)
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	n := 100 // must be even
@@ -476,7 +476,7 @@ func TestRequestManager_ShutdownCancel(t *testing.T) {
 
 	ctx, ca := context.WithCancel(t.Context())
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManagerCtx(ctx, t, mgr)
 
 	errC := make(chan error, 1)
@@ -506,7 +506,7 @@ func TestRequestManager_RecordExpires(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
@@ -564,7 +564,7 @@ func TestRequestManager_StaleRecords(t *testing.T) {
 	waitForRequestCreated(t, client, 1234)
 	waitForRequestCreated(t, client, 2345)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	waitForRequestDeleted(t, client, 1234)
@@ -577,7 +577,7 @@ func TestRequestManager_RequestRecordsDeleted(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 1)
@@ -613,7 +613,7 @@ func TestRequestManager_StreamCanceled(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	streamCtx, streamCa := context.WithCancel(t.Context())
@@ -643,7 +643,7 @@ func TestRequestManager_DatabrokerClear(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	replyC1 := make(chan ssh.AccessRequestReply, 1)
@@ -692,7 +692,7 @@ func TestRequestManager_IgnoreInvalidRecords(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	_, err := client.Put(t.Context(), &databrokerpb.PutRequest{
@@ -779,7 +779,7 @@ func TestRequestManager_DatabrokerPutError(t *testing.T) {
 	t.Parallel()
 
 	_, clientGetter := initDatabrokerServer(t, &srvDatabrokerPutError{})
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
@@ -812,7 +812,7 @@ var _ databrokerpb.DataBrokerServiceServer = (*srvDatabrokerInitialSyncError)(ni
 func TestRequestManager_DatabrokerInitialSyncError(t *testing.T) {
 	t.Parallel()
 	_, clientGetter := initDatabrokerServer(t, &srvDatabrokerInitialSyncError{})
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 	_, err := mgr.DoRequest(t.Context(), 100*time.Millisecond, newRequestParams(1))
 	assert.ErrorIs(t, err, status.Errorf(codes.Unavailable, "timed out waiting for databroker sync"))
@@ -836,7 +836,7 @@ func TestRequestManager_DatabrokerDeleteError(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t, &srvDatabrokerDeleteError{
 		DataBrokerServiceServer: databroker.NewBackendServer(telemetry.NewNoopProvider()),
 	})
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 	replyC := make(chan ssh.AccessRequestReply, 1)
 	go func() {
@@ -883,7 +883,7 @@ func TestRequestManager_ShutdownBeforeNewRecordSynced(t *testing.T) {
 		DataBrokerServiceServer: databroker.NewBackendServer(telemetry.NewNoopProvider()),
 		onRecordCreated:         ca,
 	})
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManagerCtx(ctx, t, mgr)
 
 	errC := make(chan error, 1)
@@ -945,7 +945,7 @@ func TestRequestManager_StreamShutdownBeforeNewRecordSynced(t *testing.T) {
 			}()
 		},
 	})
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	errC := make(chan error, 1)
@@ -975,7 +975,7 @@ func TestRequestManager_RequestApprovedAfterExpiry(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 1)
@@ -1025,7 +1025,7 @@ func TestRequestManager_ShutDown(t *testing.T) {
 
 	doneC := make(chan chan struct{}, 1)
 	ctx, ca := context.WithCancel(t.Context())
-	mgr := ssh.NewStreamAccessRequestManager(wrapperGetter{client: databrokerpb.NewDataBrokerServiceClient(cc)})
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), wrapperGetter{client: databrokerpb.NewDataBrokerServiceClient(cc)})
 	go func() {
 		done := make(chan struct{})
 		defer close(done)
@@ -1046,7 +1046,7 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	// There should never be duplicate requests for the same stream ID. Or at
@@ -1060,7 +1060,7 @@ func TestRequestManager_DuplicateRecords(t *testing.T) {
 func TestClusteredDatabrokerFailover(t *testing.T) {
 	client, clientGetter, failover := initClusteredDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	// Run this a few times to make sure it can maintain consistent state and that
@@ -1147,7 +1147,7 @@ func TestClusteredDatabrokerFailover(t *testing.T) {
 func TestDeleteAllRecords(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	replyC := make(chan ssh.AccessRequestReply, 3)
@@ -1178,7 +1178,7 @@ func TestRecentlySeenRequestIDs(t *testing.T) {
 	t.Parallel()
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	approved := make(chan bool, 1)
@@ -1267,7 +1267,7 @@ func TestRecentlySeenRequestIDs(t *testing.T) {
 func TestCanceledRequests(t *testing.T) {
 	client, clientGetter := initDatabrokerServer(t)
 
-	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
+	mgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), clientGetter)
 	runAccessRequestManager(t, mgr)
 
 	var wg sync.WaitGroup

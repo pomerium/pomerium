@@ -168,7 +168,7 @@ func (p *Proxy) setHandlers(ctx context.Context, opts *config.Options) error {
 	r = p.registerDashboardHandlers(r, opts)
 	// attach the querier to the context
 	r.Use(p.querierMiddleware)
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.telemetryProvider)))
+	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.telemetryProvider), otelhttp.WithMeterProvider(p.telemetryProvider)))
 
 	p.currentRouter.Store(r)
 	return nil

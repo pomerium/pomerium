@@ -16,6 +16,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
@@ -151,7 +152,7 @@ func TestEvaluator(t *testing.T) {
 		store := store.New()
 		store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("email", "groups", "user", "CUSTOM_KEY"))
 		store.UpdateSigningKey(privateJWK)
-		e, err := New(ctx, store, nil, options...)
+		e, err := New(ctx, telemetry.NewNoopProvider(), store, nil, options...)
 		require.NoError(t, err)
 		return e.Evaluate(ctx, req)
 	}
@@ -716,7 +717,7 @@ func TestEvaluator_EvaluateInternal(t *testing.T) {
 
 	ctx := t.Context()
 	store := store.New()
-	evaluator, err := New(ctx, store, nil)
+	evaluator, err := New(ctx, telemetry.NewNoopProvider(), store, nil)
 	require.NoError(t, err)
 
 	// Internal paths that do not require login.
@@ -798,7 +799,7 @@ func TestPolicyEvaluatorReuse(t *testing.T) {
 		WithPolicies(policies),
 	}
 
-	initial, err := New(ctx, store, nil, options...)
+	initial, err := New(ctx, telemetry.NewNoopProvider(), store, nil, options...)
 	require.NoError(t, err)
 
 	assertPolicyEvaluatorReused := func(t *testing.T, e *Evaluator, p *config.Policy) {
@@ -825,7 +826,7 @@ func TestPolicyEvaluatorReuse(t *testing.T) {
 	// If the evaluatorConfig is identical, all of the policy evaluators should
 	// be reused.
 	t.Run("identical", func(t *testing.T) {
-		e, err := New(ctx, store, initial, options...)
+		e, err := New(ctx, telemetry.NewNoopProvider(), store, initial, options...)
 		require.NoError(t, err)
 		for i := range policies {
 			assertPolicyEvaluatorReused(t, e, policies[i])
@@ -833,7 +834,7 @@ func TestPolicyEvaluatorReuse(t *testing.T) {
 	})
 
 	assertNoneReused := func(t *testing.T, o Option) {
-		e, err := New(ctx, store, initial, append(options, o)...)
+		e, err := New(ctx, telemetry.NewNoopProvider(), store, initial, append(options, o)...)
 		require.NoError(t, err)
 		for i := range policies {
 			assertPolicyEvaluatorUpdated(t, e, policies[i])
@@ -889,7 +890,7 @@ func TestPolicyEvaluatorReuse(t *testing.T) {
 				AllowAnyAuthenticatedUser: true},
 		}
 
-		e, err := New(ctx, store, initial, WithPolicies(newPolicies))
+		e, err := New(ctx, telemetry.NewNoopProvider(), store, initial, WithPolicies(newPolicies))
 		require.NoError(t, err)
 
 		// Only the first and the third policy evaluators should be reused.

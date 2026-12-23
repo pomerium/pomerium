@@ -17,7 +17,6 @@ import (
 	"github.com/libp2p/go-reuseport"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/otel"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/net/nettest"
@@ -161,7 +160,7 @@ func NewServer(
 	options.Apply(opts...)
 	telemetryProvider := telemetry.NewProvider(ctx, "Control Plane")
 	var err error
-	metrics, err := health.NewMetrics(otel.Meter("health"))
+	metrics, err := health.NewMetrics(telemetryProvider.Meter("health"))
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +220,7 @@ func NewServer(
 				PermitWithoutStream: true,
 			},
 		),
-		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		grpc.ChainUnaryInterceptor(
 			log.UnaryServerInterceptor(log.Ctx(ctx)),
 			requestid.UnaryServerInterceptor(),

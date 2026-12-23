@@ -123,7 +123,7 @@ func (ff *fastForwardHandler) UpdateRecords(ctx context.Context, serverVersion u
 	dropped := cnt - len(records)
 	if dropped > 0 {
 		log.Ctx(ctx).Info().Str("syncer-id", ff.id).Msgf("databroker: fast-forwarded %d records", dropped)
-		internalmetrics.Int64Counter(metrics.DatabrokerFastForwardDropped).Add(
+		internalmetrics.Int64Counter(ff.c.GetProvider(), metrics.DatabrokerFastForwardDropped).Add(
 			ctx,
 			int64(dropped),
 			otelmetric.WithAttributes(

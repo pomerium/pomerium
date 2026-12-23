@@ -94,7 +94,7 @@ func New(
 				PermitWithoutStream: true,
 			},
 		),
-		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		grpc.ChainStreamInterceptor(log.StreamServerInterceptor(log.Ctx(ctx)), si),
 		grpc.ChainUnaryInterceptor(log.UnaryServerInterceptor(log.Ctx(ctx)), ui),
 	)
@@ -127,7 +127,7 @@ func New(
 		grpc.WithChainStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte {
 			return *d.sharedKey.Load()
 		})),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 	}
 
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context {
@@ -166,7 +166,7 @@ func (d *DataBroker) RegisterConnectServices(mux *http.ServeMux) {
 	var interceptors []connect.Interceptor
 
 	// tracing and metrics
-	otelInterceptor, err := otelconnect.NewInterceptor(otelconnect.WithTracerProvider(d.telemetryProvider))
+	otelInterceptor, err := otelconnect.NewInterceptor(otelconnect.WithTracerProvider(d.telemetryProvider), otelconnect.WithMeterProvider(d.telemetryProvider))
 	if err != nil {
 		log.Error().Err(err).Send()
 	} else {

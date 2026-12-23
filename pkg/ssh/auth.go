@@ -18,7 +18,6 @@ import (
 	"github.com/rs/zerolog"
 	otelcode "go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	noopmetric "go.opentelemetry.io/otel/metric/noop"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
@@ -88,7 +87,6 @@ type Auth struct {
 }
 
 type Options struct {
-	meter  metric.Meter
 	tracer oteltrace.Tracer
 }
 
@@ -99,12 +97,6 @@ func (o *Options) Apply(opts ...Option) {
 }
 
 type Option func(o *Options)
-
-func WithMetricMeter(m metric.Meter) Option {
-	return func(o *Options) {
-		o.meter = m
-	}
-}
 
 func WithTracer(t oteltrace.Tracer) Option {
 	return func(o *Options) {
@@ -121,11 +113,10 @@ func NewAuth(
 	opts ...Option,
 ) *Auth {
 	options := Options{
-		meter:  noopmetric.Meter{},
 		tracer: nooptrace.Tracer{},
 	}
 	options.Apply(opts...)
-	metrics, err := code.NewMetrics(options.meter)
+	metrics, err := code.NewMetrics(telemetryProvider.Meter("ssh_auth_code"))
 	if err != nil {
 		log.Fatal().Msg("error initializing ssh auth code metrics")
 	}

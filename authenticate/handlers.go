@@ -60,7 +60,7 @@ func (a *Authenticate) Mount(r *mux.Router) {
 		}
 		return csrf.Protect(nil, csrfOptions...)(h)
 	})
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.telemetryProvider)))
+	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.telemetryProvider), otelhttp.WithMeterProvider(a.telemetryProvider)))
 
 	// redirect / to /.pomerium/
 	r.Path("/").Handler(http.RedirectHandler(endpoints.PathPomeriumDashboard+"/", http.StatusFound))

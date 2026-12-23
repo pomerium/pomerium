@@ -66,7 +66,7 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tel
 			OutboundPort: cfg.OutboundPort,
 			SignedJWTKey: state.sharedKey,
 		},
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		googlegrpc.WithChainUnaryInterceptor(cacheInvalidator.UnaryClientInterceptor),
 		googlegrpc.WithChainStreamInterceptor(cacheInvalidator.StreamClientInterceptor),
 	)
