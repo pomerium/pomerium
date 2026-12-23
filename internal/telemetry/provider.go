@@ -1,45 +1,15 @@
 package telemetry
 
-import (
-	"context"
+import "github.com/pomerium/pomerium/pkg/telemetry"
 
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/metric"
-	metricnoop "go.opentelemetry.io/otel/metric/noop"
-	sdktrace "go.opentelemetry.io/otel/sdk/trace"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	tracenoop "go.opentelemetry.io/otel/trace/noop"
+// Provider is an alias for [telemetry.Provider].
+type Provider = telemetry.Provider
 
-	"github.com/pomerium/pomerium/pkg/telemetry/trace"
+// These are re-exported so that internal code only needs to import this package.
+// They are variables instead of wrapper functions so that NewProvider still
+// records its actual caller as the place the provider was created.
+var (
+	CombineProviders = telemetry.CombineProviders
+	NewNoopProvider  = telemetry.NewNoopProvider
+	NewProvider      = telemetry.NewProvider
 )
-
-// A Provider is both a TracerProvider and a MeterProvider.
-type Provider interface {
-	oteltrace.TracerProvider
-	metric.MeterProvider
-}
-
-type provider struct {
-	oteltrace.TracerProvider
-	metric.MeterProvider
-}
-
-// NewProvider creates a new Provider for the given service name. Traces are
-// recorded using a new TracerProvider created with [trace.NewTracerProvider],
-// and metrics are recorded using the global MeterProvider.
-func NewProvider(ctx context.Context, serviceName string, opts ...sdktrace.TracerProviderOption) Provider {
-	return CombineProviders(
-		trace.NewTracerProviderWithCallerSkip(ctx, serviceName, 1, opts...),
-		otel.GetMeterProvider(),
-	)
-}
-
-// CombineProviders creates a new Provider from a TracerProvider and a MeterProvider.
-func CombineProviders(tracerProvider oteltrace.TracerProvider, meterProvider metric.MeterProvider) Provider {
-	return provider{TracerProvider: tracerProvider, MeterProvider: meterProvider}
-}
-
-// NewNoopProvider creates a new Provider that records neither traces nor metrics.
-func NewNoopProvider() Provider {
-	return CombineProviders(tracenoop.NewTracerProvider(), metricnoop.NewMeterProvider())
-}
