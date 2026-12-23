@@ -82,6 +82,7 @@ func (mgr *Manager) RunLeased(ctx context.Context) error {
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context {
 		return c.Str("service", "identity_manager")
 	})
+	defer mgr.stopSchedulers()
 	eg, ctx := errgroup.WithContext(ctx)
 	eg.Go(func() error {
 		sessionSyncer := newSessionSyncer(ctx, mgr)
@@ -94,6 +95,30 @@ func (mgr *Manager) RunLeased(ctx context.Context) error {
 		return fmt.Errorf("user syncer error: %w", userSyncer.Run(ctx))
 	})
 	return eg.Wait()
+}
+
+func (mgr *Manager) stopSchedulers() {
+	mgr.mu.Lock()
+	refreshSchedulers := make([]*refreshSessionScheduler, 0, len(mgr.refreshSessionSchedulers))
+	for sID, rss := range mgr.refreshSessionSchedulers {
+		rss.Stop()
+		delete(mgr.refreshSessionSchedulers, sID)
+		refreshSchedulers = append(refreshSchedulers, rss)
+	}
+	userInfoSchedulers := make([]*updateUserInfoScheduler, 0, len(mgr.updateUserInfoSchedulers))
+	for uID, uuis := range mgr.updateUserInfoSchedulers {
+		uuis.Stop()
+		delete(mgr.updateUserInfoSchedulers, uID)
+		userInfoSchedulers = append(userInfoSchedulers, uuis)
+	}
+	mgr.mu.Unlock()
+
+	for _, rss := range refreshSchedulers {
+		rss.Wait()
+	}
+	for _, uuis := range userInfoSchedulers {
+		uuis.Wait()
+	}
 }
 
 func (mgr *Manager) onDeleteAllSessions(ctx context.Context) {
