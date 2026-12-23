@@ -6,7 +6,6 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/volatiletech/null/v9"
-	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker/raft"
@@ -52,13 +51,13 @@ type raftLeaderElector struct {
 // NewRaftLeaderElector creates a new raft leader elector. It uses raft to
 // elect a leader.
 func NewRaftLeaderElector(
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	streamLayer raft.StreamLayer,
 	options config.DataBrokerOptions,
 	onChange func(),
 ) LeaderElector {
 	e := &raftLeaderElector{
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "databroker-raft-leader-elector"),
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "databroker-raft-leader-elector"),
 	}
 	e.closeCtx, e.close = context.WithCancel(context.Background())
 	go e.run(streamLayer, options, onChange)

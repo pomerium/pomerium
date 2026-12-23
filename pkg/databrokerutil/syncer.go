@@ -12,23 +12,23 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/pomerium/pomerium/internal/contextkeys"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/metrics"
 )
 
 type syncerConfig struct {
-	tracerProvider  oteltrace.TracerProvider
-	typeURL         string
-	withFastForward bool
-	metrics         *SyncerMetrics
+	telemetryProvider telemetry.Provider
+	typeURL           string
+	withFastForward   bool
+	metrics           *SyncerMetrics
 	backoff.BackOff
 }
 
@@ -40,7 +40,7 @@ func getSyncerConfig(options ...SyncerOption) *syncerConfig {
 	bo := backoff.NewExponentialBackOff()
 	bo.MaxElapsedTime = 0
 	cfg.BackOff = bo
-	WithSyncerTracerProvider(nooptrace.NewTracerProvider())(cfg)
+	WithSyncerTelemetryProvider(telemetry.CombineProviders(nooptrace.NewTracerProvider(), otel.GetMeterProvider()))(cfg)
 	m, _ := NewSyncerMetrics(otel.Meter("syncer"))
 	WithSyncerMetrics(m)(cfg)
 	for _, option := range options {
@@ -55,10 +55,10 @@ func WithSyncerMetrics(m *SyncerMetrics) SyncerOption {
 	}
 }
 
-// WithSyncerTracerProvider sets the tracer provider for the syncer.
-func WithSyncerTracerProvider(tracerProvider oteltrace.TracerProvider) SyncerOption {
+// WithSyncerTelemetryProvider sets the telemetry provider for the syncer.
+func WithSyncerTelemetryProvider(telemetryProvider telemetry.Provider) SyncerOption {
 	return func(cfg *syncerConfig) {
-		cfg.tracerProvider = tracerProvider
+		cfg.telemetryProvider = telemetryProvider
 	}
 }
 
@@ -144,7 +144,7 @@ func NewSyncer(ctx context.Context, id string, handler SyncerHandler, options ..
 		attribute.String("syncer-id", s.id),
 	}
 	if s.cfg.withFastForward {
-		s.handler = newFastForwardHandler(closeCtx, s.cfg.tracerProvider, id, handler)
+		s.handler = newFastForwardHandler(closeCtx, s.cfg.telemetryProvider, id, handler)
 	}
 	return s
 }

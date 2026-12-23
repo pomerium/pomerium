@@ -15,7 +15,6 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/otel"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -27,6 +26,7 @@ import (
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/sessions"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
@@ -94,7 +94,7 @@ func WithSSHSignInHandler(handler SSHSignInHandler) StatefulFlowOption {
 // and session store.
 func NewStateful(
 	ctx context.Context,
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	cfg *config.Config,
 	sessionStore sessions.HandleWriter,
 	outboundGrpcConn *grpc.CachedOutboundGRPClientConn,
@@ -143,7 +143,7 @@ func NewStateful(
 			OutboundPort: cfg.OutboundPort,
 			SignedJWTKey: s.sharedKey,
 		}, googlegrpc.WithStatsHandler(trace.NewClientStatsHandler(
-			otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(tracerProvider)),
+			otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider)),
 			outboundDatabrokerTraceClientOpts...,
 		)))
 	if err != nil {

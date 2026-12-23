@@ -7,9 +7,9 @@ import (
 	"sync"
 
 	"github.com/google/btree"
-	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
@@ -34,7 +34,7 @@ var cachedAuthenticators = struct {
 	}),
 }
 
-func defaultGetIdentityProvider(ctx context.Context, tracerProvider oteltrace.TracerProvider, options *config.Options, idpID string) (identity.Authenticator, error) {
+func defaultGetIdentityProvider(ctx context.Context, telemetryProvider telemetry.Provider, options *config.Options, idpID string) (identity.Authenticator, error) {
 	var err error
 	key := cachedAuthenticator{}
 
@@ -65,7 +65,7 @@ func defaultGetIdentityProvider(ctx context.Context, tracerProvider oteltrace.Tr
 		return value.authenticator, nil
 	}
 
-	key.authenticator, err = identity.GetIdentityProvider(ctx, tracerProvider, key.idp, key.redirectURL, key.overwriteIDTokenOnRefresh)
+	key.authenticator, err = identity.GetIdentityProvider(ctx, telemetryProvider, key.idp, key.redirectURL, key.overwriteIDTokenOnRefresh)
 	if err != nil {
 		return nil, err
 	}

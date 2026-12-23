@@ -5,12 +5,12 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
@@ -18,7 +18,7 @@ import (
 func TestForwardingServer(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 		databrokerpb.RegisterDataBrokerServiceServer(s, srv)
 	})

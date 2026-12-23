@@ -3,10 +3,10 @@ package testutil
 import (
 	"testing"
 
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
@@ -14,7 +14,7 @@ import (
 func NewTestDatabroker(t *testing.T) databrokerpb.DataBrokerServiceClient {
 	t.Helper()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {

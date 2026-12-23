@@ -6,11 +6,11 @@ import (
 	"net/url"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	googlegrpc "google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/authenticateflow"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -35,7 +35,7 @@ type proxyState struct {
 	idpResolver                         *config.IdentityProviderResolver
 }
 
-func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tracerProvider oteltrace.TracerProvider, cfg *config.Config, outboundGrpcConn *grpc.CachedOutboundGRPClientConn) (*proxyState, error) {
+func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, telemetryProvider telemetry.Provider, cfg *config.Config, outboundGrpcConn *grpc.CachedOutboundGRPClientConn) (*proxyState, error) {
 	err := ValidateOptions(cfg.Options)
 	if err != nil {
 		return nil, err
@@ -66,7 +66,7 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 			OutboundPort: cfg.OutboundPort,
 			SignedJWTKey: state.sharedKey,
 		},
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(tracerProvider))),
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider))),
 		googlegrpc.WithChainUnaryInterceptor(cacheInvalidator.UnaryClientInterceptor),
 		googlegrpc.WithChainStreamInterceptor(cacheInvalidator.StreamClientInterceptor),
 	)
@@ -78,10 +78,10 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 	state.programmaticRedirectDomainWhitelist = cfg.Options.ProgrammaticRedirectDomainWhitelist
 
 	if cfg.Options.UseStatelessAuthenticateFlow() {
-		state.authenticateFlow, err = authenticateflow.NewStateless(ctx, tracerProvider,
+		state.authenticateFlow, err = authenticateflow.NewStateless(ctx, telemetryProvider,
 			cfg, state.sessionStore, nil, nil, nil, outboundGrpcConn)
 	} else {
-		state.authenticateFlow, err = authenticateflow.NewStateful(ctx, tracerProvider, cfg, state.sessionStore, outboundGrpcConn)
+		state.authenticateFlow, err = authenticateflow.NewStateful(ctx, telemetryProvider, cfg, state.sessionStore, outboundGrpcConn)
 	}
 	if err != nil {
 		return nil, err
@@ -98,7 +98,7 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 	state.idpResolver = config.NewIdentityProviderResolverFromConfig(ctx, cfg, previousIDPResolver)
 
 	state.incomingIDPTokenSessionCreator = config.NewIncomingIDPTokenSessionCreator(
-		tracerProvider,
+		telemetryProvider,
 		func(ctx context.Context, recordType, recordID string) (*databroker.Record, error) {
 			return storage.GetDataBrokerRecord(ctx, recordType, recordID, 0)
 		},

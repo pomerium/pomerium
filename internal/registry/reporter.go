@@ -12,13 +12,13 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	pb "github.com/pomerium/pomerium/pkg/grpc/registry"
@@ -28,14 +28,14 @@ import (
 type Reporter struct {
 	cancel                 func()
 	outboundGRPCConnection *grpc.CachedOutboundGRPClientConn
-	tracerProvider         oteltrace.TracerProvider
+	telemetryProvider      telemetry.Provider
 }
 
 // NewReporter creates a new Reporter.
-func NewReporter(tracerProvider oteltrace.TracerProvider) *Reporter {
+func NewReporter(telemetryProvider telemetry.Provider) *Reporter {
 	return &Reporter{
 		outboundGRPCConnection: &grpc.CachedOutboundGRPClientConn{Name: "registry"},
-		tracerProvider:         tracerProvider,
+		telemetryProvider:      telemetryProvider,
 	}
 }
 
@@ -59,7 +59,7 @@ func (r *Reporter) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	registryConn, err := r.outboundGRPCConnection.Get(ctx, &grpc.OutboundOptions{
 		OutboundPort: cfg.OutboundPort,
 		SignedJWTKey: sharedKey,
-	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(r.tracerProvider))))
+	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(r.telemetryProvider))))
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("connecting to registry")
 		return

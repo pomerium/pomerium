@@ -12,7 +12,6 @@ import (
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -147,7 +146,7 @@ func WithIdentityProviderResolver(resolver *IdentityProviderResolver) IncomingID
 }
 
 func NewIncomingIDPTokenSessionCreator(
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	getRecord func(ctx context.Context, recordType, recordID string) (*databroker.Record, error),
 	putRecords func(ctx context.Context, records []*databroker.Record) error,
 	opts ...IncomingIDPTokenSessionCreatorOption,
@@ -185,7 +184,7 @@ func NewIncomingIDPTokenSessionCreator(
 		getRecord:  getRecord,
 		putRecords: putRecords,
 
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.InfoLevel, "idp-token-session-creator"),
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.InfoLevel, "idp-token-session-creator"),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -248,7 +247,7 @@ func (c *incomingIDPTokenSessionCreator) createSessionForAccessToken(
 			return nil, err
 		}
 
-		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetTracerProvider())
+		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetProvider())
 		if err != nil {
 			return nil, fmt.Errorf("error resolving authenticate url to verify access token: %w", err)
 		}
@@ -322,7 +321,7 @@ func (c *incomingIDPTokenSessionCreator) createSessionForIdentityToken(
 			return nil, err
 		}
 
-		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetTracerProvider())
+		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetProvider())
 		if err != nil {
 			return nil, fmt.Errorf("error resolving authenticate url to verify identity token: %w", err)
 		}

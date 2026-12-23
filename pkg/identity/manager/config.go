@@ -6,10 +6,11 @@ import (
 	"sync"
 	"time"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/pomerium/pomerium/internal/events"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
@@ -31,7 +32,7 @@ type config struct {
 	now                               func() time.Time
 	eventMgr                          *events.Manager
 	getAuthenticator                  func(ctx context.Context, idpID string) (identity.Authenticator, error)
-	tracerProvider                    oteltrace.TracerProvider
+	telemetryProvider                 telemetry.Provider
 }
 
 func newConfig(options ...Option) *config {
@@ -44,7 +45,7 @@ func newConfig(options ...Option) *config {
 	WithNow(time.Now)(cfg)
 	WithUpdateUserInfoInterval(defaultUpdateUserInfoInterval)(cfg)
 	WithLeaseTTL(defaultLeaseTTL)(cfg)
-	WithTracerProvider(noop.NewTracerProvider())(cfg)
+	WithTelemetryProvider(telemetry.CombineProviders(noop.NewTracerProvider(), otel.GetMeterProvider()))(cfg)
 	for _, option := range options {
 		option(cfg)
 	}
@@ -142,9 +143,9 @@ func WithLeaseTTL(ttl time.Duration) Option {
 	}
 }
 
-// WithTracerProvider sets the tracer provider in the config.
-func WithTracerProvider(tracerProvider oteltrace.TracerProvider) Option {
+// WithTelemetryProvider sets the telemetry provider in the config.
+func WithTelemetryProvider(telemetryProvider telemetry.Provider) Option {
 	return func(cfg *config) {
-		cfg.tracerProvider = tracerProvider
+		cfg.telemetryProvider = telemetryProvider
 	}
 }

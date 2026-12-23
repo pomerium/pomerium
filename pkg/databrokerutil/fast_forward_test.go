@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
 
@@ -51,7 +51,7 @@ func TestFastForward(t *testing.T) {
 		update: make(chan uint64),
 	}
 
-	f := newFastForwardHandler(ctx, noop.NewTracerProvider(), "test", m)
+	f := newFastForwardHandler(ctx, telemetry.NewNoopProvider(), "test", m)
 
 	for x := range 10 {
 		n := rand.Intn(10) + 1

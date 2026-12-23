@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
@@ -19,6 +18,7 @@ import (
 	"github.com/pomerium/pomerium/internal/errgrouputil"
 	"github.com/pomerium/pomerium/internal/hashutil"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/internal/version"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -53,7 +53,7 @@ type ConfigSource struct {
 	updaterHash          uint64
 	cancel               func()
 	enableValidation     bool
-	tracerProvider       oteltrace.TracerProvider
+	telemetryProvider    telemetry.Provider
 
 	config.ChangeDispatcher
 }
@@ -69,13 +69,13 @@ type EnableConfigValidation bool
 // NewConfigSource creates a new ConfigSource.
 func NewConfigSource(
 	ctx context.Context,
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	underlying config.Source,
 	enableValidation EnableConfigValidation,
 	listeners ...config.ChangeListener,
 ) *ConfigSource {
 	src := &ConfigSource{
-		tracerProvider:         tracerProvider,
+		telemetryProvider:      telemetryProvider,
 		enableValidation:       bool(enableValidation),
 		dbConfigs:              map[string]dbConfig{},
 		dbVersionedConfigs:     map[string]dbConfig{},
@@ -333,7 +333,7 @@ func (src *ConfigSource) runUpdater(ctx context.Context, cfg *config.Config) {
 	ctx, src.cancel = context.WithCancel(ctx)
 
 	cc, err := src.outboundGRPCConnection.Get(ctx, connectionOptions,
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(src.tracerProvider))))
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(src.telemetryProvider))))
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("databroker: failed to create gRPC connection to data broker")
 		return
@@ -346,7 +346,7 @@ func (src *ConfigSource) runUpdater(ctx context.Context, cfg *config.Config) {
 		src:    src,
 	}, databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.Config))),
 		databrokerutil.WithFastForward(),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider))
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider))
 	go configSyncer.Run(ctx) //nolint:errcheck
 
 	versionedConfigSyncer := databrokerutil.NewSyncer(ctx, "databroker", &versionedConfigSyncerHandler{
@@ -354,25 +354,25 @@ func (src *ConfigSource) runUpdater(ctx context.Context, cfg *config.Config) {
 		src:    src,
 	}, databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.VersionedConfig))),
 		databrokerutil.WithFastForward(),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider))
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider))
 	go versionedConfigSyncer.Run(ctx) //nolint:errcheck
 
 	go databrokerutil.NewSyncer(ctx, "databroker",
 		newEntityConfigSyncerHandler(src, client, src.bundle.KeyPairs, &src.bundleKeyPairsReady),
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.KeyPair))),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider)).Run(ctx) //nolint:errcheck
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider)).Run(ctx) //nolint:errcheck
 	go databrokerutil.NewSyncer(ctx, "databroker",
 		newEntityConfigSyncerHandler(src, client, src.bundle.Policies, &src.bundlePoliciesReady),
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.Policy))),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider)).Run(ctx) //nolint:errcheck
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider)).Run(ctx) //nolint:errcheck
 	go databrokerutil.NewSyncer(ctx, "databroker",
 		newEntityConfigSyncerHandler(src, client, src.bundle.Routes, &src.bundleRoutesReady),
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.Route))),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider)).Run(ctx) //nolint:errcheck
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider)).Run(ctx) //nolint:errcheck
 	go databrokerutil.NewSyncer(ctx, "databroker",
 		newEntityConfigSyncerHandler(src, client, src.bundle.Settings, &src.bundleSettingsReady),
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(configpb.Settings))),
-		databrokerutil.WithSyncerTracerProvider(src.tracerProvider)).Run(ctx) //nolint:errcheck
+		databrokerutil.WithSyncerTelemetryProvider(src.telemetryProvider)).Run(ctx) //nolint:errcheck
 
 	log.Ctx(ctx).Debug().
 		Str("outbound-port", cfg.OutboundPort).

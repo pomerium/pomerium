@@ -16,7 +16,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	gossh "golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -28,6 +27,7 @@ import (
 	extensions_ssh "github.com/pomerium/envoy-custom/api/extensions/filters/network/ssh"
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil/mockidp"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -95,7 +95,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		assert.Equal(t, ssh.AuthMethodResponse{
@@ -113,7 +113,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		// Use the unexported version, since by default most errors are converted to
 		// a generic "internal error"
 		res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
@@ -214,7 +214,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 					client: databrokerClient,
 				}
 
-				a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+				a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 				res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 				assert.NoError(t, err)
 				assert.Equal(t, ssh.AuthMethodResponse{
@@ -244,7 +244,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		// non-retriable
@@ -262,7 +262,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		// non-retriable
@@ -280,7 +280,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		// non-retriable
@@ -298,7 +298,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		// non-retriable
@@ -321,7 +321,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		assert.NoError(t, err)
 		// non-retriable
@@ -339,7 +339,7 @@ func TestInitialPublicKeyRequestWithNoSession(t *testing.T) {
 			client: databrokerClient,
 		}
 
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		for _, fp := range [][]byte{{}, []byte("invalid")} {
 			res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, &extensions_ssh.PublicKeyMethodRequest{
 				PublicKey:                  sshKey1.Marshal(),
@@ -414,7 +414,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 			},
 			client: databrokerClient,
 		}
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		require.NoError(t, err)
 		assert.Equal(t, ssh.AuthMethodResponse{
@@ -454,7 +454,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 			},
 			client: databrokerClient,
 		}
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		require.NoError(t, err)
 		assert.Equal(t, ssh.AuthMethodResponse{
@@ -481,7 +481,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 			},
 			client: databrokerClient,
 		}
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 		require.ErrorContains(t, err, "test error")
 		assert.Equal(t, ssh.AuthMethodResponse{}, res)
@@ -535,7 +535,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 					},
 					client: databrokerClient,
 				}
-				a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+				a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 				res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 				require.NoError(t, err)
 				assert.Equal(t, ssh.AuthMethodResponse{}, res)
@@ -573,7 +573,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 					},
 					client: databrokerClient,
 				}
-				a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+				a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 				res, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, newPkMethodRequest(sshKey1))
 				require.NoError(t, err)
 				assert.Equal(t, ssh.AuthMethodResponse{
@@ -612,7 +612,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 			},
 			client: databrokerClient,
 		}
-		a := ssh.NewAuth(evaluator, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(evaluator, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		err := a.EvaluateDelayed(t.Context(), ssh.StreamInfo{
 			StreamID:            1,
 			SourceAddress:       "source",
@@ -787,7 +787,7 @@ func TestInitialPublicKeyRequestWithExistingValidSession(t *testing.T) {
 					}, nil
 				},
 				client: client,
-			}, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+			}, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 			resp, err := a.UnexportedHandlePublicKeyMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, req)
 			if tc.expectedErrorContains != "" {
 				require.ErrorContains(t, err, tc.expectedErrorContains, fmt.Sprintf("testcase %d failed", idx))
@@ -827,7 +827,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		var p atomic.Pointer[config.Config]
 		p.Store(cfg)
 
-		a := ssh.NewAuth(nil, &p, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(nil, &p, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		assert.Panics(t, func() {
 			_, _ = a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{}, user, nil, &noopQuerier{})
 		})
@@ -838,7 +838,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		var p atomic.Pointer[config.Config]
 		p.Store(cfg)
 
-		a := ssh.NewAuth(nil, &p, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(nil, &p, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		_, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &noopQuerier{})
 
 		assert.ErrorContains(t, err, "ssh login is not currently enabled")
@@ -863,7 +863,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	}
 
 	t.Run("invalid fingerprint", func(t *testing.T) {
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), minimalConfig("https://unused"), &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), minimalConfig("https://unused"), telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		_, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{
 			PublicKey:                  sshKey1.Marshal(),
 			PublicKeyAlg:               sshKey1.Type(),
@@ -876,7 +876,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	t.Run("ShowErrorDetails disabled", func(t *testing.T) {
 		cfg := minimalConfig("https://unused")
 		cfg.Load().Options.Policies[0].ShowErrorDetails = false
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), cfg, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), cfg, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		_, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{
 			PublicKey:                  sshKey1.Marshal(),
 			PublicKeyAlg:               sshKey1.Type(),
@@ -889,7 +889,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 	t.Run("invalid authentiate config", func(t *testing.T) {
 		p := minimalConfig("https://unused")
 		p.Load().Options.AuthenticateURLString = "invalid url"
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), p, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, nil), p, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		_, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &noopQuerier{})
 
 		assert.ErrorContains(t, err, "url does not contain a valid scheme")
@@ -945,7 +945,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		sessionID := "some-opaque-id-set-by-idp"
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, validRecordsClient(sessionID)), minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, validRecordsClient(sessionID)), minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -989,7 +989,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 				return nil, fmt.Errorf("error evaluating session")
 			},
 			client: validRecordsClient(sessionID),
-		}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1014,7 +1014,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1041,7 +1041,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
 		done := make(chan struct{})
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			done: done,
 			onCodeDecision: func(_ context.Context, _ code.CodeID, _ chan code.Status) {
 				close(done)
@@ -1061,7 +1061,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, _ code.CodeID, c chan code.Status) {
 				close(c)
 			},
@@ -1080,7 +1080,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			ttl: 1 * time.Millisecond,
 		}, nil)
 		res, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &noopQuerier{})
@@ -1097,7 +1097,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1120,7 +1120,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1143,7 +1143,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		res, err := a.HandleKeyboardInteractiveMethodRequest(t.Context(), ssh.StreamInfo{}, initialAuthContext(), user, nil, &fakeQuerier{
 			prompt: func(context.Context, *extensions_ssh.KeyboardInteractiveInfoPrompts) (*extensions_ssh.KeyboardInteractiveInfoPromptResponses, error) {
 				return nil, fmt.Errorf("test prompt error")
@@ -1162,7 +1162,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(&fakePolicyEvaluator{evaluateSSH: pe}, minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			associateCode: func(context.Context, code.CodeID, *session.SessionBindingRequest) (code.CodeID, error) {
 				return "", fmt.Errorf("test associate code error")
 			},
@@ -1211,7 +1211,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, client), minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, client), minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1263,7 +1263,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		}
 		mockIDP := mockidp.New(mockidp.Config{EnableDeviceAuth: false})
 		idpURL := mockIDP.Start(t)
-		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, client), minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		a := ssh.NewAuth(staticFakePolicyEvaluator(evalResultAlwaysAllow, client), minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1327,7 +1327,7 @@ func TestKeyboardInteractiveLoginRequest(t *testing.T) {
 		a := ssh.NewAuth(staticFakePolicyEvaluator(evaluator.Result{
 			Allow: evaluator.NewRuleResult(false, criteria.ReasonUserUnauthorized),
 			Deny:  evaluator.NewRuleResult(false),
-		}, client), minimalConfig(idpURL), &nooptrace.TracerProvider{}, &fakeIssuer{
+		}, client), minimalConfig(idpURL), telemetry.NewNoopProvider(), &fakeIssuer{
 			onCodeDecision: func(_ context.Context, id code.CodeID, c chan code.Status) {
 				c <- code.Status{
 					Code:       string(id),
@@ -1388,7 +1388,7 @@ func TestFormatSession(t *testing.T) {
 				}
 			},
 		}
-		a := ssh.NewAuth(&fakePolicyEvaluator{client: client}, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(&fakePolicyEvaluator{client: client}, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		b, err := a.GetSession(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{
 			SessionBindingId: bindingID,
 			SessionId:        sessionID,
@@ -1451,7 +1451,7 @@ func TestDeleteSession(t *testing.T) {
 				return nil, putError
 			},
 		}
-		a := ssh.NewAuth(&fakePolicyEvaluator{client: client}, nil, &nooptrace.TracerProvider{}, &fakeIssuer{}, nil)
+		a := ssh.NewAuth(&fakePolicyEvaluator{client: client}, nil, telemetry.NewNoopProvider(), &fakeIssuer{}, nil)
 		err := a.DeleteSession(t.Context(), ssh.StreamInfo{}, &extensions_ssh.AuthContext{
 			// Note: this used to work using only the fingerprint in the auth context,
 			// but now the session binding ID is always available directly if there is

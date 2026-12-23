@@ -9,7 +9,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -17,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -37,7 +37,7 @@ func TestClusteredLeaderServer(t *testing.T) {
 	t.Run("server info", func(t *testing.T) {
 		t.Parallel()
 
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leader := databroker.NewClusteredLeaderServer(local)
 
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
@@ -54,7 +54,7 @@ func TestClusteredLeaderServer(t *testing.T) {
 	t.Run("checkpoints", func(t *testing.T) {
 		t.Parallel()
 
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leader := databroker.NewClusteredLeaderServer(local)
 
 		_, err := leader.Put(t.Context(), &databrokerpb.PutRequest{
@@ -80,7 +80,7 @@ func TestClusteredLeaderServer(t *testing.T) {
 			"should not allow setting checkpoints")
 	})
 	t.Run("stops streams", func(t *testing.T) {
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leader := databroker.NewClusteredLeaderServer(local)
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)

@@ -32,6 +32,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -77,13 +78,13 @@ type AuthRequest struct {
 }
 
 type Auth struct {
-	evaluator        Evaluator
-	currentConfig    *atomic.Pointer[config.Config]
-	tracerProvider   oteltrace.TracerProvider
-	tracer           oteltrace.Tracer
-	codeIssuer       code.Issuer
-	codeMetrics      *code.Metrics
-	accessRequestMgr *StreamAccessRequestManager
+	evaluator         Evaluator
+	currentConfig     *atomic.Pointer[config.Config]
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
+	codeIssuer        code.Issuer
+	codeMetrics       *code.Metrics
+	accessRequestMgr  *StreamAccessRequestManager
 }
 
 type Options struct {
@@ -114,7 +115,7 @@ func WithTracer(t oteltrace.Tracer) Option {
 func NewAuth(
 	evaluator Evaluator,
 	currentConfig *atomic.Pointer[config.Config],
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	codeIssuer code.Issuer,
 	accessRequestMgr *StreamAccessRequestManager,
 	opts ...Option,
@@ -132,7 +133,7 @@ func NewAuth(
 	return &Auth{
 		evaluator,
 		currentConfig,
-		tracerProvider,
+		telemetryProvider,
 		options.tracer,
 		codeIssuer,
 		metrics,
@@ -970,7 +971,7 @@ func (a *Auth) getAuthenticator(
 		return nil, nil, err
 	}
 
-	authenticator, err := identity.GetIdentityProvider(ctx, a.tracerProvider, idp, redirectURL,
+	authenticator, err := identity.GetIdentityProvider(ctx, a.telemetryProvider, idp, redirectURL,
 		cfg.Options.RuntimeFlags[config.RuntimeFlagRefreshSessionAtIDTokenExpiration])
 	if err != nil {
 		return nil, nil, err

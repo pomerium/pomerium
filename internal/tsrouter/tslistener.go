@@ -16,7 +16,6 @@ import (
 	"github.com/pires/go-proxyproto"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"tailscale.com/tsnet"
 
@@ -45,7 +44,7 @@ type tsListener struct {
 }
 
 func newTSListener(
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	cfg *config.Config,
 	settings config.TailscaleListenerSettings,
 	tsRouterConfig *tsRouterConfig,
@@ -57,7 +56,7 @@ func newTSListener(
 		Insecure:         cfg.Options.InsecureServer,
 		UseProxyProtocol: cfg.Options.UseProxyProtocol,
 		Settings:         settings,
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "tslistener",
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.DebugLevel, "tslistener",
 			attribute.String("hostname", settings.Hostname.Value)),
 		tsRouterConfig: tsRouterConfig,
 		cc:             cc,

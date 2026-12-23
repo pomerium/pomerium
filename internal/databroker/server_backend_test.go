@@ -15,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -29,6 +28,7 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
@@ -58,7 +58,7 @@ func (h testSyncerHandler) UpdateRecords(ctx context.Context, serverVersion uint
 func newServer(tb testing.TB) Server {
 	tb.Helper()
 
-	srv := NewBackendServer(noop.NewTracerProvider())
+	srv := NewBackendServer(telemetry.NewNoopProvider())
 	tb.Cleanup(srv.Stop)
 	srv.OnConfigChange(tb.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},

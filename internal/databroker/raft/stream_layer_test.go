@@ -10,10 +10,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/pomerium/pomerium/config"
 	databroker_raft "github.com/pomerium/pomerium/internal/databroker/raft"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/netutil"
 )
@@ -30,7 +30,7 @@ func TestStreamLayer(t *testing.T) {
 	}
 
 	t.Run("uninitialized", func(t *testing.T) {
-		l := databroker_raft.NewStreamLayer(noop.NewTracerProvider())
+		l := databroker_raft.NewStreamLayer(telemetry.NewNoopProvider())
 		_, err := l.Accept()
 		assert.ErrorIs(t, err, databroker_raft.ErrListenerNotAvailable)
 		_, err = l.Dial(addrs[0], time.Second)
@@ -43,12 +43,12 @@ func TestStreamLayer(t *testing.T) {
 
 	cfg1 := cfg.Clone()
 	cfg1.Options.DataBroker.RaftBindAddress = null.StringFrom(string(addrs[1]))
-	l1 := databroker_raft.NewStreamLayer(noop.NewTracerProvider())
+	l1 := databroker_raft.NewStreamLayer(telemetry.NewNoopProvider())
 	l1.OnConfigChange(t.Context(), cfg1)
 
 	cfg2 := cfg.Clone()
 	cfg2.Options.DataBroker.RaftBindAddress = null.StringFrom(string(addrs[2]))
-	l2 := databroker_raft.NewStreamLayer(noop.NewTracerProvider())
+	l2 := databroker_raft.NewStreamLayer(telemetry.NewNoopProvider())
 	l2.OnConfigChange(t.Context(), cfg2)
 
 	var wg sync.WaitGroup

@@ -13,7 +13,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"tailscale.com/ipn/store/mem"
 	"tailscale.com/net/netns"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/tsrouter"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -56,7 +56,7 @@ func TestTSRouter(t *testing.T) {
 		ListenAddr: nullable.From(":443"),
 	}})
 
-	router := tsrouter.New(noop.NewTracerProvider(), tsrouter.WithDirectory(t.TempDir()))
+	router := tsrouter.New(telemetry.NewNoopProvider(), tsrouter.WithDirectory(t.TempDir()))
 	go router.Run(t.Context())
 	router.OnConfigChange(cfg)
 
@@ -146,7 +146,7 @@ func startControl(t *testing.T) string {
 func startDatabroker(t *testing.T) string {
 	t.Helper()
 
-	backend := databroker.NewBackendServer(noop.NewTracerProvider())
+	backend := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(backend.Stop)
 
 	li, err := net.Listen("tcp", "127.0.0.1:0")

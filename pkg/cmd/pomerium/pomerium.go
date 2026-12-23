@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"go.uber.org/automaxprocs/maxprocs"
 	"golang.org/x/sync/errgroup"
 
@@ -24,6 +23,7 @@ import (
 	"github.com/pomerium/pomerium/internal/events"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/registry"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/version"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	derivecert_config "github.com/pomerium/pomerium/pkg/derivecert/config"
@@ -91,9 +91,9 @@ func WithControlPlaneServerOptions(opts ...controlplane.Option) Option {
 // Run runs the main pomerium application.
 func Run(ctx context.Context, src config.Source, opts ...Option) error {
 	p := New(opts...)
-	tracerProvider := trace.NewTracerProvider(ctx, "Pomerium")
+	telemetryProvider := telemetry.NewProvider(ctx, "Pomerium")
 
-	if err := p.Start(ctx, tracerProvider, src); err != nil {
+	if err := p.Start(ctx, telemetryProvider, src); err != nil {
 		return err
 	}
 	return p.Wait()
@@ -122,7 +122,7 @@ func New(opts ...Option) *Pomerium {
 	}
 }
 
-func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerProvider, src config.Source) error {
+func (p *Pomerium) Start(ctx context.Context, telemetryProvider telemetry.Provider, src config.Source) error {
 	p.startMu.Lock()
 	defer p.startMu.Unlock()
 	startTime := time.Now()
@@ -147,7 +147,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		return err
 	}
 
-	src = databroker.NewConfigSource(ctx, tracerProvider, src, databroker.EnableConfigValidation(true))
+	src = databroker.NewConfigSource(ctx, telemetryProvider, src, databroker.EnableConfigValidation(true))
 	_ = config.NewLogManager(ctx, src)
 
 	// trigger changes when underlying files are changed
@@ -252,7 +252,7 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 		}
 	}
 
-	if err = setupRegistryReporter(ctx, tracerProvider, src); err != nil {
+	if err = setupRegistryReporter(ctx, telemetryProvider, src); err != nil {
 		return fmt.Errorf("setting up registry reporter: %w", err)
 	}
 
@@ -387,8 +387,8 @@ func setupDataBroker(ctx context.Context,
 	return svc, nil
 }
 
-func setupRegistryReporter(ctx context.Context, tracerProvider oteltrace.TracerProvider, src config.Source) error {
-	reporter := registry.NewReporter(tracerProvider)
+func setupRegistryReporter(ctx context.Context, telemetryProvider telemetry.Provider, src config.Source) error {
+	reporter := registry.NewReporter(telemetryProvider)
 	src.OnConfigChange(ctx, reporter.OnConfigChange)
 	reporter.OnConfigChange(ctx, src.GetConfig())
 	return nil

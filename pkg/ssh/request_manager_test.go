@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -27,6 +26,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
 	"github.com/pomerium/pomerium/internal/retry"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -50,7 +50,7 @@ func initDatabrokerServer(t *testing.T, server ...databrokerpb.DataBrokerService
 	t.Helper()
 	var srv databrokerpb.DataBrokerServiceServer
 	if len(server) == 0 {
-		srv = databroker.NewBackendServer(noop.NewTracerProvider())
+		srv = databroker.NewBackendServer(telemetry.NewNoopProvider())
 	} else {
 		srv = server[0]
 	}
@@ -98,9 +98,9 @@ func newGRPCServer(
 func initClusteredDatabrokerServer(t *testing.T) (databrokerpb.DataBrokerServiceClient, databrokerpb.ClientGetter, func()) {
 	t.Helper()
 
-	srv1 := databroker.NewBackendServer(noop.NewTracerProvider())
-	srv2 := databroker.NewBackendServer(noop.NewTracerProvider())
-	srv3 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv1 := databroker.NewBackendServer(telemetry.NewNoopProvider())
+	srv2 := databroker.NewBackendServer(telemetry.NewNoopProvider())
+	srv3 := databroker.NewBackendServer(telemetry.NewNoopProvider())
 
 	grpcSrv1, cc1, start1 := newGRPCServer(t)
 	grpcSrv2, cc2, start2 := newGRPCServer(t)
@@ -145,9 +145,9 @@ func initClusteredDatabrokerServer(t *testing.T) (databrokerpb.DataBrokerService
 	cfg3.Options.DataBroker.RaftBindAddress = null.StringFrom(fmt.Sprintf("127.0.0.1:%s", ports[2]))
 	cfg3.Options.DataBroker.StorageConnectionString = fmt.Sprintf("file://%s/databroker3/data", t.TempDir())
 
-	clustered1 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv1, cfg1.Clone())
-	clustered2 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv2, cfg2.Clone())
-	clustered3 := databroker.NewClusteredServer(noop.NewTracerProvider(), srv3, cfg3.Clone())
+	clustered1 := databroker.NewClusteredServer(telemetry.NewNoopProvider(), srv1, cfg1.Clone())
+	clustered2 := databroker.NewClusteredServer(telemetry.NewNoopProvider(), srv2, cfg2.Clone())
+	clustered3 := databroker.NewClusteredServer(telemetry.NewNoopProvider(), srv3, cfg3.Clone())
 
 	grpcSrv1.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered1)
 	grpcSrv2.RegisterService(&databrokerpb.DataBrokerService_ServiceDesc, clustered2)
@@ -834,7 +834,7 @@ var _ databrokerpb.DataBrokerServiceServer = (*srvDatabrokerDeleteError)(nil)
 func TestRequestManager_DatabrokerDeleteError(t *testing.T) {
 	t.Parallel()
 	client, clientGetter := initDatabrokerServer(t, &srvDatabrokerDeleteError{
-		DataBrokerServiceServer: databroker.NewBackendServer(noop.NewTracerProvider()),
+		DataBrokerServiceServer: databroker.NewBackendServer(telemetry.NewNoopProvider()),
 	})
 	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
 	runAccessRequestManager(t, mgr)
@@ -880,7 +880,7 @@ func TestRequestManager_ShutdownBeforeNewRecordSynced(t *testing.T) {
 	ctx, ca := context.WithCancel(t.Context())
 
 	_, clientGetter := initDatabrokerServer(t, &srvShutdownBeforeNewRecordSynced{
-		DataBrokerServiceServer: databroker.NewBackendServer(noop.NewTracerProvider()),
+		DataBrokerServiceServer: databroker.NewBackendServer(telemetry.NewNoopProvider()),
 		onRecordCreated:         ca,
 	})
 	mgr := ssh.NewStreamAccessRequestManager(clientGetter)
@@ -937,7 +937,7 @@ func TestRequestManager_StreamShutdownBeforeNewRecordSynced(t *testing.T) {
 	streamCtx, streamCa := context.WithCancel(t.Context())
 
 	_, clientGetter := initDatabrokerServer(t, &srvStreamShutdownBeforeNewRecordSynced{
-		DataBrokerServiceServer: databroker.NewBackendServer(noop.NewTracerProvider()),
+		DataBrokerServiceServer: databroker.NewBackendServer(telemetry.NewNoopProvider()),
 		onRecordDropped: func() {
 			go func() {
 				time.Sleep(100 * time.Millisecond) // allow the Put request to succeed
