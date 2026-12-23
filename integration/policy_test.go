@@ -231,6 +231,7 @@ func TestWebsocket(t *testing.T) {
 
 	t.Run("disabled", func(t *testing.T) {
 		ws, _, err := (&websocket.Dialer{
+			NetDialContext: dialContext,
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},
@@ -242,6 +243,7 @@ func TestWebsocket(t *testing.T) {
 	})
 	t.Run("enabled", func(t *testing.T) {
 		ws, _, err := (&websocket.Dialer{
+			NetDialContext: dialContext,
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: true,
 			},

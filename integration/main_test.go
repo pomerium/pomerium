@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"flag"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
+	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -71,6 +73,28 @@ func (l loggingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 	return l.transport.RoundTrip(req)
 }
 
+// hostAddr returns the address to dial for addr. The URLs used by the tests have
+// no port, but the cluster can publish 443 on a different host port by setting
+// POMERIUM_HTTPS_PORT.
+func hostAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port != "443" {
+		return addr
+	}
+	if p := os.Getenv("POMERIUM_HTTPS_PORT"); p != "" {
+		port = p
+	}
+	return net.JoinHostPort(host, port)
+}
+
+func dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, hostAddr(addr))
+}
+
+func dialQUIC(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+	return quic.DialAddrEarly(ctx, hostAddr(addr), tlsCfg, cfg)
+}
+
 func getTransport(t testing.TB, useHTTP3 bool) http.RoundTripper {
 	if t != nil {
 		t.Helper()
@@ -90,12 +114,14 @@ func getTransport(t testing.TB, useHTTP3 bool) http.RoundTripper {
 	var transport http.RoundTripper
 	if useHTTP3 {
 		transport = &http3.Transport{
+			Dial: dialQUIC,
 			TLSClientConfig: &tls.Config{
 				RootCAs: rootCAs,
 			},
 		}
 	} else {
 		transport = &http.Transport{
+			DialContext:       dialContext,
 			DisableKeepAlives: true,
 			TLSClientConfig: &tls.Config{
 				RootCAs: rootCAs,
