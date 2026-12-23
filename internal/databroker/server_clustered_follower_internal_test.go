@@ -7,7 +7,6 @@ import (
 	"github.com/cenkalti/backoff/v4"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -40,7 +39,7 @@ func TestClusteredFollowerServerStopped(t *testing.T) {
 	newServer := func(t *testing.T) (*clusteredFollowerServer, context.Context) {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		return &clusteredFollowerServer{
-			telemetry: *telemetry.NewComponent(noop.NewTracerProvider(), zerolog.DebugLevel, "test"),
+			telemetry: *telemetry.NewComponent(telemetry.NewNoopProvider(), zerolog.DebugLevel, "test"),
 			local:     stoppingServer{stop: func() { cancel(errClusteredFollowerServerStopped) }},
 		}, ctx
 	}

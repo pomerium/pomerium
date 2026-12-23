@@ -8,12 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/health"
 	"google.golang.org/grpc/health/grpc_health_v1"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 )
 
@@ -30,7 +30,7 @@ func TestClientManager(t *testing.T) {
 	grpc_health_v1.RegisterHealthServer(s, hsrv)
 	go s.Serve(li)
 
-	mgr := grpcutil.NewClientManager(noop.NewTracerProvider(),
+	mgr := grpcutil.NewClientManager(telemetry.NewNoopProvider(),
 		grpcutil.WithClientManagerIdleTimeout(100*time.Millisecond),
 		grpcutil.WithClientManagerNewClient(func(target string, options ...grpc.DialOption) (*grpc.ClientConn, error) {
 			return grpc.NewClient(target, append(options, grpc.WithTransportCredentials(insecure.NewCredentials()))...)

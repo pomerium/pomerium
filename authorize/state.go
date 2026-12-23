@@ -6,7 +6,6 @@ import (
 	"net/url"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	googlegrpc "google.golang.org/grpc"
 
 	"github.com/pomerium/datasource/pkg/directory"
@@ -16,6 +15,7 @@ import (
 	"github.com/pomerium/pomerium/internal/authenticateflow"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -44,7 +44,7 @@ type authorizeState struct {
 func newAuthorizeStateFromConfig(
 	ctx context.Context,
 	previousState *authorizeState,
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	cfg *config.Config,
 	store *store.Store,
 	outboundGrpcConn *grpc.CachedOutboundGRPClientConn,
@@ -80,7 +80,7 @@ func newAuthorizeStateFromConfig(
 			OutboundPort: cfg.OutboundPort,
 			SignedJWTKey: sharedKey,
 		},
-		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(tracerProvider))),
+		googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		googlegrpc.WithChainUnaryInterceptor(cacheInvalidator.UnaryClientInterceptor),
 		googlegrpc.WithChainStreamInterceptor(cacheInvalidator.StreamClientInterceptor),
 	)
@@ -100,7 +100,7 @@ func newAuthorizeStateFromConfig(
 		evaluatorOptions = append(evaluatorOptions, evaluator.WithMCPAccessTokenProvider(mcp))
 	}
 
-	state.evaluator, err = newPolicyEvaluator(ctx, cfg.Options, store, previousEvaluator, evaluatorOptions...)
+	state.evaluator, err = newPolicyEvaluator(ctx, telemetryProvider, cfg.Options, store, previousEvaluator, evaluatorOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("authorize: failed to update policy with options: %w", err)
 	}
@@ -119,7 +119,7 @@ func newAuthorizeStateFromConfig(
 	state.idpResolver = config.NewIdentityProviderResolverFromConfig(ctx, cfg, previousIDPResolver)
 
 	state.idpTokenSessionCreator = config.NewIncomingIDPTokenSessionCreator(
-		tracerProvider,
+		telemetryProvider,
 		func(ctx context.Context, recordType, recordID string) (*databroker.Record, error) {
 			return storage.GetDataBrokerRecord(ctx, recordType, recordID, 0)
 		},
@@ -137,9 +137,9 @@ func newAuthorizeStateFromConfig(
 	)
 
 	if cfg.Options.UseStatelessAuthenticateFlow() {
-		state.authenticateFlow, err = authenticateflow.NewStateless(ctx, tracerProvider, cfg, nil, nil, nil, nil, outboundGrpcConn)
+		state.authenticateFlow, err = authenticateflow.NewStateless(ctx, telemetryProvider, cfg, nil, nil, nil, nil, outboundGrpcConn)
 	} else {
-		state.authenticateFlow, err = authenticateflow.NewStateful(ctx, tracerProvider, cfg, nil, outboundGrpcConn)
+		state.authenticateFlow, err = authenticateflow.NewStateful(ctx, telemetryProvider, cfg, nil, outboundGrpcConn)
 	}
 	if err != nil {
 		return nil, err

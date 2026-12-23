@@ -11,11 +11,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	grpc "google.golang.org/grpc"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
@@ -33,12 +33,12 @@ func TestSyncCache(t *testing.T) {
 	prefix := []byte{1, 2, 3}
 	typeUUID := uuid.MustParse("e86635f2-f7ad-594d-a37e-a447aca46801")
 
-	srv1 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv1 := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv1.Stop)
 	cc1 := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 		databrokerpb.RegisterDataBrokerServiceServer(s, srv1)
 	})
-	srv2 := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv2 := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv2.Stop)
 	cc2 := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 		databrokerpb.RegisterDataBrokerServiceServer(s, srv2)

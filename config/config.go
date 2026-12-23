@@ -13,7 +13,6 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/pomerium/pomerium/internal/hashutil"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -243,7 +243,7 @@ func (cfg *Config) GetCertificatePool() (*x509.CertPool, error) {
 
 // GetAuthenticateKeyFetcher returns a key fetcher for the authenticate service
 func (cfg *Config) GetAuthenticateKeyFetcher() (hpke.KeyFetcher, error) {
-	authenticateURL, transport, err := cfg.resolveAuthenticateURL(otel.GetTracerProvider())
+	authenticateURL, transport, err := cfg.resolveAuthenticateURL(telemetry.CombineProviders(otel.GetTracerProvider(), otel.GetMeterProvider()))
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func (cfg *Config) GetAuthenticateKeyFetcher() (hpke.KeyFetcher, error) {
 	return hpke.NewKeyFetcher(hpkeURL, transport), nil
 }
 
-func (cfg *Config) resolveAuthenticateURL(tracerProvider oteltrace.TracerProvider) (*url.URL, http.RoundTripper, error) {
+func (cfg *Config) resolveAuthenticateURL(telemetryProvider telemetry.Provider) (*url.URL, http.RoundTripper, error) {
 	authenticateURL, err := cfg.Options.GetInternalAuthenticateURL()
 	if err != nil {
 		return nil, nil, fmt.Errorf("invalid authenticate service url: %w", err)
@@ -265,7 +265,7 @@ func (cfg *Config) resolveAuthenticateURL(tracerProvider oteltrace.TracerProvide
 	if cfg.Options.UseProxyProtocol {
 		transport = httputil.NewLocalProxyProtocolTransport(transport)
 	}
-	return authenticateURL, otelhttp.NewTransport(transport, otelhttp.WithTracerProvider(tracerProvider)), nil
+	return authenticateURL, otelhttp.NewTransport(transport, otelhttp.WithTracerProvider(telemetryProvider), otelhttp.WithMeterProvider(telemetryProvider)), nil
 }
 
 func (cfg *Config) getAuthenticateTransport(serverName string) (*http.Transport, error) {

@@ -270,7 +270,7 @@ func (c *service) syncBundleToDatabroker(ctx context.Context, src io.Reader, cur
 		},
 		func(_ []*databroker.Record) {},
 		EqualRecord,
-		databrokerutil.WithReconcilerTracerProvider(c.config.tracerProvider),
+		databrokerutil.WithReconcilerTelemetryProvider(c.config.telemetryProvider),
 	).Reconcile(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile databroker records: %w", err)

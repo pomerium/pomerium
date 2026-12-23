@@ -65,11 +65,18 @@ func NewContext(parent context.Context, remoteClient otlptrace.Client) context.C
 // within that context will be used to configure its resource attributes and
 // exporter automatically.
 func NewTracerProvider(ctx context.Context, serviceName string, opts ...sdktrace.TracerProviderOption) trace.TracerProvider {
+	return NewTracerProviderWithCallerSkip(ctx, serviceName, 1, opts...)
+}
+
+// NewTracerProviderWithCallerSkip is like [NewTracerProvider], but skips the
+// given number of additional callers when recording where the provider was
+// created. It is intended for functions that wrap [NewTracerProvider].
+func NewTracerProviderWithCallerSkip(ctx context.Context, serviceName string, skip int, opts ...sdktrace.TracerProviderOption) trace.TracerProvider {
 	sys := systemContextFromContext(ctx)
 	if sys == nil {
 		return noop.NewTracerProvider()
 	}
-	_, file, line, _ := runtime.Caller(1)
+	_, file, line, _ := runtime.Caller(1 + skip)
 	exp, err := otlptrace.New(ctx, sys.exporterServer.NewClient())
 	if err != nil {
 		panic(err)

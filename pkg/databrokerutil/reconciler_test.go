@@ -8,11 +8,11 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker/mock_databroker"
@@ -417,14 +417,14 @@ func TestReconciler(t *testing.T) {
 		assert.ErrorIs(t, err, context.Canceled)
 	})
 
-	t.Run("trace provider option", func(t *testing.T) {
+	t.Run("telemetry provider option", func(t *testing.T) {
 		t.Parallel()
 
-		traceProvider := noop.NewTracerProvider()
+		telemetryProvider := telemetry.NewNoopProvider()
 
 		r := NewReconciler(nil, nil, nil, nil, nil,
-			WithReconcilerTracerProvider(traceProvider),
+			WithReconcilerTelemetryProvider(telemetryProvider),
 		).(*reconciler)
-		assert.Equal(t, traceProvider, r.telemetry.GetTracerProvider())
+		assert.Equal(t, telemetryProvider, r.telemetry.GetProvider())
 	})
 }

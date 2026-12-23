@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
 
 	"github.com/pomerium/pomerium/config"
@@ -18,6 +17,7 @@ import (
 	"github.com/pomerium/pomerium/internal/oidcbridge"
 	"github.com/pomerium/pomerium/internal/sessions"
 	"github.com/pomerium/pomerium/internal/sessions/cookie"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
@@ -61,7 +61,7 @@ type authenticateState struct {
 
 func newAuthenticateStateFromConfig(
 	ctx context.Context,
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	cfg *config.Config,
 	authenticateConfig *authenticateConfig,
 	outboundGrpcConn *grpc.CachedOutboundGRPClientConn,
@@ -135,7 +135,7 @@ func newAuthenticateStateFromConfig(
 
 	if useStatelessAuthenticationFlow {
 		state.flow, err = authenticateflow.NewStateless(ctx,
-			tracerProvider,
+			telemetryProvider,
 			cfg,
 			cookieStore,
 			authenticateConfig.getIdentityProvider,
@@ -148,7 +148,7 @@ func newAuthenticateStateFromConfig(
 		if authenticateConfig.sshSignHandler != nil {
 			opts = append(opts, authenticateflow.WithSSHSignInHandler(authenticateConfig.sshSignHandler))
 		}
-		state.flow, err = authenticateflow.NewStateful(ctx, tracerProvider, cfg, cookieStore, outboundGrpcConn, opts...)
+		state.flow, err = authenticateflow.NewStateful(ctx, telemetryProvider, cfg, cookieStore, outboundGrpcConn, opts...)
 	}
 	if err != nil {
 		return nil, err

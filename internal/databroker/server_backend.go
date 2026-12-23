@@ -22,6 +22,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/registry"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/storage/file"
@@ -31,8 +32,8 @@ import (
 )
 
 type backendServer struct {
-	tracerProvider oteltrace.TracerProvider
-	tracer         oteltrace.Tracer
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
 
 	mu                      sync.RWMutex
 	backend                 storage.Backend
@@ -50,12 +51,12 @@ type backendServer struct {
 }
 
 // NewBackendServer creates a new Server using a storage backend.
-func NewBackendServer(tracerProvider oteltrace.TracerProvider) Server {
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
+func NewBackendServer(telemetryProvider telemetry.Provider) Server {
+	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 	srv := &backendServer{
-		tracerProvider: tracerProvider,
-		tracer:         tracer,
-		storageType:    config.StorageInMemoryName,
+		telemetryProvider: telemetryProvider,
+		tracer:            tracer,
+		storageType:       config.StorageInMemoryName,
 	}
 	srv.backendConfigServer = &backendConfigServer{
 		backendServer: srv,
@@ -857,16 +858,16 @@ func (srv *backendServer) newBackendLocked(ctx context.Context) (storage.Backend
 	switch srv.storageType {
 	case config.StorageFileName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new file store")
-		return file.New(srv.tracerProvider, srv.storageConnectionString, file.WithMetricAttributes(srv.storageMetricAttributes...)), nil
+		return file.New(srv.telemetryProvider, srv.storageConnectionString, file.WithMetricAttributes(srv.storageMetricAttributes...)), nil
 	case config.StorageInMemoryName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new in-memory store")
-		return inmemory.New(srv.tracerProvider), nil
+		return inmemory.New(srv.telemetryProvider), nil
 	case config.StoragePostgresName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new postgres store")
 		// NB: the context passed to postgres.New here is a separate context scoped
 		// to the lifetime of the server itself. 'ctx' may be a short-lived request
 		// context, since the backend is lazy-initialized.
-		return postgres.New(srv.stopCtx, srv.storageConnectionString, postgres.WithTracerProvider(srv.tracerProvider)), nil
+		return postgres.New(srv.stopCtx, srv.storageConnectionString, postgres.WithTelemetryProvider(srv.telemetryProvider)), nil
 	default:
 		return nil, fmt.Errorf("unsupported storage type: %s", srv.storageType)
 	}

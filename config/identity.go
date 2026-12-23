@@ -4,8 +4,7 @@ import (
 	"context"
 	"slices"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
-
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/identity"
@@ -100,7 +99,7 @@ func (o *Options) GetIdentityProviderForRequestURL(requestURL string) (*identity
 }
 
 // GetAuthenticator gets the authenticator for the given IDP id.
-func (o *Options) GetAuthenticator(ctx context.Context, tracerProvider oteltrace.TracerProvider, idpID string) (identity.Authenticator, error) {
+func (o *Options) GetAuthenticator(ctx context.Context, telemetryProvider telemetry.Provider, idpID string) (identity.Authenticator, error) {
 	redirectURL, err := o.GetAuthenticateRedirectURL()
 	if err != nil {
 		return nil, err
@@ -111,6 +110,6 @@ func (o *Options) GetAuthenticator(ctx context.Context, tracerProvider oteltrace
 		return nil, err
 	}
 
-	return identity.GetIdentityProvider(ctx, tracerProvider, idp, redirectURL,
+	return identity.GetIdentityProvider(ctx, telemetryProvider, idp, redirectURL,
 		o.RuntimeFlags[RuntimeFlagRefreshSessionAtIDTokenExpiration])
 }

@@ -17,7 +17,6 @@ import (
 	"github.com/libp2p/go-reuseport"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	"go.opentelemetry.io/otel"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	coltracepb "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	"golang.org/x/net/nettest"
@@ -41,6 +40,7 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/internal/version"
 	"github.com/pomerium/pomerium/pkg/endpoints"
@@ -135,8 +135,8 @@ type Server struct {
 
 	haveSetCapacity map[string]bool
 
-	tracerProvider oteltrace.TracerProvider
-	tracer         oteltrace.Tracer
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
 
 	outboundGRPCConnection pom_grpc.CachedOutboundGRPClientConn
 	channelZClient         atomic.Pointer[grpc_channelz_v1.ChannelzClient]
@@ -158,22 +158,22 @@ func NewServer(
 ) (*Server, error) {
 	options := &Options{}
 	options.Apply(opts...)
-	tracerProvider := trace.NewTracerProvider(ctx, "Control Plane")
+	telemetryProvider := telemetry.NewProvider(ctx, "Control Plane")
 	var err error
-	metrics, err := health.NewMetrics(otel.Meter("health"))
+	metrics, err := health.NewMetrics(telemetryProvider.Meter("health"))
 	if err != nil {
 		return nil, err
 	}
 	srv := &Server{
-		tracerProvider:  tracerProvider,
-		tracer:          tracerProvider.Tracer(trace.PomeriumCoreTracer),
-		metricsMgr:      metricsMgr,
-		EventsMgr:       eventsMgr,
-		filemgr:         fileMgr,
-		haveSetCapacity: map[string]bool{},
-		updateConfig:    make(chan *config.Config, 1),
-		healthMetrics:   metrics,
-		options:         options,
+		telemetryProvider: telemetryProvider,
+		tracer:            telemetryProvider.Tracer(trace.PomeriumCoreTracer),
+		metricsMgr:        metricsMgr,
+		EventsMgr:         eventsMgr,
+		filemgr:           fileMgr,
+		haveSetCapacity:   map[string]bool{},
+		updateConfig:      make(chan *config.Config, 1),
+		healthMetrics:     metrics,
+		options:           options,
 
 		outboundGRPCConnection: pom_grpc.CachedOutboundGRPClientConn{Name: "controlplane"},
 	}
@@ -220,7 +220,7 @@ func NewServer(
 				PermitWithoutStream: true,
 			},
 		),
-		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(tracerProvider))),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		grpc.ChainUnaryInterceptor(
 			log.UnaryServerInterceptor(log.Ctx(ctx)),
 			requestid.UnaryServerInterceptor(),

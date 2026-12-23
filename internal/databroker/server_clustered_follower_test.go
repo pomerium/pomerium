@@ -8,7 +8,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -16,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/internal/testutil/healthtest"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -26,12 +26,12 @@ import (
 
 func TestClusteredFollowerServer(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		t.Cleanup(follower.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
@@ -48,12 +48,12 @@ func TestClusteredFollowerServer(t *testing.T) {
 		assert.Empty(t, cmp.Diff(res1, res2, protocmp.Transform()))
 	})
 	t.Run("explicit default", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		t.Cleanup(follower.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
@@ -70,12 +70,12 @@ func TestClusteredFollowerServer(t *testing.T) {
 		assert.Empty(t, cmp.Diff(res1, res2, protocmp.Transform()))
 	})
 	t.Run("leader", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		t.Cleanup(follower.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
@@ -87,12 +87,12 @@ func TestClusteredFollowerServer(t *testing.T) {
 		assert.ErrorIs(t, err, databrokerpb.ErrNodeIsNotLeader)
 	})
 	t.Run("local", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		t.Cleanup(follower.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
@@ -110,12 +110,12 @@ func TestClusteredFollowerServer(t *testing.T) {
 		}, time.Second*3, time.Millisecond*30)
 	})
 	t.Run("local write", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		t.Cleanup(follower.Stop)
 		followerCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
@@ -128,11 +128,11 @@ func TestClusteredFollowerServer(t *testing.T) {
 	})
 	t.Run("sync", func(t *testing.T) {
 		testHealthTr := healthtest.NewTrackerForTest(t)
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
 
 		_, err := local.Put(t.Context(), &databrokerpb.PutRequest{
 			Records: []*databrokerpb.Record{
@@ -143,7 +143,7 @@ func TestClusteredFollowerServer(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC, databroker.WithFollowerHealthAttrs(
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC, databroker.WithFollowerHealthAttrs(
 			healthtest.HealhAttrTest(testHealthTr.GetUUID()),
 		))
 		t.Cleanup(follower.Stop)
@@ -186,13 +186,13 @@ func TestClusteredFollowerServer(t *testing.T) {
 		assert.Nil(t, testHealthTr.GetErrors(health.DatabrokerCluster), "should not report an error during normal operation")
 	})
 	t.Run("checkpoints", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
 
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		follower.Stop()
 
 		cp1 := &databrokerpb.Checkpoint{
@@ -221,12 +221,12 @@ func TestClusteredFollowerServer(t *testing.T) {
 			"should not allow setting checkpoints")
 	})
 	t.Run("stops streams", func(t *testing.T) {
-		leader := databroker.NewBackendServer(noop.NewTracerProvider())
+		leader := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		leaderCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, leader)
 		})
-		local := databroker.NewBackendServer(noop.NewTracerProvider())
-		follower := databroker.NewClusteredFollowerServer(noop.NewTracerProvider(), local, leaderCC)
+		local := databroker.NewBackendServer(telemetry.NewNoopProvider())
+		follower := databroker.NewClusteredFollowerServer(telemetry.NewNoopProvider(), local, leaderCC)
 		followerCC := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, follower)
 		})

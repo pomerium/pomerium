@@ -12,7 +12,6 @@ import (
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -147,37 +146,37 @@ func WithIdentityProviderResolver(resolver *IdentityProviderResolver) IncomingID
 }
 
 func NewIncomingIDPTokenSessionCreator(
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	getRecord func(ctx context.Context, recordType, recordID string) (*databroker.Record, error),
 	putRecords func(ctx context.Context, records []*databroker.Record) error,
 	opts ...IncomingIDPTokenSessionCreatorOption,
 ) IncomingIDPTokenSessionCreator {
 	c := &incomingIDPTokenSessionCreator{
-		accessTokenSessionsCreatedCount: metrics.Int64Counter("config.idp_token_session_creator.access_token.sessions_created",
+		accessTokenSessionsCreatedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.access_token.sessions_created",
 			metric.WithDescription("Number of sessions created from IDP access tokens."),
 			metric.WithUnit("{session}")),
-		accessTokenSessionsCachedCount: metrics.Int64Counter("config.idp_token_session_creator.access_token.sessions_cached",
+		accessTokenSessionsCachedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.access_token.sessions_cached",
 			metric.WithDescription("Number of sessions cached from IDP access tokens."),
 			metric.WithUnit("{session}")),
-		accessTokenCreateSessionDuration: metrics.Int64Histogram("config.idp_token_session_creator.access_token.create_session.duration",
+		accessTokenCreateSessionDuration: metrics.Int64Histogram(telemetryProvider, "config.idp_token_session_creator.access_token.create_session.duration",
 			metric.WithDescription("Duration of create session from IDP access tokens."),
 			metric.WithUnit("ms")),
-		identityTokenSessionsCreatedCount: metrics.Int64Counter("config.idp_token_session_creator.identity_token.sessions_created",
+		identityTokenSessionsCreatedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.identity_token.sessions_created",
 			metric.WithDescription("Number of sessions created from IDP identity tokens."),
 			metric.WithUnit("{session}")),
-		identityTokenSessionsCachedCount: metrics.Int64Counter("config.idp_token_session_creator.identity_token.sessions_cached",
+		identityTokenSessionsCachedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.identity_token.sessions_cached",
 			metric.WithDescription("Number of sessions cached from IDP identity tokens."),
 			metric.WithUnit("{session}")),
-		identityTokenCreateSessionDuration: metrics.Int64Histogram("config.idp_token_session_creator.identity_token.create_session.duration",
+		identityTokenCreateSessionDuration: metrics.Int64Histogram(telemetryProvider, "config.idp_token_session_creator.identity_token.create_session.duration",
 			metric.WithDescription("Duration of create session from IDP identity tokens."),
 			metric.WithUnit("ms")),
-		jwtBearerSessionsCreatedCount: metrics.Int64Counter("config.idp_token_session_creator.jwt_bearer.sessions_created",
+		jwtBearerSessionsCreatedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.jwt_bearer.sessions_created",
 			metric.WithDescription("Number of sessions created from external JWT bearer tokens."),
 			metric.WithUnit("{session}")),
-		jwtBearerSessionsCachedCount: metrics.Int64Counter("config.idp_token_session_creator.jwt_bearer.sessions_cached",
+		jwtBearerSessionsCachedCount: metrics.Int64Counter(telemetryProvider, "config.idp_token_session_creator.jwt_bearer.sessions_cached",
 			metric.WithDescription("Number of sessions cached from external JWT bearer tokens."),
 			metric.WithUnit("{session}")),
-		jwtBearerCreateSessionDuration: metrics.Int64Histogram("config.idp_token_session_creator.jwt_bearer.create_session.duration",
+		jwtBearerCreateSessionDuration: metrics.Int64Histogram(telemetryProvider, "config.idp_token_session_creator.jwt_bearer.create_session.duration",
 			metric.WithDescription("Duration of create session from external JWT bearer tokens."),
 			metric.WithUnit("ms")),
 
@@ -185,7 +184,7 @@ func NewIncomingIDPTokenSessionCreator(
 		getRecord:  getRecord,
 		putRecords: putRecords,
 
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.InfoLevel, "idp-token-session-creator"),
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.InfoLevel, "idp-token-session-creator"),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -248,7 +247,7 @@ func (c *incomingIDPTokenSessionCreator) createSessionForAccessToken(
 			return nil, err
 		}
 
-		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetTracerProvider())
+		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetProvider())
 		if err != nil {
 			return nil, fmt.Errorf("error resolving authenticate url to verify access token: %w", err)
 		}
@@ -322,7 +321,7 @@ func (c *incomingIDPTokenSessionCreator) createSessionForIdentityToken(
 			return nil, err
 		}
 
-		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetTracerProvider())
+		authenticateURL, transport, err := cfg.resolveAuthenticateURL(c.telemetry.GetProvider())
 		if err != nil {
 			return nil, fmt.Errorf("error resolving authenticate url to verify identity token: %w", err)
 		}

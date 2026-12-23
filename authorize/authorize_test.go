@@ -9,6 +9,7 @@ import (
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/nullable"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
@@ -190,7 +191,7 @@ func TestNewPolicyEvaluator_addDefaultClientCertificateRule(t *testing.T) {
 			c.opts.Policies = []config.Policy{{
 				To: mustParseWeightedURLs(t, "http://example.com"),
 			}}
-			e, err := newPolicyEvaluator(t.Context(), c.opts, store, nil)
+			e, err := newPolicyEvaluator(t.Context(), telemetry.NewNoopProvider(), c.opts, store, nil)
 			require.NoError(t, err)
 
 			r, err := e.Evaluate(t.Context(), &evaluator.Request{

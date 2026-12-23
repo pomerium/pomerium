@@ -19,6 +19,7 @@ import (
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	hpke_handlers "github.com/pomerium/pomerium/pkg/hpke/handlers"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
@@ -356,7 +357,7 @@ func TestAuthorize_okResponse(t *testing.T) {
 	a.currentConfig.Store(config.New(opt))
 	a.state.Store(new(authorizeState))
 	a.store = store.New()
-	pe, err := newPolicyEvaluator(t.Context(), opt, a.store, nil)
+	pe, err := newPolicyEvaluator(t.Context(), telemetry.NewNoopProvider(), opt, a.store, nil)
 	require.NoError(t, err)
 	a.state.Load().evaluator = pe
 

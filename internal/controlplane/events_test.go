@@ -8,11 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/events"
@@ -75,8 +75,8 @@ func TestEvents(t *testing.T) {
 			defer cancel()
 
 			srv := &Server{
-				haveSetCapacity: make(map[string]bool),
-				tracerProvider:  noop.NewTracerProvider(),
+				haveSetCapacity:   make(map[string]bool),
+				telemetryProvider: telemetry.NewNoopProvider(),
 			}
 			cfg := config.New(&config.Options{
 				SharedKey:    cryptutil.NewBase64Key(),

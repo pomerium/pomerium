@@ -3,76 +3,66 @@ package telemetry
 import (
 	"sync"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 )
 
-var (
-	metricLock sync.RWMutex
-	counters   = map[[2]string]metric.Int64Counter{}
-	histograms = map[[2]string]metric.Float64Histogram{}
-	gauges     = map[[2]string]metric.Int64Gauge{}
-)
+// instruments lazily creates and caches the metric instruments of a component.
+type instruments struct {
+	meter  metric.Meter
+	prefix string
 
-func getGauge(component, name string) metric.Int64Gauge {
-	metricLock.RLock()
-	g, ok := gauges[[2]string{component, name}]
-	metricLock.RUnlock()
-	if ok {
-		return g
-	}
-
-	metricLock.Lock()
-	defer metricLock.Unlock()
-
-	g, ok = gauges[[2]string{component, name}]
-	if ok {
-		return g
-	}
-
-	g, _ = otel.Meter(component).Int64Gauge(component + "." + name)
-	gauges[[2]string{component, name}] = g
-	return g
+	mu         sync.RWMutex
+	counters   map[string]metric.Int64Counter
+	histograms map[string]metric.Float64Histogram
+	gauges     map[string]metric.Int64Gauge
 }
 
-func getInt64Counter(component, name string) metric.Int64Counter {
-	metricLock.RLock()
-	c, ok := counters[[2]string{component, name}]
-	metricLock.RUnlock()
-	if ok {
-		return c
+func newInstruments(meter metric.Meter, component string) *instruments {
+	return &instruments{
+		meter:      meter,
+		prefix:     component + ".",
+		counters:   map[string]metric.Int64Counter{},
+		histograms: map[string]metric.Float64Histogram{},
+		gauges:     map[string]metric.Int64Gauge{},
 	}
-
-	metricLock.Lock()
-	defer metricLock.Unlock()
-
-	c, ok = counters[[2]string{component, name}]
-	if ok {
-		return c
-	}
-
-	c, _ = otel.Meter(component).Int64Counter(component + "." + name)
-	counters[[2]string{component, name}] = c
-	return c
 }
 
-func getFloat64Histogram(component, name string, options ...metric.Float64HistogramOption) metric.Float64Histogram {
-	metricLock.RLock()
-	h, ok := histograms[[2]string{component, name}]
-	metricLock.RUnlock()
-	if ok {
+func (i *instruments) int64Gauge(name string) metric.Int64Gauge {
+	return getOrCreate(&i.mu, i.gauges, name, func() metric.Int64Gauge {
+		g, _ := i.meter.Int64Gauge(i.prefix + name)
+		return g
+	})
+}
+
+func (i *instruments) int64Counter(name string) metric.Int64Counter {
+	return getOrCreate(&i.mu, i.counters, name, func() metric.Int64Counter {
+		c, _ := i.meter.Int64Counter(i.prefix + name)
+		return c
+	})
+}
+
+func (i *instruments) float64Histogram(name string, options ...metric.Float64HistogramOption) metric.Float64Histogram {
+	return getOrCreate(&i.mu, i.histograms, name, func() metric.Float64Histogram {
+		h, _ := i.meter.Float64Histogram(i.prefix+name, options...)
 		return h
+	})
+}
+
+func getOrCreate[T any](mu *sync.RWMutex, m map[string]T, name string, create func() T) T {
+	mu.RLock()
+	v, ok := m[name]
+	mu.RUnlock()
+	if ok {
+		return v
 	}
 
-	metricLock.Lock()
-	defer metricLock.Unlock()
+	mu.Lock()
+	defer mu.Unlock()
 
-	h, ok = histograms[[2]string{component, name}]
-	if ok {
-		return h
+	v, ok = m[name]
+	if !ok {
+		v = create()
+		m[name] = v
 	}
-
-	h, _ = otel.Meter(component).Float64Histogram(component+"."+name, options...)
-	histograms[[2]string{component, name}] = h
-	return h
+	return v
 }

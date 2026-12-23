@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/VictoriaMetrics/fastcache"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/singleflight"
 
@@ -38,14 +39,17 @@ type globalCache struct {
 
 // NewGlobalCache creates a new Cache backed by fastcache and a TTL.
 func NewGlobalCache(ttl time.Duration) Cache {
+	// GlobalCache is created when the package is initialized, before any
+	// telemetry provider exists, so the global MeterProvider has to be used.
+	meterProvider := otel.GetMeterProvider()
 	return &globalCache{
-		hits: metrics.Int64Counter("storage.global_cache.hits",
+		hits: metrics.Int64Counter(meterProvider, "storage.global_cache.hits",
 			metric.WithDescription("Number of cache hits."),
 			metric.WithUnit("{hit}")),
-		invalidations: metrics.Int64Counter("storage.global_cache.invalidations",
+		invalidations: metrics.Int64Counter(meterProvider, "storage.global_cache.invalidations",
 			metric.WithDescription("Number of cache invalidations."),
 			metric.WithUnit("{invalidation}")),
-		misses: metrics.Int64Counter("storage.global_cache.misses",
+		misses: metrics.Int64Counter(meterProvider, "storage.global_cache.misses",
 			metric.WithDescription("Number of cache misses."),
 			metric.WithUnit("{miss}")),
 

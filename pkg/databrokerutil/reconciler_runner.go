@@ -40,7 +40,7 @@ func NewReconcilerRunner(
 		reconciler:       reconciler,
 		name:             fmt.Sprintf("%s-reconciler", leaseName),
 		trigger:          make(chan struct{}, 1),
-		telemetry:        telemetry.NewComponent(cfg.tracerProvider, zerolog.InfoLevel, "databroker-reconciler", cfg.attributes...),
+		telemetry:        telemetry.NewComponent(cfg.telemetryProvider, zerolog.InfoLevel, "databroker-reconciler", cfg.attributes...),
 	}
 }
 

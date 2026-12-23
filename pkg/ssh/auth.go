@@ -18,7 +18,6 @@ import (
 	"github.com/rs/zerolog"
 	otelcode "go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
-	noopmetric "go.opentelemetry.io/otel/metric/noop"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	nooptrace "go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc/codes"
@@ -32,6 +31,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -77,17 +77,16 @@ type AuthRequest struct {
 }
 
 type Auth struct {
-	evaluator        Evaluator
-	currentConfig    *atomic.Pointer[config.Config]
-	tracerProvider   oteltrace.TracerProvider
-	tracer           oteltrace.Tracer
-	codeIssuer       code.Issuer
-	codeMetrics      *code.Metrics
-	accessRequestMgr *StreamAccessRequestManager
+	evaluator         Evaluator
+	currentConfig     *atomic.Pointer[config.Config]
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
+	codeIssuer        code.Issuer
+	codeMetrics       *code.Metrics
+	accessRequestMgr  *StreamAccessRequestManager
 }
 
 type Options struct {
-	meter  metric.Meter
 	tracer oteltrace.Tracer
 }
 
@@ -99,12 +98,6 @@ func (o *Options) Apply(opts ...Option) {
 
 type Option func(o *Options)
 
-func WithMetricMeter(m metric.Meter) Option {
-	return func(o *Options) {
-		o.meter = m
-	}
-}
-
 func WithTracer(t oteltrace.Tracer) Option {
 	return func(o *Options) {
 		o.tracer = t
@@ -114,17 +107,16 @@ func WithTracer(t oteltrace.Tracer) Option {
 func NewAuth(
 	evaluator Evaluator,
 	currentConfig *atomic.Pointer[config.Config],
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	codeIssuer code.Issuer,
 	accessRequestMgr *StreamAccessRequestManager,
 	opts ...Option,
 ) *Auth {
 	options := Options{
-		meter:  noopmetric.Meter{},
 		tracer: nooptrace.Tracer{},
 	}
 	options.Apply(opts...)
-	metrics, err := code.NewMetrics(options.meter)
+	metrics, err := code.NewMetrics(telemetryProvider.Meter("ssh_auth_code"))
 	if err != nil {
 		log.Fatal().Msg("error initializing ssh auth code metrics")
 	}
@@ -132,7 +124,7 @@ func NewAuth(
 	return &Auth{
 		evaluator,
 		currentConfig,
-		tracerProvider,
+		telemetryProvider,
 		options.tracer,
 		codeIssuer,
 		metrics,
@@ -970,7 +962,7 @@ func (a *Auth) getAuthenticator(
 		return nil, nil, err
 	}
 
-	authenticator, err := identity.GetIdentityProvider(ctx, a.tracerProvider, idp, redirectURL,
+	authenticator, err := identity.GetIdentityProvider(ctx, a.telemetryProvider, idp, redirectURL,
 		cfg.Options.RuntimeFlags[config.RuntimeFlagRefreshSessionAtIDTokenExpiration])
 	if err != nil {
 		return nil, nil, err

@@ -16,7 +16,6 @@ import (
 	"github.com/pires/go-proxyproto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -26,6 +25,7 @@ import (
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/jwtutil"
 	"github.com/pomerium/pomerium/internal/sessions"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/internal/testutil/mockidp"
 	"github.com/pomerium/pomerium/internal/urlutil"
@@ -448,7 +448,7 @@ func TestIncomingIDPTokenSessionCreator_CreateSession(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer ACCESS_TOKEN")
 		c := NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},
@@ -491,7 +491,7 @@ func TestIncomingIDPTokenSessionCreator_CreateSession(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer IDENTITY_TOKEN")
 		c := NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},
@@ -545,7 +545,7 @@ func TestIncomingIDPTokenSessionCreator_CreateSession(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+tok)
 		resolver := NewIdentityProviderResolverFromConfig(ctx, cfg, nil)
 		c := NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},
@@ -603,7 +603,7 @@ func TestIncomingIDPTokenSessionCreator_CreateSession(t *testing.T) {
 		require.NoError(t, err)
 		req.Header.Set("Authorization", "Bearer IDENTITY_TOKEN")
 		c := NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},
@@ -682,7 +682,7 @@ func TestVerifyJWTAndCreateSession(t *testing.T) {
 	}
 	newCreator := func() *incomingIDPTokenSessionCreator {
 		return NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},
@@ -750,7 +750,7 @@ func TestVerifyJWTAndCreateSession(t *testing.T) {
 		require.NoError(t, err)
 
 		c := NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, id string) (*databroker.Record, error) {
 				if id == sessionID {
 					return &databroker.Record{Id: id, Data: anyStale}, nil
@@ -805,7 +805,7 @@ func TestCreateSessionForJWT_RouteProviderScoping(t *testing.T) {
 			WithIdentityProviderResolver(resolver),
 		}, opts...)
 		return NewIncomingIDPTokenSessionCreator(
-			noop.NewTracerProvider(),
+			telemetry.NewNoopProvider(),
 			func(_ context.Context, _, _ string) (*databroker.Record, error) {
 				return nil, storage.ErrNotFound
 			},

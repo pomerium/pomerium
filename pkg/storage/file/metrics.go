@@ -3,14 +3,13 @@ package file
 import (
 	"context"
 
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
 	"github.com/pomerium/pomerium/internal/log"
 )
 
 func (backend *Backend) registerMetrics() (metric.Registration, error) {
-	m := otel.Meter("")
+	m := backend.telemetry.GetProvider().Meter("")
 
 	blockCacheSize, err := m.Int64ObservableGauge("storage.pebble.block_cache.size",
 		metric.WithDescription("The number of bytes inuse by the cache."),

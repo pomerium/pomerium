@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 	googlegrpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -22,9 +21,9 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
 const (
@@ -88,7 +87,7 @@ type UpstreamAuthHandler struct {
 	asMetadataDomainMatcher atomic.Pointer[DomainMatcher]
 	singleFlight            singleflight.Group
 
-	tracerProvider         oteltrace.TracerProvider
+	telemetryProvider      telemetry.Provider
 	outboundGRPCConnection grpc.CachedOutboundGRPClientConn
 	dataBrokerClient       atomic.Pointer[databroker.DataBrokerServiceClient]
 }
@@ -113,7 +112,7 @@ func NewUpstreamAuthHandler(
 ) (*UpstreamAuthHandler, error) {
 	h := &UpstreamAuthHandler{
 		httpClient:             httpClient,
-		tracerProvider:         trace.NewTracerProvider(ctx, "MCP-ExtProc"),
+		telemetryProvider:      telemetry.NewProvider(ctx, "MCP-ExtProc"),
 		outboundGRPCConnection: grpc.CachedOutboundGRPClientConn{Name: "mcp-extproc"},
 	}
 	for _, opt := range opts {
@@ -159,7 +158,7 @@ func (h *UpstreamAuthHandler) updateDataBrokerClient(ctx context.Context, cfg *c
 	cc, err := h.outboundGRPCConnection.Get(ctx, &grpc.OutboundOptions{
 		OutboundPort: cfg.OutboundPort,
 		SignedJWTKey: sharedKey,
-	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(h.tracerProvider))))
+	}, googlegrpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(h.telemetryProvider), otelgrpc.WithMeterProvider(h.telemetryProvider))))
 	if err != nil {
 		return fmt.Errorf("mcp_upstream_auth: databroker connection: %w", err)
 	}

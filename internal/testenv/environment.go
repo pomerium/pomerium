@@ -47,6 +47,7 @@ import (
 	"github.com/pomerium/pomerium/config/otelconfig"
 	databroker_service "github.com/pomerium/pomerium/databroker"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testenv/envutil"
 	"github.com/pomerium/pomerium/internal/testenv/values"
 	"github.com/pomerium/pomerium/internal/version"
@@ -259,13 +260,13 @@ type environment struct {
 	workspaceFolder string
 	silent          bool
 
-	ctx            context.Context
-	cancel         context.CancelCauseFunc
-	cleanupOnce    sync.Once
-	logWriter      *log.MultiWriter
-	tracerProvider oteltrace.TracerProvider
-	tracer         oteltrace.Tracer
-	rootSpan       oteltrace.Span
+	ctx               context.Context
+	cancel            context.CancelCauseFunc
+	cleanupOnce       sync.Once
+	logWriter         *log.MultiWriter
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
+	rootSpan          oteltrace.Span
 
 	mods         []WithCaller[Modifier]
 	tasks        []WithCaller[Task]
@@ -437,8 +438,8 @@ func New(t testing.TB, opts ...EnvironmentOption) Environment {
 	ctx := trace.Options{
 		DebugFlags: options.traceDebugFlags,
 	}.NewContext(logger.WithContext(context.Background()), options.traceClient)
-	tracerProvider := trace.NewTracerProvider(ctx, "Test Environment")
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
+	telemetryProvider := telemetry.NewProvider(ctx, "Test Environment")
+	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 	ctx, span := tracer.Start(ctx, t.Name(), oteltrace.WithNewRoot())
 	require.NoError(t, err)
 
@@ -484,7 +485,7 @@ func New(t testing.TB, opts ...EnvironmentOption) Environment {
 		silent:               silent,
 		ctx:                  ctx,
 		cancel:               cancel,
-		tracerProvider:       tracerProvider,
+		telemetryProvider:    telemetryProvider,
 		tracer:               tracer,
 		logWriter:            writer,
 		taskErrGroup:         taskErrGroup,
@@ -784,7 +785,7 @@ func (e *environment) Start() {
 				e.debugf("pomerium server shut down without error")
 			}
 		})
-		err := pom.Start(ctx, e.tracerProvider, e.src)
+		err := pom.Start(ctx, e.telemetryProvider, e.src)
 		startDone <- err
 		if err != nil {
 			e.t.Error(err)

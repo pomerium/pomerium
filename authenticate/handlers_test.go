@@ -17,8 +17,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	oteltrace "go.opentelemetry.io/otel/trace"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 	"golang.org/x/crypto/chacha20poly1305"
 	"golang.org/x/oauth2"
@@ -31,6 +29,7 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/sessions"
 	mstore "github.com/pomerium/pomerium/internal/sessions/mock"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configproto "github.com/pomerium/pomerium/pkg/grpc/config"
@@ -256,7 +255,7 @@ func TestAuthenticate_SignOut(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			defer ctrl.Finish()
 			a := testAuthenticate(t)
-			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 				return tt.provider, nil
 			}))
 			a.state.Store(&authenticateState{
@@ -305,7 +304,7 @@ func TestAuthenticate_SignOutDoesNotRequireSession(t *testing.T) {
 
 	sessionStore := &mstore.Store{LoadError: errors.New("no session")}
 	a := &Authenticate{
-		cfg: getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+		cfg: getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 			return identity.MockProvider{}, nil
 		})),
 	}
@@ -337,17 +336,17 @@ func TestAuthenticate_SignOutNoConfirmationForHosted(t *testing.T) {
 	f.verifySignatureErr = errors.New("no signature")
 
 	sessionStore := &mstore.Store{LoadError: errors.New("no session")}
-	tracerProvider := noop.NewTracerProvider()
-	tracer := tracerProvider.Tracer("test")
+	telemetryProvider := telemetry.NewNoopProvider()
+	tracer := telemetryProvider.Tracer("test")
 	mockIDP := identity.MockProvider{
 		SignOutError: errors.New("returning an error here to trigger a signed_out redirect"),
 	}
 	a := &Authenticate{
-		cfg: getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+		cfg: getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 			return &mockIDP, nil
 		})),
-		tracerProvider: tracerProvider,
-		tracer:         tracer,
+		telemetryProvider: telemetryProvider,
+		tracer:            tracer,
 	}
 	a.state.Store(&authenticateState{
 		sessionHandleReader: sessionStore,
@@ -421,7 +420,7 @@ func TestAuthenticate_OAuthCallback(t *testing.T) {
 			}
 			authURL, _ := url.Parse(tt.authenticateURL)
 			a := testAuthenticate(t)
-			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 				return tt.provider, nil
 			}))
 			csrf := newCSRFCookieValidation(cryptutil.NewKey(), "_csrf", http.SameSiteLaxMode)
@@ -489,7 +488,7 @@ func TestAuthenticate_OAuthCallback_CSRF(t *testing.T) {
 	require.NoError(t, err)
 	authURL, _ := url.Parse("https://authenticate.pomerium.io")
 	a := testAuthenticate(t)
-	a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+	a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 		return identity.MockProvider{AuthenticateResponse: oauth2.Token{}}, nil
 	}))
 	csrf := newCSRFCookieValidation(cryptutil.NewKey(), "_csrf", http.SameSiteLaxMode)
@@ -568,7 +567,7 @@ func TestAuthenticate_OAuthCallback_PKCERequiredMissing(t *testing.T) {
 	csrf := newCSRFCookieValidation(cryptutil.NewKey(), "_csrf", http.SameSiteLaxMode)
 
 	a := testAuthenticate(t)
-	a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+	a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 		return pkceProvider{AuthenticateResponse: oauth2.Token{}}, nil
 	}))
 	a.state.Store(&authenticateState{
@@ -665,7 +664,7 @@ func TestAuthenticate_SessionValidatorMiddleware(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := testAuthenticate(t)
-			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+			a.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ telemetry.Provider, _ *config.Options, _ string) (identity.Authenticator, error) {
 				return tt.provider, nil
 			}))
 			a.state.Store(&authenticateState{
