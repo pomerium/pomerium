@@ -210,8 +210,8 @@ function(mode, idp, authentication_flow, dns_suffix='') {
         },
         ports: [
           '80:80/tcp',
-          '443:443/tcp',
-          '443:443/udp',
+          '${POMERIUM_HTTPS_PORT:-443}:443/tcp',
+          '${POMERIUM_HTTPS_PORT:-443}:443/udp',
           '5443:5443/tcp',
           '9901:9901/tcp',
         ],
@@ -228,8 +228,8 @@ function(mode, idp, authentication_flow, dns_suffix='') {
         },
         ports: [
           '80:80/tcp',
-          '443:443/tcp',
-          '443:443/udp',
+          '${POMERIUM_HTTPS_PORT:-443}:443/tcp',
+          '${POMERIUM_HTTPS_PORT:-443}:443/udp',
           '9901:9901/tcp',
         ],
       }, ['authenticate.localhost.pomerium.io']),

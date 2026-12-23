@@ -1163,13 +1163,22 @@ func TestDeleteAllRecords(t *testing.T) {
 	waitForRequestCreated(t, client, 1)
 	waitForRequestCreated(t, client, 2)
 
+	// The records exist in the databroker, but the manager may not have synced all
+	// of them yet, and it can only cancel requests it has seen. Keep deleting until
+	// every request is canceled.
+	timeout := time.After(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
 	mgr.DeleteAllRecords(t.Context())
-	for i := range 3 {
+	for received := 0; received < 3; {
 		select {
 		case reply := <-replyC:
 			assert.False(t, reply.Approved)
-		case <-time.After(5 * time.Second):
-			t.Errorf("timed out waiting for request %d to be canceled", i)
+			received++
+		case <-ticker.C:
+			mgr.DeleteAllRecords(t.Context())
+		case <-timeout:
+			t.Fatalf("timed out waiting for requests to be canceled: got %d of 3", received)
 		}
 	}
 }

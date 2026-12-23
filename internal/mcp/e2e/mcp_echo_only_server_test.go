@@ -265,6 +265,9 @@ func (u *upstreamRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// record the request before the client can see the response, and again with
+	// the response size once it is known
+	u.record(r, bodySizes{Request: len(body)})
 	cw := &countingResponseWriter{ResponseWriter: w}
 	u.next.ServeHTTP(cw, r)
 	u.record(r, bodySizes{Request: len(body), Response: cw.n})
