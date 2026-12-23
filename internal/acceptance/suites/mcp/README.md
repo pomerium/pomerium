@@ -92,6 +92,7 @@ upstreams* project (ENG-3638 test plan).
 | `spec-dcr.spec.ts` | Dynamic Client Registration returns an opaque `client_id`; malformed metadata → 400 `invalid_client_metadata` | RFC 7591 |
 | `spec-security.spec.ts` | **PKCE cannot be bypassed with empty challenge/verifier** (hard-fail); auth codes single-use; loopback redirect port ignored | **ENG-3976**, ENG-3857 |
 | `spec-tools.spec.ts` | `tools/list`, structured (`outputSchema`) output, invalid-input → tool error (SEP-1303), tool-level policy denial (`mcp_tool`) | MCP 2025-11-25 tools |
+| `spec-token-host-binding.spec.ts` | an access token issued through one MCP server host is answered 401 on another, also after a refresh and when the code or refresh token is redeemed at the other host's token endpoint; it signs the user in only at its own host's authorization endpoint | MCP 2025-11-25 §Token Audience Binding |
 
 Quarantined (`test.fixme` / `test.skip`, documented in-file): `%2F` path preservation
 (Envoy normalizes before the route — ENG-4094), invalid-`Origin` 403 (the MCP *server's*

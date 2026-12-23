@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	TypeAuthorization = Type_TYPE_AUTHORIZATION
-	TypeRefresh       = Type_TYPE_REFRESH
-	TypeAccess        = Type_TYPE_ACCESS
+	TypeAuthorization   = Type_TYPE_AUTHORIZATION
+	TypeRefresh         = Type_TYPE_REFRESH
+	TypeAccess          = Type_TYPE_ACCESS
+	TypeCrossHostAccess = Type_TYPE_CROSS_HOST_ACCESS
 )
 
 // Seal mints a token of type typ referencing the databroker record id, valid
