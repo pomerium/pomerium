@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -151,12 +152,23 @@ func waitForContainerHealthy(ctx context.Context) error {
 			return err
 		}
 
+		clusterPrefix := ""
+		if cluster := strings.TrimSpace(os.Getenv("POMERIUM_INTEGRATION_CLUSTER")); cluster != "" {
+			clusterPrefix = "/" + cluster
+		}
+
 		pomIds := []string{}
 
 		for _, c := range cl.Items {
-			if strings.Contains(c.Image, "pomerium/pomerium") {
-				pomIds = append(pomIds, c.ID)
+			if !strings.Contains(c.Image, "pomerium/pomerium") {
+				continue
 			}
+			if clusterPrefix != "" && !slices.ContainsFunc(c.Names, func(name string) bool {
+				return strings.HasPrefix(name, clusterPrefix+"-") || strings.HasPrefix(name, clusterPrefix+"_")
+			}) {
+				continue
+			}
+			pomIds = append(pomIds, c.ID)
 		}
 
 		if len(pomIds) == 0 {
@@ -254,6 +266,15 @@ func setClusterInfo(ctx context.Context) {
 	IDP = "oidc"
 	ClusterType = "single"
 	AuthenticateFlow = "stateful"
+
+	if cluster := strings.TrimSpace(os.Getenv("POMERIUM_INTEGRATION_CLUSTER")); cluster != "" {
+		if deployment, flow, ok := strings.Cut(cluster, "-"); ok && deployment != "" && flow != "" {
+			ClusterType, AuthenticateFlow = deployment, flow
+			log.Info().Str("idp", IDP).Str("cluster-type", ClusterType).Str("authenticate-flow", AuthenticateFlow).Send()
+			return
+		}
+		log.Warn().Str("POMERIUM_INTEGRATION_CLUSTER", cluster).Msg("ignoring invalid POMERIUM_INTEGRATION_CLUSTER, falling back to container inspection")
+	}
 
 	cli, err := client.NewClientWithOpts(client.FromEnv, client.WithAPIVersionNegotiation())
 	if err != nil {

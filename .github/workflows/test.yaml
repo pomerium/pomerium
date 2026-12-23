@@ -69,6 +69,7 @@ jobs:
         env:
           GOTESTSUM_FORMAT: github-actions
           GOTESTSUM_JUNITFILE: junit.xml
+          POMERIUM_INTEGRATION_CLUSTER: ${{ matrix.deployment }}-${{ matrix.authenticate-flow }}
         run: |
           (cd ./integration/clusters/${{matrix.deployment}}-${{matrix.authenticate-flow}} && docker compose logs -f &)
           go tool gotestsum --packages="./integration/..." -- -tags integration -v
