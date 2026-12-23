@@ -50,4 +50,7 @@ message AuthorizationRequest {
   // user id this authorization request is associated with.
   // This is a Pomerium implementation specific field.
   string user_id = 9 [(buf.validate.field).required = true];
+
+  // host is the host the authorization endpoint was called on.
+  string host = 10;
 }
