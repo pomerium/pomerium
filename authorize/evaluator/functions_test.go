@@ -1,9 +1,18 @@
 package evaluator
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
+	"encoding/pem"
+	"math/big"
 	"regexp"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -401,6 +410,125 @@ func Test_isValidClientCertificate(t *testing.T) {
 		assert.NoError(t, err, "should not return an error")
 		assert.False(t, valid, "should return false")
 	})
+	// checkValid checks the result at the current (synctest) time.
+	checkValid := func(t *testing.T, ca string, certInfo ClientCertificateInfo, expected bool, msg string) {
+		t.Helper()
+		valid, err := isValidClientCertificate(ca, "", certInfo, noConstraints)
+		assert.NoError(t, err, "should not return an error")
+		assert.Equal(t, expected, valid, msg)
+	}
+
+	t.Run("expired client certificate", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			// The CA outlives the client certificate, so that only the client
+			// certificate's own expiry can cause it to become invalid.
+			now := time.Now()
+			root := newTestCert(t, nil, true, now, now.Add(24*time.Hour))
+			leaf := newTestCert(t, root, false, now, now.Add(time.Hour))
+			certInfo := ClientCertificateInfo{Presented: true, Leaf: leaf.pem}
+
+			checkValid(t, root.pem, certInfo, true, "should be valid before the certificate expires")
+
+			// NotAfter is inclusive, so the certificate is still valid at this instant.
+			time.Sleep(time.Hour)
+			checkValid(t, root.pem, certInfo, true, "should be valid until the certificate expires")
+
+			time.Sleep(time.Second)
+			checkValid(t, root.pem, certInfo, false, "should not be valid after the certificate expires")
+		})
+	})
+	t.Run("expired intermediate", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			root := newTestCert(t, nil, true, now, now.Add(24*time.Hour))
+			intermediate := newTestCert(t, root, true, now, now.Add(time.Hour))
+			leaf := newTestCert(t, intermediate, false, now, now.Add(12*time.Hour))
+			certInfo := ClientCertificateInfo{
+				Presented:     true,
+				Leaf:          leaf.pem,
+				Intermediates: intermediate.pem,
+			}
+
+			checkValid(t, root.pem, certInfo, true, "should be valid before the intermediate expires")
+
+			time.Sleep(time.Hour + time.Second)
+			checkValid(t, root.pem, certInfo, false, "should not be valid after the intermediate expires")
+		})
+	})
+	t.Run("expired root", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			root := newTestCert(t, nil, true, now, now.Add(time.Hour))
+			leaf := newTestCert(t, root, false, now, now.Add(12*time.Hour))
+			certInfo := ClientCertificateInfo{Presented: true, Leaf: leaf.pem}
+
+			checkValid(t, root.pem, certInfo, true, "should be valid before the root expires")
+
+			time.Sleep(time.Hour + time.Second)
+			checkValid(t, root.pem, certInfo, false, "should not be valid after the root expires")
+		})
+	})
+	t.Run("not yet valid client certificate", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			now := time.Now()
+			root := newTestCert(t, nil, true, now, now.Add(24*time.Hour))
+			leaf := newTestCert(t, root, false, now.Add(time.Hour), now.Add(12*time.Hour))
+			certInfo := ClientCertificateInfo{Presented: true, Leaf: leaf.pem}
+
+			checkValid(t, root.pem, certInfo, false, "should not be valid before NotBefore")
+
+			// The failure may be cached for a short time after NotBefore.
+			time.Sleep(time.Hour + invalidClientCertificateCacheTTL)
+			checkValid(t, root.pem, certInfo, true, "should become valid after NotBefore")
+		})
+	})
+}
+
+type testCert struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pem  string
+}
+
+// newTestCert generates a CA or client certificate. If issuer is nil the
+// certificate will be self-signed.
+func newTestCert(t *testing.T, issuer *testCert, isCA bool, notBefore, notAfter time.Time) *testCert {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	serialNumber, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber:          serialNumber,
+		Subject:               pkix.Name{CommonName: "test cert " + serialNumber.String()},
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+	}
+	if isCA {
+		template.KeyUsage = x509.KeyUsageCertSign
+	} else {
+		template.KeyUsage = x509.KeyUsageDigitalSignature
+		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+	}
+
+	parent, signingKey := template, key
+	if issuer != nil {
+		parent, signingKey = issuer.cert, issuer.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, key.Public(), signingKey)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	return &testCert{
+		cert: cert,
+		key:  key,
+		pem:  string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+	}
 }
 
 func TestClientCertConstraintsFromConfig(t *testing.T) {
