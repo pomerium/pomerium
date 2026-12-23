@@ -473,6 +473,7 @@ func (c *incomingIDPTokenSessionCreator) verifyJWTAndCreateSession(
 		return nil, fmt.Errorf("error retrieving existing user: %w", err)
 	}
 	c.fillUserFromIDPClaims(u, claims)
+	u.Id = userID
 	u.Claims = nil
 
 	err = c.putSessionAndUser(ctx, s, u)
