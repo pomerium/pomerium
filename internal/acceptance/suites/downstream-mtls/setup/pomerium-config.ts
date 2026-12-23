@@ -48,8 +48,6 @@ export interface PomeriumConfigOptions {
   /** Full routes override; defaults to a single route built from `route`. */
   routes?: unknown[];
   route?: RouteOptions;
-  /** Extra top-level settings merged last. */
-  extra?: Record<string, unknown>;
 }
 
 export function buildRoute(opts: RouteOptions = {}): Record<string, unknown> {
@@ -91,7 +89,6 @@ export function generateConfig(opts: PomeriumConfigOptions): string {
     config.downstream_mtls = opts.downstreamMtls ?? { ca_file: CONTAINER_CERTS.rootCA };
   }
   config.routes = opts.routes ?? [buildRoute(opts.route)];
-  Object.assign(config, opts.extra);
 
   mkdirSync(GEN_DIR, { recursive: true });
   const file = path.join(GEN_DIR, `${opts.name}.yaml`);

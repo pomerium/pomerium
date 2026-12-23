@@ -20,6 +20,23 @@ func TestAuthorization(t *testing.T) {
 	withBrowserAcceptHeader := flows.WithRequestHeader("Accept",
 		"text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
 
+	t.Run("public", func(t *testing.T) {
+		client := getClient(t, false)
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://httpdetails.localhost.pomerium.io", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		res, err := client.Do(req)
+		if !assert.NoError(t, err, "unexpected http error") {
+			return
+		}
+		defer res.Body.Close()
+
+		assert.Equal(t, http.StatusOK, res.StatusCode, "unexpected status code, headers=%v", res.Header)
+	})
+
 	accessType := []string{"direct", "api"}
 	for _, at := range accessType {
 		t.Run(at, func(t *testing.T) {
@@ -28,23 +45,6 @@ func TestAuthorization(t *testing.T) {
 			if at == "api" {
 				withAPI = flows.WithAPI()
 			}
-
-			t.Run("public", func(t *testing.T) {
-				client := getClient(t, false)
-
-				req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://httpdetails.localhost.pomerium.io", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-
-				res, err := client.Do(req)
-				if !assert.NoError(t, err, "unexpected http error") {
-					return
-				}
-				defer res.Body.Close()
-
-				assert.Equal(t, http.StatusOK, res.StatusCode, "unexpected status code, headers=%v", res.Header)
-			})
 
 			t.Run("domains", func(t *testing.T) {
 				t.Run("allowed", func(t *testing.T) {

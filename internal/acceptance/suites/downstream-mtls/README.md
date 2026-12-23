@@ -107,11 +107,11 @@ Most cases boot their own Pomerium configuration via `startPomerium` +
 | TC-CC-01..04 | `error-handling.spec.ts` | 495 + no IdP redirect for untrusted/absent certs; no mTLS mention when disabled; `client-certificate-required` vs `invalid-client-certificate` deny reasons (authorize logs) |
 | TC-CC-05..08 | `ca-config.spec.ts` | trust root via `ca_file` / `ca` / `DOWNSTREAM_MTLS_CA_FILE` / `DOWNSTREAM_MTLS_CA` |
 | TC-CC-09..11 | `crl.spec.ts` | revoked leaf rejected via `crl_file` / `crl` / both env vars; leaf-issuer-only CRL semantics (see deviation below) |
-| TC-CC-12..14 | `enforcement.spec.ts` | `policy_with_default_deny` (internal pages exempt), `policy` (+ explicit `invalid_client_certificate` deny rule), `reject_connection` (TLS-handshake rejection, all routes, no authorize logs) |
+| TC-CC-12..14 | `enforcement.spec.ts` | `policy_with_default_deny` (internal pages exempt), `policy` (+ explicit `invalid_client_certificate` deny rule), `reject_connection` (TLS `certificate_required` / `unknown_ca` alerts, all routes) |
 | TC-CC-15 | `san-matching.spec.ts` | `match_subject_alt_names` per SAN type (dns/email/ip_address/uri) + non-matching rejection |
 | TC-CC-16 | `verify-depth.spec.ts` | `max_verify_depth` ∈ {default(1), 2, 3, 0=unlimited} + env var |
 | TC-CC-17..18 | `cert-headers.spec.ts` | `$pomerium.client_cert_fingerprint`, `client_cert_san_dns`, `client_cert_san_email` request headers (the only supported variables), injected as `X-Pomerium-Claim-*` so the verify upstream echoes them in `/json` |
-| TC-CC-19..20 | `ppl-client-certificate.spec.ts` | PPL `client_certificate` by fingerprint list and fingerprint+`spki_hash`, with real Keycloak sign-in (unlisted trusted cert → 403, not 495) |
+| TC-CC-19..20 | `ppl-client-certificate.spec.ts` | PPL `client_certificate` by fingerprint list and fingerprint+`spki_hash` (a cert that matches only one of the two is denied), with real Keycloak sign-in (unlisted trusted cert → 403, not 495) |
 
 **Deviation from the manual plan (TC-CC-10):** the plan expected a CRL for any
 CA in the chain to require CRLs for all CAs. The implementation deliberately

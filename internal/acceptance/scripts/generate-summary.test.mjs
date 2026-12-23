@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -33,6 +33,20 @@ function playwrightResults(status, {
       }],
     }],
   };
+}
+
+/** Run the script on one results file and one feature map. */
+function runSummary(t, results, map, ...args) {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'pomerium-acceptance-summary-')));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+
+  const output = join(directory, 'summary.md');
+  writeFileSync(join(directory, 'results.json'), JSON.stringify(results));
+  writeFileSync(join(directory, 'feature-map.json'), JSON.stringify(map));
+  const { status } = spawnSync(process.execPath, [
+    summaryScript, '--results-dir', directory, '--feature-maps-dir', directory, '--output', output, ...args,
+  ]);
+  return { status, markdown: readFileSync(output, 'utf8') };
 }
 
 test('accepts passing results', () => {
@@ -101,48 +115,40 @@ test('keeps a completed flaky retry as a warning', () => {
 });
 
 test('writes an unavailable summary before exiting nonzero', (t) => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'pomerium-acceptance-summary-')));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { status, markdown } = runSummary(t, null, featureMap);
 
-  const resultsDirectory = join(directory, 'results');
-  const featureMapsDirectory = join(directory, 'feature-maps');
-  const output = join(directory, 'summary.md');
-  mkdirSync(resultsDirectory);
-  mkdirSync(featureMapsDirectory);
-  writeFileSync(join(resultsDirectory, 'results.json'), 'null');
-  writeFileSync(join(featureMapsDirectory, 'feature-map.json'), JSON.stringify(featureMap));
-
-  const result = spawnSync(process.execPath, [
-    summaryScript,
-    '--results-dir', resultsDirectory,
-    '--feature-maps-dir', featureMapsDirectory,
-    '--output', output,
-  ]);
-
-  assert.equal(result.status, 1);
-  assert.match(readFileSync(output, 'utf8'), /Acceptance Test Results Unavailable/);
+  assert.equal(status, 1);
+  assert.match(markdown, /Acceptance Test Results Unavailable/);
 });
 
 test('rejects a missing harness results file', (t) => {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), 'pomerium-acceptance-summary-')));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const { status, markdown } = runSummary(t, playwrightResults('expected'), featureMap, '--expected-results', '2');
 
-  const resultsDirectory = join(directory, 'results');
-  const featureMapsDirectory = join(directory, 'feature-maps');
-  const output = join(directory, 'summary.md');
-  mkdirSync(resultsDirectory);
-  mkdirSync(featureMapsDirectory);
-  writeFileSync(join(resultsDirectory, 'results.json'), JSON.stringify(playwrightResults('expected')));
-  writeFileSync(join(featureMapsDirectory, 'feature-map.json'), JSON.stringify(featureMap));
-
-  const result = spawnSync(process.execPath, [
-    summaryScript,
-    '--results-dir', resultsDirectory,
-    '--feature-maps-dir', featureMapsDirectory,
-    '--expected-results', '2',
-    '--output', output,
-  ]);
-
-  assert.equal(result.status, 1);
-  assert.match(readFileSync(output, 'utf8'), /Expected 2 Playwright results files, but found 1/);
+  assert.equal(status, 1);
+  assert.match(markdown, /Expected 2 Playwright results files, but found 1/);
 });
+
+for (const [name, sessionSuites] of [
+  ['absent', []],
+  ['entirely skipped', [{
+    file: 'authn/session.spec.ts',
+    specs: [{ title: 'signs out', tests: [{ status: 'skipped', results: [{ status: 'skipped', duration: 0 }] }] }],
+  }]],
+]) {
+  test(`a mapped spec that is ${name} reports no features and fails only a full run`, (t) => {
+    const files = { 'authn/login.spec.ts': ['OIDC login'], 'authn/session.spec.ts': ['Session end'] };
+    const map = { categories: { Authentication: { files } } };
+    const results = playwrightResults('expected');
+    results.suites.push(...sessionSuites);
+
+    const filtered = runSummary(t, results, map);
+    assert.equal(filtered.status, 0);
+    assert.match(filtered.markdown, /\| Authentication \| \d \| ✅ \| OIDC login \|/);
+    assert.doesNotMatch(filtered.markdown, /Session end/);
+
+    const full = runSummary(t, results, map, '--expected-results', '1');
+    assert.equal(full.status, 1);
+    assert.match(full.markdown, /Mapped Specs Not Executed\n\n- `authn\/session\.spec\.ts`/);
+    assert.match(full.markdown, /\| Authentication \| \d \| ❌ \| OIDC login \|/);
+  });
+}

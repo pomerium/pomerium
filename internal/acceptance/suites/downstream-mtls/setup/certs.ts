@@ -8,16 +8,14 @@
 // truth for the certificate material). The browser talks to Pomerium with
 // ignoreHTTPSErrors, so nothing on the host needs to trust the generated CA.
 
-import { execFileSync } from "node:child_process";
 import { X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import * as path from "node:path";
+import { runCertGenContainer } from "../../shared/stack.js";
 import { certPaths } from "../helpers/mtls.js";
 import { CERTS_DIR, MTLS_CERTS_DIR, SUITE_DIR } from "./constants.js";
 
 const ACCEPTANCE_DIR = path.resolve(SUITE_DIR, "..", "..");
-
-const CERTGEN_IMAGE = "alpine:3.21";
 
 export interface CertPaths {
   /** Directory mounted read-only into Pomerium at /certs. */
@@ -170,25 +168,12 @@ export function ensureCerts(): CertPaths {
   // one would defeat the regeneration we are about to trigger.
   rmSync(GEN_MARKER, { force: true });
 
-  try {
-    execFileSync(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "-v", `${path.join(SUITE_DIR, "scripts")}:/scripts:ro`,
-        "-v", `${path.join(ACCEPTANCE_DIR, "scripts")}:/parent-scripts:ro`,
-        "-v", `${CERTS_DIR}:/certs`,
-        CERTGEN_IMAGE,
-        "/bin/sh",
-        "/scripts/gen-certs.sh",
-      ],
-      { encoding: "utf8", stdio: process.env.MTLS_E2E_LOGS ? "inherit" : "pipe" },
-    );
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr ?? "";
-    throw new Error(`certificate generation container failed: ${(err as Error).message}\n${stderr}`);
-  }
+  runCertGenContainer({
+    scriptsDir: path.join(SUITE_DIR, "scripts"),
+    parentScriptsDir: path.join(ACCEPTANCE_DIR, "scripts"),
+    certsDir: CERTS_DIR,
+    logs: !!process.env.MTLS_E2E_LOGS,
+  });
 
   for (const f of [PATHS.certFile, PATHS.keyFile, certPaths("valid").certPath]) {
     if (!existsSync(f)) {

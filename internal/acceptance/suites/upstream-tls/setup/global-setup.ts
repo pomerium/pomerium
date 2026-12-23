@@ -14,7 +14,7 @@ export default async function globalSetup(_config: FullConfig): Promise<void> {
   console.log("\n=== Pomerium upstream TLS/mTLS e2e — booting stack (testcontainers) ===");
   mkdirSync(AUTH_DIR, { recursive: true });
   await startBaseStack();
-  await startPomerium({ configFile: mainConfigFile() });
+  await startPomerium(mainConfigFile());
   console.log(`  Authenticate:   ${AUTHENTICATE_URL}`);
   console.log(`  Keycloak realm: ${KEYCLOAK_REALM_URL}`);
   console.log("  Upstreams:      upstream (verify), upstream-tls, upstream-mtls, upstream-sni, upstream-reneg");

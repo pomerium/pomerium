@@ -102,11 +102,7 @@ export function buildRoute(spec: RouteSpec): Record<string, unknown> {
 }
 
 /** Write a config with the given routes into .gen/ and return its host path. */
-export function generateConfig(opts: {
-  name: string;
-  routes: RouteSpec[];
-  extra?: Record<string, unknown>;
-}): string {
+export function generateConfig(opts: { name: string; routes: RouteSpec[] }): string {
   const config: Record<string, unknown> = {
     address: ":8443",
     authenticate_service_url: AUTHENTICATE_URL,
@@ -124,7 +120,6 @@ export function generateConfig(opts: {
     jwt_claims_headers: { "X-Pomerium-Claim-Email": "email" },
     routes: opts.routes.map(buildRoute),
   };
-  Object.assign(config, opts.extra);
 
   mkdirSync(GEN_DIR, { recursive: true });
   const file = path.join(GEN_DIR, `${opts.name}.yaml`);

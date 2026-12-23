@@ -4,7 +4,6 @@
  */
 
 import { test, expect } from "@playwright/test";
-import { setTimeout as sleep } from "node:timers/promises";
 import {
   expectDenied495,
   expectLoginRedirect,
@@ -36,7 +35,9 @@ test.describe("Group D: enforcement modes", () => {
         const healthz = await ctx.get(`${MTLS_URL}/healthz`);
         expect(healthz.status()).toBe(200);
         const internal = await getNoRedirect(ctx, `${MTLS_URL}/.pomerium/`);
-        expect(internal.status()).not.toBe(495);
+        expect(internal.status()).toBe(200);
+        // An internal page that needs a session redirects into the login flow.
+        await expectLoginRedirect(ctx, `${MTLS_URL}/.pomerium/user`);
       });
     } finally {
       await pomerium.stop();
@@ -81,7 +82,7 @@ test.describe("Group D: enforcement modes", () => {
     }
   });
 
-  test("TC-CC-14: reject_connection - TLS handshake rejected, all routes, no authorize logs", async () => {
+  test("TC-CC-14: reject_connection - TLS handshake rejected, all routes", async () => {
     const pomerium = await startPomerium({
       configFile: generateConfig({
         name: "enforcement-reject",
@@ -94,28 +95,20 @@ test.describe("Group D: enforcement modes", () => {
       wait: "client-cert-tls",
     });
     try {
-      // Let the readiness probe's own log entries drain before capturing.
-      await sleep(1_000);
-      pomerium.clearLogs();
+      // The server ends the connection with a TLS alert before any request, so
+      // every route is covered, including the ones TC-CC-12 proved exempt (a
+      // browser would show ERR_BAD_SSL_CLIENT_AUTH_CERT).
+      // No certificate: alert 116, certificate_required.
+      const noCert = await rawTLSProbe({ servername: MTLS_HOSTNAME, sendRequest: false });
+      expect(noCert.error).toMatch(/SSL alert number 116\b/);
 
-      // No certificate: the connection is rejected at the TLS layer - there
-      // is no HTTP response at all (a browser would show
-      // ERR_BAD_SSL_CLIENT_AUTH_CERT). This applies to internal routes too
-      // (the probe requests /healthz, which TC-CC-12 proved is exempt in the
-      // default mode).
-      const noCert = await rawTLSProbe({ servername: MTLS_HOSTNAME });
-      expect(noCert.ok, `expected TLS-level rejection, got: ${noCert.statusLine}`).toBe(false);
-
-      // Untrusted certificate: same TLS-level rejection.
-      const wrongCA = await rawTLSProbe({ servername: MTLS_HOSTNAME, ...certPaths("wrong-ca") });
-      expect(wrongCA.ok, `expected TLS-level rejection, got: ${wrongCA.statusLine}`).toBe(false);
-
-      // The rejected connections never reach the authorize service: no
-      // access/authorize log entries are produced for them.
-      await sleep(2_000);
-      const logs = pomerium.logs().join("\n");
-      expect(logs).not.toMatch(/client-certificate-required|invalid-client-certificate/);
-      expect(logs).not.toMatch(/"path":/);
+      // Untrusted certificate: alert 48, unknown_ca.
+      const wrongCA = await rawTLSProbe({
+        servername: MTLS_HOSTNAME,
+        ...certPaths("wrong-ca"),
+        sendRequest: false,
+      });
+      expect(wrongCA.error).toMatch(/SSL alert number 48\b/);
 
       // A trusted certificate completes the handshake and gets a response.
       const valid = await rawTLSProbe({ servername: MTLS_HOSTNAME, ...certPaths("valid") });
