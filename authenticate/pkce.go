@@ -23,9 +23,8 @@ import (
 )
 
 const (
-	pkceCookieSuffix   = "_pkce"
-	pkceCookieTTL      = 5 * time.Minute // Must cover auth code flow + browser clock skew.
-	pkceCookieKeyBytes = 16              // 128-bit truncated HMAC for compact cookie names.
+	pkceCookieSuffix = "_pkce"
+	pkceCookieTTL    = 5 * time.Minute // Must cover auth code flow + browser clock skew.
 )
 
 // errPKCEVerifierExpired is returned when the PKCE cookie is missing or TTL-expired.
