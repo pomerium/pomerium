@@ -55,8 +55,6 @@ type SSHEvaluator interface {
 	// Evaluates whether a user can connect to this route
 	EvaluateSSH(ctx context.Context, streamID uint64, req AuthRequest, initialAuthComplete bool) (*evaluator.Result, error)
 
-	EvaluateWithoutSession(ctx context.Context, streamID uint64, req AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)
-
 	// Evaluates whether a user can attach an upstream tunnel to this route
 	EvaluateUpstreamTunnel(ctx context.Context, req AuthRequest, route *config.Policy) (*evaluator.Result, error)
 }
@@ -192,55 +190,46 @@ func (a *Auth) handlePublicKeyMethodRequest(
 		Logger()
 
 	// First, try authenticating with the public key only, to see if it is allowed
-	partialRes, err := a.evaluator.EvaluateWithoutSession(ctx, streamInfo.StreamID, AuthRequest{
+	partialRes, err := a.evaluator.EvaluateSSH(ctx, streamInfo.StreamID, AuthRequest{
 		Username:        user.Username(),
 		Hostname:        user.Hostname(),
 		PublicKey:       string(req.PublicKey),
 		SourceAddress:   streamInfo.SourceAddress,
 		LogOnlyIfDenied: true,
-	})
+	}, streamInfo.InitialAuthComplete)
 	if err != nil {
 		return AuthMethodResponse{}, err
 	}
 
-	switch partialRes.Type {
-	case evaluator.Indeterminate:
-		// continue
-	case evaluator.RequestAllowedWithoutSession:
-		if len(partialRes.Reasons) != 1 || !partialRes.Reasons.Has(criteria.ReasonPomeriumRoute) {
-			// If the policy is missing any criteria that require a session, then it is
-			// misconfigured. Log an error and deny the request since there is no way to
+	partialResValue := (partialRes.Allow.Value && !partialRes.Deny.Value)
+	if t, reasons := partialRes.TautologyWithRespectTo(criteria.ReasonUserUnauthenticated); t {
+		if partialResValue {
+			if len(reasons) != 1 || !reasons.Has(criteria.ReasonPomeriumRoute) {
+				// If the policy is missing any criteria that require a session, then it is
+				// misconfigured. Log an error and deny the request since there is no way to
+				// continue
+				lg.Error().Msg("warning: denying access to ssh route which is missing session criteria in its policy")
+				return AuthMethodResponse{}, nil
+			}
 			// continue
-			lg.Error().Msg("warning: denying access to ssh route which is missing session criteria in its policy")
+		} else {
+			if reasons.Has(criteria.ReasonRouteNotFound) {
+				lg.Info().Msg("denying access to nonexistent ssh route")
+				return AuthMethodResponse{}, nil
+			}
+			if reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) ||
+				reasons.Has(criteria.ReasonSSHPublickeyOK) {
+				// If the public key itself is not allowed, let the client try a different
+				// public key
+				return AuthMethodResponse{
+					AllowMethod:            false,
+					NextRequiredAuthMethod: MethodPublicKey,
+				}, nil
+			}
+			lg.Debug().Strs("reasons", reasons.Strings()).Msg("denying access to ssh route")
 			return AuthMethodResponse{}, nil
 		}
-		// continue
-	case evaluator.RequestDeniedWithOrWithoutSession:
-		if partialRes.Reasons.Has(criteria.ReasonRouteNotFound) {
-			lg.Info().Msg("denying access to nonexistent ssh route")
-			return AuthMethodResponse{}, nil
-		}
-		if partialRes.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) ||
-			partialRes.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
-			// If the public key itself is not allowed, let the client try a different
-			// public key
-			return AuthMethodResponse{
-				AllowMethod:            false,
-				NextRequiredAuthMethod: MethodPublicKey,
-			}, nil
-		}
-		lg.Debug().Strs("reasons", partialRes.Reasons.Strings()).Msg("denying access to ssh route")
-		return AuthMethodResponse{}, nil
-	default:
-		panic(fmt.Sprintf("unexpected evaluator.ResultType: %#v", partialRes.Type))
 	}
-
-	// if len(partialRes.Allow.Reasons) > 0 || len(partialRes.Deny.Reasons) > 0 {
-	// 	if !twoPersonAuthRequired(partialRes) {
-	// 		return AuthMethodResponse{}, nil
-	// 	}
-	// 	// two-person auth is the only remaining deny reason
-	// }
 
 	// The public key is acceptable
 	pendingAuthContextUpdates.PublicKey = req.PublicKey
@@ -296,59 +285,6 @@ func (a *Auth) handlePublicKeyMethodRequest(
 		UserID:           sessionBinding.UserId,
 	}, res, pendingAuthContextUpdates)
 }
-
-func resultPublicKeyRetriable(res *evaluator.Result) bool {
-	if !res.Allow.Value {
-		if res.Allow.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) {
-			return true
-		}
-		if res.Allow.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
-			return true
-		}
-	}
-	if res.Deny.Value {
-		if res.Deny.Reasons.Has(criteria.ReasonSSHPublickeyUnauthorized) {
-			return true
-		}
-		if res.Deny.Reasons.Has(criteria.ReasonSSHPublickeyOK) {
-			return true
-		}
-	}
-	return false
-}
-
-// func resultNonRetriable(res *evaluator.Result) bool {
-// 	if !res.Allow.Value {
-// 		if res.Allow.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-// 			return true
-// 		}
-// 		if res.Allow.Reasons.Has(criteria.ReasonSourceIPOK) {
-// 			return true
-// 		}
-// 		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-// 			return true
-// 		}
-// 		if res.Allow.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-// 			return true
-// 		}
-// 	}
-// 	if res.Deny.Value {
-// 		if res.Deny.Reasons.Has(criteria.ReasonSourceIPUnauthorized) {
-// 			return true
-// 		}
-// 		if res.Deny.Reasons.Has(criteria.ReasonSourceIPOK) {
-// 			return true
-// 		}
-// 		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameUnauthorized) {
-// 			return true
-// 		}
-// 		if res.Deny.Reasons.Has(criteria.ReasonSSHUsernameOK) {
-// 			return true
-// 		}
-// 	}
-
-// 	return false
-// }
 
 func (a *Auth) HandleKeyboardInteractiveMethodRequest(
 	ctx context.Context,
@@ -512,72 +448,16 @@ func processSessionEvaluateResult(
 }
 
 func twoPersonAuthRequired(result *evaluator.Result) bool {
-	// if !result.Allow.Reasons.Has(criteria.ReasonSSHAccessRequestRequired) &&
-	// 	!result.Deny.Reasons.Has(criteria.ReasonSSHAccessRequestRequired) {
-	// 	return false
-	// }
-
+	if result.Allow.Value && !result.Deny.Value {
+		return false
+	}
 	// Note that the same "ssh-access-request-required" reason is checked in both
 	// allow and deny reasons, contrary to the way ssh_publickey and source_ip
 	// reasons are handled. This criteria only makes sense when used with
 	// allow+and/or or deny+not/nor, which will have the same failure reason.
 
-	hasUnrelatedDeny := false
-	required := false
-	for _, res := range result.RawPolicyOutput {
-		allowed := res.Allow.Value
-		denied := res.Deny.Value
-		isRemainingAllowReason := len(res.Allow.Reasons) == 1 &&
-			res.Allow.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
-		isRemainingDenyReason := len(res.Deny.Reasons) == 1 &&
-			res.Deny.Reasons.Has(criteria.ReasonSSHAccessRequestRequired)
-
-		// there are 9 possibilities here:
-		// 1. allowed && !denied (false)
-		// 2. allowed && denied && isRemainingDenyReason (true)
-		// 3. allowed && denied && !isRemainingDenyReason (false)
-		// 4. !allowed && !denied && isRemainingAllowReason (true)
-		// 5. !allowed && !denied && !isRemainingAllowReason (false)
-		// 6. !allowed && denied && isRemainingAllowReason && isRemainingDenyReason (true)
-		// 7. !allowed && denied && isRemainingAllowReason && !isRemainingDenyReason (false)
-		// 8. !allowed && denied && !isRemainingAllowReason && isRemainingDenyReason (false)
-		// 9. !allowed && denied && !isRemainingAllowReason && !isRemainingDenyReason (false)
-
-		switch {
-		case allowed && !denied:
-		case allowed && denied && isRemainingDenyReason:
-			// The request was otherwise allowed, and has ssh_access_request_approved
-			// in the deny block
-			required = true
-		case allowed && denied && !isRemainingDenyReason:
-			hasUnrelatedDeny = true
-		case !allowed && !denied && isRemainingAllowReason:
-			// The request was not denied, and has ssh_access_request_approved in the
-			// allow block
-			required = true
-		case !allowed && !denied && !isRemainingAllowReason:
-		case !allowed && denied && isRemainingAllowReason && isRemainingDenyReason:
-			// This handles the unusual case of redundant criteria, as in:
-			//
-			//  allow:
-			//    and:
-			//      - ssh_access_request_approved: {}
-			//  deny:
-			//    not:
-			//      - ssh_access_request_approved: {}
-			required = true
-		case !allowed && denied && isRemainingAllowReason && !isRemainingDenyReason:
-			hasUnrelatedDeny = true
-		case !allowed && denied && !isRemainingAllowReason && isRemainingDenyReason:
-			required = true
-		case !allowed && denied && !isRemainingAllowReason && !isRemainingDenyReason:
-			hasUnrelatedDeny = true
-		default:
-			panic("unreachable")
-		}
-	}
-
-	return required && !hasUnrelatedDeny
+	return (result.Allow.Value || result.Allow.Contingent(true, criteria.ReasonSSHAccessRequestRequired)) &&
+		(!result.Deny.Value || result.Deny.Contingent(false, criteria.ReasonSSHAccessRequestRequired))
 }
 
 func (a *Auth) handleTwoPersonApproval(

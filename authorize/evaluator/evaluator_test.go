@@ -739,7 +739,7 @@ func TestEvaluator_EvaluateInternal(t *testing.T) {
 				Reasons:        criteria.NewReasons(criteria.ReasonPomeriumRoute),
 				AdditionalData: map[string]any{},
 			}, result.Allow)
-			assert.Equal(t, RuleResult{}, result.Deny)
+			assert.Equal(t, NewRuleResult(false), result.Deny)
 		})
 	}
 
@@ -764,7 +764,7 @@ func TestEvaluator_EvaluateInternal(t *testing.T) {
 				Reasons:        criteria.NewReasons(criteria.ReasonUserUnauthenticated),
 				AdditionalData: map[string]any{},
 			}, result.Allow)
-			assert.Equal(t, RuleResult{}, result.Deny)
+			assert.Equal(t, NewRuleResult(false), result.Deny)
 
 			// Simulate a logged-in user by setting a non-empty session ID.
 			req.Session.ID = "123456"
@@ -775,7 +775,7 @@ func TestEvaluator_EvaluateInternal(t *testing.T) {
 				Reasons:        criteria.NewReasons(criteria.ReasonPomeriumRoute),
 				AdditionalData: map[string]any{},
 			}, result.Allow)
-			assert.Equal(t, RuleResult{}, result.Deny)
+			assert.Equal(t, NewRuleResult(false), result.Deny)
 		})
 	}
 }

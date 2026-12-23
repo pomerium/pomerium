@@ -49,8 +49,6 @@ func (g *Generator) GetCriterion(name string) (Criterion, bool) {
 // Generate generates the rego module from a policy.
 func (g *Generator) Generate(policy *parser.Policy) (*ast.Module, error) {
 	rs := ast.NewRuleSet()
-	rs.Add(rules.MustParse(`default allow := [false, set()]`))
-	rs.Add(rules.MustParse(`default deny := [false, set()]`))
 	rs.Add(rules.InvertCriterionResult())
 	rs.Add(rules.NormalizeCriterionResult())
 	rs.Add(rules.ObjectUnion())
@@ -58,7 +56,6 @@ func (g *Generator) Generate(policy *parser.Policy) (*ast.Module, error) {
 	rs.Add(rules.MergeWithOr())
 
 	for _, action := range []parser.Action{parser.ActionAllow, parser.ActionDeny} {
-		var terms []*ast.Term
 		for _, policyRule := range policy.Rules {
 			if policyRule.Action != action {
 				continue
@@ -69,38 +66,47 @@ func (g *Generator) Generate(policy *parser.Policy) (*ast.Module, error) {
 				if err != nil {
 					return nil, err
 				}
-				terms = append(terms, ast.VarTerm(string(subRule.Head.Name)))
+				head := ast.NewHead(ast.Var(action), ast.VarTerm(string(subRule.Head.Name)))
+				rs.Add(&ast.Rule{
+					Head: head,
+					Body: ast.NewBody(ast.NewExpr(ast.BooleanTerm(true))),
+				})
 			}
 			if len(policyRule.Or) > 0 {
 				subRule, err := g.generateOrRule(&rs, policyRule.Or)
 				if err != nil {
 					return nil, err
 				}
-				terms = append(terms, ast.VarTerm(string(subRule.Head.Name)))
+				head := ast.NewHead(ast.Var(action), ast.VarTerm(string(subRule.Head.Name)))
+				rs.Add(&ast.Rule{
+					Head: head,
+					Body: ast.NewBody(ast.NewExpr(ast.BooleanTerm(true))),
+				})
 			}
 			if len(policyRule.Not) > 0 {
 				subRule, err := g.generateNotRule(&rs, policyRule.Not)
 				if err != nil {
 					return nil, err
 				}
-				terms = append(terms, ast.VarTerm(string(subRule.Head.Name)))
+
+				head := ast.NewHead(ast.Var(action), ast.VarTerm(string(subRule.Head.Name)))
+				rs.Add(&ast.Rule{
+					Head: head,
+					Body: ast.NewBody(ast.NewExpr(ast.BooleanTerm(true))),
+				})
 			}
 			if len(policyRule.Nor) > 0 {
 				subRule, err := g.generateNorRule(&rs, policyRule.Nor)
 				if err != nil {
 					return nil, err
 				}
-				terms = append(terms, ast.VarTerm(string(subRule.Head.Name)))
+
+				head := ast.NewHead(ast.Var(action), ast.VarTerm(string(subRule.Head.Name)))
+				rs.Add(&ast.Rule{
+					Head: head,
+					Body: ast.NewBody(ast.NewExpr(ast.BooleanTerm(true))),
+				})
 			}
-		}
-		if len(terms) > 0 {
-			rule := &ast.Rule{
-				Head: NewHead(ast.Var(action), ast.VarTerm("v")),
-				Body: append(ast.Body{
-					ast.Assign.Expr(ast.VarTerm("results"), ast.ArrayTerm(terms...)),
-				}, orBody...),
-			}
-			rs.Add(rule)
 		}
 	}
 

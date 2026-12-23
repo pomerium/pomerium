@@ -9,23 +9,26 @@ import (
 )
 
 var (
+	andTerm = ast.MustParseTerm(`[value, reasons, additional_data, "and", components]`)
+	orTerm  = ast.MustParseTerm(`[value, reasons, additional_data, "or", components]`)
+
 	andBody = ast.Body{
-		ast.MustParseExpr(`normalized := [normalize_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`v := merge_with_and(normalized)`),
+		ast.MustParseExpr(`components := [normalize_criterion_result(x)|x:=results[i]]`),
+		ast.MustParseExpr(`[value, reasons, additional_data] := merge_with_and(components)`),
 	}
 	notBody = ast.Body{
 		ast.MustParseExpr(`normalized := [normalize_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`inverted := [invert_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`v := merge_with_and(inverted)`),
+		ast.MustParseExpr(`components := [invert_criterion_result(x)|x:=results[i]]`),
+		ast.MustParseExpr(`[value, reasons, additional_data] := merge_with_and(components)`),
 	}
 	orBody = ast.Body{
-		ast.MustParseExpr(`normalized := [normalize_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`v := merge_with_or(normalized)`),
+		ast.MustParseExpr(`components := [normalize_criterion_result(x)|x:=results[i]]`),
+		ast.MustParseExpr(`[value, reasons, additional_data] := merge_with_or(components)`),
 	}
 	norBody = ast.Body{
 		ast.MustParseExpr(`normalized := [normalize_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`inverted := [invert_criterion_result(x)|x:=results[i]]`),
-		ast.MustParseExpr(`v := merge_with_or(inverted)`),
+		ast.MustParseExpr(`components := [invert_criterion_result(x)|x:=results[i]]`),
+		ast.MustParseExpr(`[value, reasons, additional_data] := merge_with_or(components)`),
 	}
 )
 
@@ -41,7 +44,7 @@ func (g *Generator) generateAndRule(dst *ast.RuleSet, policyCriteria []parser.Cr
 		return nil, err
 	}
 
-	rule.Head.Value = ast.VarTerm("v")
+	rule.Head.Value = andTerm
 	rule.Body = append(ast.Body{
 		ast.Assign.Expr(ast.VarTerm("results"), ast.ArrayTerm(terms...)),
 	}, andBody...)
@@ -65,7 +68,7 @@ func (g *Generator) generateNotRule(dst *ast.RuleSet, policyCriteria []parser.Cr
 		return nil, err
 	}
 
-	rule.Head.Value = ast.VarTerm("v")
+	rule.Head.Value = andTerm
 	rule.Body = append(ast.Body{
 		ast.Assign.Expr(ast.VarTerm("results"), ast.ArrayTerm(terms...)),
 	}, notBody...)
@@ -87,7 +90,7 @@ func (g *Generator) generateOrRule(dst *ast.RuleSet, policyCriteria []parser.Cri
 		return nil, err
 	}
 
-	rule.Head.Value = ast.VarTerm("v")
+	rule.Head.Value = orTerm
 	rule.Body = append(ast.Body{
 		ast.Assign.Expr(ast.VarTerm("results"), ast.ArrayTerm(terms...)),
 	}, orBody...)
@@ -111,7 +114,7 @@ func (g *Generator) generateNorRule(dst *ast.RuleSet, policyCriteria []parser.Cr
 		return nil, err
 	}
 
-	rule.Head.Value = ast.VarTerm("v")
+	rule.Head.Value = orTerm
 	rule.Body = append(ast.Body{
 		ast.Assign.Expr(ast.VarTerm("results"), ast.ArrayTerm(terms...)),
 	}, norBody...)

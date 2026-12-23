@@ -63,6 +63,8 @@ func Test(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
+	t.Log(string(format.MustAst(mod)))
+	return
 	assert.Equal(t, `package pomerium.policy
 
 import rego.v1

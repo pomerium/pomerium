@@ -5,8 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/pem"
-	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -171,12 +171,90 @@ type Result struct {
 	HeadersToRemove     []string
 	DynamicMetadata     map[string]*structpb.Value
 	Traces              []contextutil.PolicyEvaluationTrace
-	RawPolicyOutput     PolicyResponses
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
 
 func (r *Result) HasReason(reason criteria.Reason) bool {
 	return r.Allow.Reasons.Has(reason) || r.Deny.Reasons.Has(reason)
+}
+
+// Returns true if the value of (pr.Allow.Value && !pr.Deny.Value) would remain
+// the same regardless of the presence or absence of the given reason, along
+// with the other reasons which cause the given reason to be ineffectual.
+// Otherwise, returns false.
+func (r *Result) TautologyWithRespectTo(reason criteria.Reason) (bool, criteria.Reasons) {
+	allowWhyTrue := criteria.Reasons{}
+	hasAllowTrue := false
+	hasAllowIndeterminate := false
+	hasAllowFalse := false
+	allowWhyFalse := criteria.Reasons{}
+
+	for _, allow := range r.Allow.MergedComponents {
+		if allow.Value {
+			// Note: if the reason is present in the "positive" reason list, we must
+			// also check if the result is positive because of that reason.
+			if allow.Reasons.Has(reason) && allow.Contingent(false, reason) {
+				hasAllowIndeterminate = true
+			} else {
+				hasAllowTrue = true
+				maps.Copy(allowWhyTrue, allow.Reasons)
+			}
+		} else {
+			if allow.Contingent(true, reason) {
+				hasAllowIndeterminate = true
+			} else {
+				hasAllowFalse = true
+				for ar := range allow.Reasons {
+					if ar == reason {
+						continue
+					}
+					allowWhyFalse.Add(ar)
+				}
+			}
+		}
+	}
+
+	hasDenyTrue := false
+	denyWhyTrue := criteria.Reasons{}
+	hasDenyIndeterminate := false
+
+	for _, deny := range r.Deny.MergedComponents {
+		if deny.Contingent(false, reason) {
+			hasDenyIndeterminate = true
+		} else if deny.Value {
+			hasDenyTrue = true
+			for dr := range deny.Reasons {
+				if dr == reason {
+					continue
+				}
+				denyWhyTrue.Add(dr)
+			}
+		} else if deny.Reasons.Has(reason) && deny.Contingent(true, reason) {
+			hasDenyIndeterminate = true
+		}
+	}
+
+	if hasDenyTrue {
+		return true, denyWhyTrue
+	}
+	if hasDenyIndeterminate {
+		if !hasAllowTrue && !hasAllowIndeterminate && hasAllowFalse {
+			return true, allowWhyFalse
+		}
+		return false, nil
+	}
+	// request was not denied, now check if it is allowed
+
+	if hasAllowTrue {
+		return true, allowWhyTrue
+	}
+	if hasAllowIndeterminate {
+		return false, nil
+	}
+	if hasAllowFalse {
+		return true, allowWhyFalse
+	}
+	panic("unreachable")
 }
 
 // An Evaluator evaluates policies.
@@ -359,34 +437,33 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 		HeadersToRemove:     headersOutput.HeadersToRemove,
 		DynamicMetadata:     headersOutput.DynamicMetadata,
 		Traces:              merged.Traces,
-		RawPolicyOutput:     policyOutput,
 		AdditionalLogFields: headersOutput.AdditionalLogFields,
 	}
 	return res, nil
 }
 
-func (e *Evaluator) EvaluateWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
-	ctx, span := trace.Continue(ctx, "authorize.Evaluator.EvaluateWithoutSession")
-	defer span.End()
+// func (e *Evaluator) EvaluateWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
+// 	ctx, span := trace.Continue(ctx, "authorize.Evaluator.EvaluateWithoutSession")
+// 	defer span.End()
 
-	if req.IsInternal {
-		var policyOutput EvaluateWithoutSessionResponse
-		out, err := e.evaluateInternal(ctx, &Request{RequestWithoutSession: *req})
-		if err != nil {
-			return policyOutput, err
-		}
-		if out.Allow.Value {
-			policyOutput.Type = RequestAllowedWithoutSession
-			policyOutput.Reasons = out.Allow.Reasons
-		} else if len(out.Allow.Reasons) == 1 && out.Allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
-			policyOutput.Type = Indeterminate
-		} else {
-			return policyOutput, errors.New("unimplemented")
-		}
-		return policyOutput, nil
-	}
-	return e.evaluatePolicyWithoutSession(ctx, req)
-}
+// 	if req.IsInternal {
+// 		var policyOutput EvaluateWithoutSessionResponse
+// 		out, err := e.evaluateInternal(ctx, &Request{RequestWithoutSession: *req})
+// 		if err != nil {
+// 			return policyOutput, err
+// 		}
+// 		if out.Allow.Value {
+// 			policyOutput.Type = RequestAllowedWithoutSession
+// 			policyOutput.Reasons = out.Allow.Reasons
+// 		} else if len(out.Allow.Reasons) == 1 && out.Allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
+// 			policyOutput.Type = Indeterminate
+// 		} else {
+// 			return policyOutput, errors.New("unimplemented")
+// 		}
+// 		return policyOutput, nil
+// 	}
+// 	return e.evaluatePolicyWithoutSession(ctx, req)
+// }
 
 // Internal endpoints that require a logged-in user.
 var internalPathsNeedingLogin = set.From([]string{
@@ -459,46 +536,46 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (PolicyRes
 	})
 }
 
-func (e *Evaluator) evaluatePolicyWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
-	if req.Policy == nil {
-		return EvaluateWithoutSessionResponse{
-			Type:    RequestDeniedWithOrWithoutSession,
-			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
-		}, nil
-	}
+// func (e *Evaluator) evaluatePolicyWithoutSession(ctx context.Context, req *RequestWithoutSession) (EvaluateWithoutSessionResponse, error) {
+// 	if req.Policy == nil {
+// 		return EvaluateWithoutSessionResponse{
+// 			Type:    RequestDeniedWithOrWithoutSession,
+// 			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
+// 		}, nil
+// 	}
 
-	id, err := req.Policy.RouteID()
-	if err != nil {
-		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error computing policy route id: %w", err)
-	}
+// 	id, err := req.Policy.RouteID()
+// 	if err != nil {
+// 		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error computing policy route id: %w", err)
+// 	}
 
-	policyEvaluator, ok := e.policyEvaluators[id]
-	if !ok {
-		return EvaluateWithoutSessionResponse{
-			Type:    RequestDeniedWithOrWithoutSession,
-			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
-		}, nil
-	}
+// 	policyEvaluator, ok := e.policyEvaluators[id]
+// 	if !ok {
+// 		return EvaluateWithoutSessionResponse{
+// 			Type:    RequestDeniedWithOrWithoutSession,
+// 			Reasons: criteria.NewReasons(criteria.ReasonRouteNotFound),
+// 		}, nil
+// 	}
 
-	clientCA, err := e.getClientCA(req.Policy)
-	if err != nil {
-		return EvaluateWithoutSessionResponse{}, err
-	}
+// 	clientCA, err := e.getClientCA(req.Policy)
+// 	if err != nil {
+// 		return EvaluateWithoutSessionResponse{}, err
+// 	}
 
-	isValidClientCertificate, err := isValidClientCertificate(
-		clientCA, string(e.clientCRL), req.HTTP.ClientCertificate, e.clientCertConstraints,
-	)
-	if err != nil {
-		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error validating client certificate: %w", err)
-	}
+// 	isValidClientCertificate, err := isValidClientCertificate(
+// 		clientCA, string(e.clientCRL), req.HTTP.ClientCertificate, e.clientCertConstraints,
+// 	)
+// 	if err != nil {
+// 		return EvaluateWithoutSessionResponse{}, fmt.Errorf("authorize: error validating client certificate: %w", err)
+// 	}
 
-	return policyEvaluator.EvaluateWithoutSession(ctx, &PolicyRequestNonSessionParams{
-		HTTP:                     req.HTTP,
-		SSH:                      req.SSH,
-		MCP:                      req.MCP,
-		IsValidClientCertificate: isValidClientCertificate,
-	})
-}
+// 	return policyEvaluator.EvaluateWithoutSession(ctx, &PolicyRequestNonSessionParams{
+// 		HTTP:                     req.HTTP,
+// 		SSH:                      req.SSH,
+// 		MCP:                      req.MCP,
+// 		IsValidClientCertificate: isValidClientCertificate,
+// 	})
+// }
 
 func (e *Evaluator) evaluateHeaders(ctx context.Context, req *Request) (*HeadersResponse, error) {
 	res, err := e.headersEvaluators.Evaluate(ctx, req)

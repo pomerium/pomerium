@@ -142,8 +142,8 @@ func SessionBindingIDFromPublicKey(pk gossh.PublicKey) string {
 }
 
 type fakePolicyEvaluator struct {
-	evaluateSSH            func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error)
-	evaluateWithoutSession func(context.Context, uint64, ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)
+	evaluateSSH func(context.Context, uint64, ssh.AuthRequest) (*evaluator.Result, error)
+	// evaluateWithoutSession func(context.Context, uint64, ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error)
 	evaluateUpstreamTunnel func(context.Context, ssh.AuthRequest, *config.Policy) (*evaluator.Result, error)
 	client                 databroker.DataBrokerServiceClient
 }
@@ -153,9 +153,9 @@ func (f *fakePolicyEvaluator) EvaluateUpstreamTunnel(ctx context.Context, req ss
 	return f.evaluateUpstreamTunnel(ctx, req, policy)
 }
 
-func (f *fakePolicyEvaluator) EvaluateWithoutSession(ctx context.Context, streamID uint64, req ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
-	return f.evaluateWithoutSession(ctx, streamID, req)
-}
+// func (f *fakePolicyEvaluator) EvaluateWithoutSession(ctx context.Context, streamID uint64, req ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+// 	return f.evaluateWithoutSession(ctx, streamID, req)
+// }
 
 func (f *fakePolicyEvaluator) EvaluateSSH(ctx context.Context, streamID uint64, req ssh.AuthRequest, _ bool) (*evaluator.Result, error) {
 	return f.evaluateSSH(ctx, streamID, req)
@@ -169,11 +169,11 @@ func (f *fakePolicyEvaluator) InvalidateCacheForRecords(_ context.Context, _ ...
 
 func staticFakePolicyEvaluator(result evaluator.Result, client databroker.DataBrokerServiceClient) *fakePolicyEvaluator {
 	return &fakePolicyEvaluator{
-		evaluateWithoutSession: func(ctx context.Context, u uint64, ar ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
-			return evaluator.EvaluateWithoutSessionResponse{
-				Type: evaluator.Indeterminate,
-			}, nil
-		},
+		// evaluateWithoutSession: func(ctx context.Context, u uint64, ar ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+		// 	return evaluator.EvaluateWithoutSessionResponse{
+		// 		Type: evaluator.Indeterminate,
+		// 	}, nil
+		// },
 		evaluateSSH: func(_ context.Context, _ uint64, _ ssh.AuthRequest) (*evaluator.Result, error) {
 			return &result, nil
 		},

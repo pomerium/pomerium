@@ -130,19 +130,19 @@ func (a *Authorize) EvaluateSSH(ctx context.Context, streamID uint64, req ssh.Au
 	return res, nil
 }
 
-func (a *Authorize) EvaluateWithoutSession(ctx context.Context, streamID uint64, req ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
-	ctx = a.withQuerierForCheckRequest(ctx)
+// func (a *Authorize) EvaluateWithoutSession(ctx context.Context, streamID uint64, req ssh.AuthRequest) (evaluator.EvaluateWithoutSessionResponse, error) {
+// 	ctx = a.withQuerierForCheckRequest(ctx)
 
-	evalreq := baseEvaluatorRequestFromSSHRequest(req)
+// 	evalreq := baseEvaluatorRequestFromSSHRequest(req)
 
-	if req.Hostname == "" {
-		evalreq.IsInternal = true
-	} else {
-		evalreq.Policy = a.currentConfig.Load().Options.GetRouteForSSHHostname(req.Hostname)
-	}
+// 	if req.Hostname == "" {
+// 		evalreq.IsInternal = true
+// 	} else {
+// 		evalreq.Policy = a.currentConfig.Load().Options.GetRouteForSSHHostname(req.Hostname)
+// 	}
 
-	return a.state.Load().evaluator.EvaluateWithoutSession(ctx, &evalreq.RequestWithoutSession)
-}
+// 	return a.state.Load().evaluator.EvaluateWithoutSession(ctx, &evalreq.RequestWithoutSession)
+// }
 
 func (a *Authorize) EvaluateUpstreamTunnel(ctx context.Context, req ssh.AuthRequest, route *config.Policy) (*evaluator.Result, error) {
 	ctx = a.withQuerierForCheckRequest(ctx)

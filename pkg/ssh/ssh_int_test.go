@@ -2136,6 +2136,97 @@ allow:
 		)
 	}))
 
+	rt.AddRouteTest("", func(api RouteTestAPI) {
+		s.Run("user allowed with matching username", func() {
+			cc := s.newClientConfig(api.RouteUserName(1), api.RouteName(), api.RouteUserEmail(1))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("non-admin user disallowed with non-matching username", func() {
+			cc := s.newClientConfig("notuser2", api.RouteName(), api.RouteUserEmail(2))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+		s.Run("non-admin user not allowed root", func() {
+			cc := s.newClientConfig("root", api.RouteName(), api.RouteUserEmail(3))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+		s.Run("admin user allowed with matching username", func() {
+			cc := s.newClientConfig(api.RouteUserName(4), api.RouteName(), api.RouteUserEmail(4))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			client, err := s.upstream.Dial(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("admin user allowed root with access request", func() {
+			cc := s.newClientConfig("root", api.RouteName(), api.RouteUserEmail(5))
+			client, err := dialAndApproveRequest(cc)
+			s.Require().NoError(err)
+			VerifyWorkingShell(s.T(), client)
+			client.Close()
+		})
+		s.Run("admin user disallowed with non-matching non-root username", func() {
+			cc := s.newClientConfig("notuser6", api.RouteName(), api.RouteUserEmail(6))
+			verify := expectAuthSequence(s.T(), cc, seqPublicKeyAcceptedThenKbdInt(s.T()))
+			defer verify()
+			_, err := s.upstream.Dial(cc)
+			s.ErrorContains(err, "Permission Denied")
+		})
+	}, WithEditPolicyFunc(func(p *config.Policy) {
+		p.SubPolicies = append(
+			p.SubPolicies,
+			// users 1-6 can access the route
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - ssh_username_matches_email: {}
+    - email:
+        in:
+          - "{{ routeUserEmail 1 }}"
+          - "{{ routeUserEmail 2 }}"
+          - "{{ routeUserEmail 3 }}"
+          - "{{ routeUserEmail 4 }}"
+          - "{{ routeUserEmail 5 }}"
+          - "{{ routeUserEmail 6 }}"
+`,
+			},
+			config.SubPolicy{
+				SourcePPL: `
+allow:
+  and:
+    - ssh_username: root
+    - email:
+        in:
+          - "{{ routeUserEmail 4 }}"
+          - "{{ routeUserEmail 5 }}"
+          - "{{ routeUserEmail 6 }}"
+`,
+			},
+			// in all cases, access requests are required for root username
+			config.SubPolicy{
+				SourcePPL: `
+deny:
+  not:
+    - ssh_username:
+        not_in: [root]
+    - ssh_access_request_approved: {}
+`,
+			},
+		)
+	}))
+
 	rt.AddRouteTest(`
 deny:
   not:

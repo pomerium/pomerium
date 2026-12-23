@@ -2,11 +2,9 @@ package evaluator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"strings"
 
 	"github.com/open-policy-agent/opa/ast"
@@ -24,17 +22,21 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
-// PolicyRequest is the input to policy evaluation.
-type PolicyRequestNonSessionParams struct {
-	HTTP                     RequestHTTP `json:"http"`
-	SSH                      RequestSSH  `json:"ssh"`
-	MCP                      RequestMCP  `json:"mcp"`
-	IsValidClientCertificate bool        `json:"is_valid_client_certificate"`
-}
+type MergeOperator string
 
+const (
+	MergeOperatorNone MergeOperator = ""
+	MergeOperatorOr   MergeOperator = "or"
+	MergeOperatorAnd  MergeOperator = "and"
+)
+
+// PolicyRequest is the input to policy evaluation.
 type PolicyRequest struct {
-	PolicyRequestNonSessionParams
-	Session RequestSession `json:"session"`
+	HTTP                     RequestHTTP    `json:"http"`
+	SSH                      RequestSSH     `json:"ssh"`
+	MCP                      RequestMCP     `json:"mcp"`
+	Session                  RequestSession `json:"session"`
+	IsValidClientCertificate bool           `json:"is_valid_client_certificate"`
 }
 
 // PolicyResponse is the result of evaluating a policy.
@@ -46,13 +48,19 @@ type PolicyResponse struct {
 type PolicyResponses []*PolicyResponse
 
 func (prs PolicyResponses) Merge() *PolicyResponse {
-	res := NewPolicyResponse()
+	allAllowResults := make([]*RuleResult, 0, len(prs))
+	allDenyResults := make([]*RuleResult, 0, len(prs))
+	allTraces := make([]contextutil.PolicyEvaluationTrace, 0, len(prs))
 	for _, pr := range prs {
-		res.Allow = MergeRuleResultsWithOr(res.Allow, pr.Allow)
-		res.Deny = MergeRuleResultsWithOr(res.Deny, pr.Deny)
-		res.Traces = append(res.Traces, pr.Traces...)
+		allAllowResults = append(allAllowResults, &pr.Allow)
+		allDenyResults = append(allDenyResults, &pr.Deny)
+		allTraces = append(allTraces, pr.Traces...)
 	}
-	return res
+	return &PolicyResponse{
+		Allow:  MergeRuleResultsWithOr(allAllowResults),
+		Deny:   MergeRuleResultsWithOr(allDenyResults),
+		Traces: allTraces,
+	}
 }
 
 // NewPolicyResponse creates a new PolicyResponse.
@@ -63,11 +71,81 @@ func NewPolicyResponse() *PolicyResponse {
 	}
 }
 
-// A RuleResult is the result of evaluating a rule.
+// A RuleResult is the result of evaluating a set of rules and combining
+// them using a logical operator.
 type RuleResult struct {
 	Value          bool
 	Reasons        criteria.Reasons
 	AdditionalData map[string]any
+
+	MergeOperator    MergeOperator
+	MergedComponents []*RuleResult
+}
+
+// Returns true if the current value of the result is contingent upon the
+// presence of a specific reason. Returns true if the result would instead be
+// 'passValue' if not for the given reason, otherwise false. If the result is
+// already 'passValue' or the given reason is not present, returns false.
+func (rr *RuleResult) Contingent(passValue bool, reason criteria.Reason) bool {
+	if rr.Value == passValue || !rr.Reasons.Has(reason) {
+		return false
+	}
+
+	switch {
+	case rr.MergeOperator == MergeOperatorOr && passValue == true,
+		rr.MergeOperator == MergeOperatorAnd && passValue == false:
+		// Check if there is at least one component with exactly 1 reason matching
+		// the given reason, and value != passValue
+		for _, c := range rr.MergedComponents {
+			if c.Contingent(passValue, reason) {
+				return true
+			}
+		}
+		return false
+	case rr.MergeOperator == MergeOperatorOr && passValue == false,
+		rr.MergeOperator == MergeOperatorAnd && passValue == true:
+		// If the pass value is true and the components were merged with &&, check
+		// if they all have exactly 1 reason matching the given reason. If the
+		// merged result has exactly 1 reason then this can be inferred. Even if
+		// there are more than 1 component results with value != passValue, if they
+		// all have the same reason then removing it would flip the value for all
+		// such results.
+		//
+		// If the pass value is false and the components are merged with ||, then
+		// any component with value==true results in a failure, but if there only
+		// exist components with value==true and exactly 1 reason matching the given
+		// reason then removing that reason would flip the value for all such
+		// results.
+		//
+		// If there is only one combined reason, then because the combined reasons
+		// are collected from only the components matching the combined value,
+		// it must have a single effective reason matching the combined reason
+		if len(rr.Reasons) == 1 {
+			return true
+		}
+		// If there is more than one reason then we must inspect the merged
+		// components
+		// TODO: does this also apply if the given reason is present for merged
+		// components where value == passValue (i.e. could discarded reasons become
+		// valid again)
+
+		result := false
+		for _, c := range rr.MergedComponents {
+			if c.Value == passValue {
+				continue
+			}
+			if !c.Contingent(passValue, reason) {
+				return false
+			} else {
+				result = true
+			}
+		}
+		return result
+	case rr.MergeOperator == MergeOperatorNone:
+		return len(rr.Reasons) == 1
+	default:
+		panic("invalid merge operator: " + rr.MergeOperator)
+	}
 }
 
 // NewRuleResult creates a new RuleResult.
@@ -80,10 +158,16 @@ func NewRuleResult(value bool, reasons ...criteria.Reason) RuleResult {
 }
 
 // MergeRuleResultsWithOr merges all the results using `or`.
-func MergeRuleResultsWithOr(results ...RuleResult) RuleResult {
-	merged := NewRuleResult(false)
+func MergeRuleResultsWithOr(results []*RuleResult) RuleResult {
+	merged := RuleResult{
+		Value:            false,
+		Reasons:          criteria.Reasons{},
+		AdditionalData:   map[string]any{},
+		MergeOperator:    MergeOperatorOr,
+		MergedComponents: results,
+	}
 
-	var trueResults, falseResults []RuleResult
+	var trueResults, falseResults []*RuleResult
 	for _, result := range results {
 		if result.Value {
 			trueResults = append(trueResults, result)
@@ -110,12 +194,11 @@ func MergeRuleResultsWithOr(results ...RuleResult) RuleResult {
 }
 
 type policyQuery struct {
-	preparedQuery        rego.PreparedEvalQuery
-	preparedPartialQuery rego.PreparedEvalQuery
-	script               string
-	id                   string
-	explanation          string
-	remediation          string
+	preparedQuery rego.PreparedEvalQuery
+	script        string
+	id            string
+	explanation   string
+	remediation   string
 }
 
 func (q policyQuery) checksum() string {
@@ -251,133 +334,6 @@ func (e *PolicyEvaluator) Evaluate(ctx context.Context, req *PolicyRequest) (Pol
 	}
 }
 
-// EvaluateWithoutSession evaluates the policy, omitting session information,
-// to determine which of the following cases apply:
-//   - the request would be allowed without any session
-//   - the request would be denied with or without a session for an unrelated
-//     reason
-//   - the request would be denied without a session because one is required,
-//     but the session info is required to determine the ultimate outcome
-type ResultType int
-
-const (
-	RequestAllowedWithoutSession ResultType = iota
-	RequestDeniedWithOrWithoutSession
-	Indeterminate
-)
-
-type EvaluateWithoutSessionResponse struct {
-	Type    ResultType
-	Reasons criteria.Reasons
-}
-
-func (e *PolicyEvaluator) EvaluateWithoutSession(ctx context.Context, req *PolicyRequestNonSessionParams) (EvaluateWithoutSessionResponse, error) {
-	if len(e.queries) == 0 {
-		return EvaluateWithoutSessionResponse{}, errors.New("no policies to evaluate")
-	}
-	pr := PolicyRequest{
-		PolicyRequestNonSessionParams: *req,
-	}
-	allowResults := make([]RuleResult, 0, len(e.queries))
-	denyResults := make([]RuleResult, 0, len(e.queries))
-	for _, query := range e.queries {
-		o, err := evaluateQuery(ctx, &pr, query)
-		if err != nil {
-			return EvaluateWithoutSessionResponse{}, err
-		}
-		allowResults = append(allowResults, o.Allow)
-		denyResults = append(denyResults, o.Deny)
-	}
-
-	hasAllowTrue := false
-	hasAllowIndeterminate := false
-	hasAllowFalse := false
-	allowWhyFalse := criteria.Reasons{}
-
-	for _, allow := range allowResults {
-		// Note: user-unauthenticated can appear when deny.Value=false or when
-		// allow.Value==true, e.g.
-		//   deny: { and: [{ email: ... }] }
-		// will return [false, {"user-unauthenticated"}] in partial eval, and
-		//   allow: { not: [{ email: ... }] }
-		// will return [true, {"user-unauthenticated"}] in partial eval
-		if allow.Value {
-			if allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
-				hasAllowIndeterminate = true
-			} else {
-				hasAllowTrue = true
-			}
-		} else {
-			if len(allow.Reasons) == 1 && allow.Reasons.Has(criteria.ReasonUserUnauthenticated) {
-				hasAllowIndeterminate = true
-			} else {
-				hasAllowFalse = true
-				for reason := range allow.Reasons {
-					if reason == criteria.ReasonUserUnauthenticated {
-						continue
-					}
-					allowWhyFalse.Add(reason)
-				}
-			}
-		}
-	}
-
-	hasDenyTrue := false
-	denyWhyTrue := criteria.Reasons{}
-	hasDenyIndeterminate := false
-
-	for _, deny := range denyResults {
-		if len(deny.Reasons) == 1 && deny.Reasons.Has(criteria.ReasonUserUnauthenticated) {
-			hasDenyIndeterminate = true
-		} else if deny.Value {
-			hasDenyTrue = true
-			for reason := range deny.Reasons {
-				if reason == criteria.ReasonUserUnauthenticated {
-					continue
-				}
-				denyWhyTrue.Add(reason)
-			}
-		}
-	}
-
-	if hasDenyTrue {
-		return EvaluateWithoutSessionResponse{
-			Type:    RequestDeniedWithOrWithoutSession,
-			Reasons: denyWhyTrue,
-		}, nil
-	}
-	if hasDenyIndeterminate {
-		if !hasAllowTrue && !hasAllowIndeterminate && hasAllowFalse {
-			return EvaluateWithoutSessionResponse{
-				Type:    RequestDeniedWithOrWithoutSession,
-				Reasons: allowWhyFalse,
-			}, nil
-		}
-		return EvaluateWithoutSessionResponse{
-			Type: Indeterminate,
-		}, nil
-	}
-	// request was not denied, now check if it is allowed
-
-	if hasAllowTrue {
-		return EvaluateWithoutSessionResponse{
-			Type: RequestAllowedWithoutSession,
-		}, nil
-	}
-	if hasAllowIndeterminate {
-		return EvaluateWithoutSessionResponse{
-			Type: Indeterminate,
-		}, nil
-	}
-	if hasAllowFalse {
-		return EvaluateWithoutSessionResponse{
-			Type:    RequestDeniedWithOrWithoutSession,
-			Reasons: allowWhyFalse,
-		}, nil
-	}
-	panic("unreachable")
-}
-
 func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQuery) (PolicyResponses, error) {
 	responses := make(PolicyResponses, 0, len(queries))
 	for _, query := range queries {
@@ -385,13 +341,6 @@ func evaluateQueries(ctx context.Context, req *PolicyRequest, queries []policyQu
 		if err != nil {
 			return nil, err
 		}
-		r.Traces = append(r.Traces, contextutil.PolicyEvaluationTrace{
-			ID:          query.id,
-			Explanation: query.explanation,
-			Remediation: query.remediation,
-			Allow:       r.Allow.Value,
-			Deny:        r.Deny.Value,
-		})
 		responses = append(responses, r)
 	}
 	return responses, nil
@@ -405,8 +354,8 @@ func evaluateQuery(ctx context.Context, req *PolicyRequest, query policyQuery) (
 	// 	Trace().
 	// 	Str("script", query.script).
 	// 	Msg("authorize: rego script for policy evaluation")
-	reqData, _ := json.MarshalIndent(req, "", " ")
-	fmt.Fprintf(os.Stdout, "===%s\n---\n%s\n===\n", query.script, string(reqData))
+	// reqData, _ := json.MarshalIndent(req, "", " ")
+	// fmt.Fprintf(os.Stdout, "===%s\n---\n%s\n===\n", query.script, string(reqData))
 
 	rs, err := safeEval(ctx, query.preparedQuery,
 		rego.EvalInput(req),
@@ -421,51 +370,113 @@ func evaluateQuery(ctx context.Context, req *PolicyRequest, query policyQuery) (
 		return nil, fmt.Errorf("authorize: unexpected empty result from evaluating policy.rego")
 	}
 
-	res := &PolicyResponse{
-		Allow: getRuleResult("allow", rs[0].Bindings),
-		Deny:  getRuleResult("deny", rs[0].Bindings),
+	allowResults, denyResults, err := decodeRuleResultSets(rs[0].Bindings)
+	if err != nil {
+		return nil, fmt.Errorf("error decoding policy response: %w", err)
 	}
-	return res, nil
+	allow := MergeRuleResultsWithOr(allowResults)
+	deny := MergeRuleResultsWithOr(denyResults)
+	return &PolicyResponse{
+		Allow: allow,
+		Deny:  deny,
+		Traces: []contextutil.PolicyEvaluationTrace{
+			{
+				ID:          query.id,
+				Explanation: query.explanation,
+				Remediation: query.remediation,
+				Allow:       allow.Value,
+				Deny:        deny.Value,
+			},
+		},
+	}, nil
 }
 
-// getRuleResult gets the rule result var. It expects a boolean, [boolean, []string] or [boolean, []string, object].
-func getRuleResult(name string, vars rego.Vars) (result RuleResult) {
-	result = NewRuleResult(false)
-
+func decodeRuleResultSets(vars rego.Vars) ([]*RuleResult, []*RuleResult, error) {
 	m, ok := vars["result"].(map[string]any)
 	if !ok {
-		return result
+		return nil, nil, errors.New("no result")
 	}
 
-	switch t := m[name].(type) {
-	case bool:
-		result.Value = t
-	case []any:
-		switch len(t) {
-		case 3:
-			v, ok := t[2].(map[string]any)
-			if ok {
-				maps.Copy(result.AdditionalData, v)
+	var allowResults []*RuleResult
+	if vs, ok := m["allow"].([]any); ok {
+		for _, v := range vs {
+			result, err := decodeRuleResult(v)
+			if err != nil {
+				return nil, nil, fmt.Errorf("error decoding allow result: %w", err)
 			}
-			fallthrough
-		case 2:
-			// fill in the reasons
-			v, ok := t[1].([]any)
-			if ok {
-				for _, vv := range v {
-					result.Reasons.Add(criteria.Reason(fmt.Sprint(vv)))
-				}
+			allowResults = append(allowResults, result)
+		}
+	}
+	var denyResults []*RuleResult
+	if vs, ok := m["deny"].([]any); ok {
+		for _, v := range vs {
+			result, err := decodeRuleResult(v)
+			if err != nil {
+				return nil, nil, fmt.Errorf("error decoding deny result: %w", err)
 			}
-			fallthrough
-		case 1:
-			// fill in the value
-			v, ok := t[0].(bool)
-			if !ok {
-				return result
-			}
-			result.Value = v
+			denyResults = append(denyResults, result)
 		}
 	}
 
-	return result
+	return allowResults, denyResults, nil
+}
+
+func decodeRuleResult(v any) (*RuleResult, error) {
+	var result RuleResult
+	switch v := v.(type) {
+	case []any:
+		switch len(v) {
+		case 5:
+			mergeOpStr, ok := v[3].(string)
+			if !ok {
+				return nil, fmt.Errorf("expecting element 3 of array to have type string, got %#T", v[3])
+			}
+			result.MergeOperator = MergeOperator(mergeOpStr)
+
+			if objs, ok := v[4].([]any); ok {
+				for i, obj := range objs {
+					res, err := decodeRuleResult(obj)
+					if err != nil {
+						return nil, fmt.Errorf("error decoding component %d: %w", i, err)
+					}
+					result.MergedComponents = append(result.MergedComponents, res)
+				}
+			} else {
+				return nil, fmt.Errorf("expecting element 4 of array to have type string, got %#T", v[4])
+			}
+
+			fallthrough
+		case 3:
+			var ok bool
+			result.AdditionalData, ok = v[2].(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("expecting element 2 of array to have type map[string]any, got %#T", v[2])
+			}
+
+			fallthrough
+		case 2:
+			if v, ok := v[1].([]any); ok {
+				result.Reasons = make(criteria.Reasons, len(v))
+				for _, vv := range v {
+					result.Reasons.Add(criteria.Reason(fmt.Sprint(vv)))
+				}
+			} else {
+				return nil, fmt.Errorf("expecting element 1 of array to have type []any, got %#T", v[1])
+			}
+
+			fallthrough
+		case 1:
+			var ok bool
+			result.Value, ok = v[0].(bool)
+			if !ok {
+				return nil, fmt.Errorf("expecting element 0 of array to have type bool, got %#T", v[0])
+			}
+		default:
+			return nil, fmt.Errorf("expecting array with 2, 3, or 5 entries, got array with %d entries", len(v))
+		}
+	default:
+		return nil, fmt.Errorf("expecting array, got %#T", v)
+	}
+
+	return &result, nil
 }
