@@ -35,5 +35,5 @@ func newReader(readerType readerType, psk []byte, domains ...string) io.Reader {
 }
 
 func deriveKey(r io.Reader) (*ecdsa.PrivateKey, error) {
-	return keygen.ECDSALegacy(elliptic.P256(), r)
+	return keygen.ECDSALegacy(elliptic.P384(), r)
 }
