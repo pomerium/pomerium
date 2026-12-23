@@ -472,12 +472,8 @@ func (c *incomingIDPTokenSessionCreator) verifyJWTAndCreateSession(
 	} else if err != nil {
 		return nil, fmt.Errorf("error retrieving existing user: %w", err)
 	}
-	if name, ok := claims.GetString("name"); ok {
-		u.Name = name
-	}
-	if email, ok := claims.GetString("email"); ok {
-		u.Email = email
-	}
+	c.fillUserFromIDPClaims(u, claims)
+	u.Claims = nil
 
 	err = c.putSessionAndUser(ctx, s, u)
 	if err != nil {
