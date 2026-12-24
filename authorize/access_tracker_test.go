@@ -3,19 +3,16 @@ package authorize
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
+	"github.com/stretchr/testify/require"
 
+	dtestutil "github.com/pomerium/pomerium/pkg/databrokerutil/testutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
-	"github.com/pomerium/pomerium/pkg/protoutil"
 )
 
 type testAccessTrackerProvider struct {
@@ -32,113 +29,33 @@ func TestAccessTracker(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 
-	var mu sync.Mutex
-	sessions := map[string]*session.Session{
-		"session-0": {
-			Id: "session-0",
-		},
-		"session-1": {
-			Id: "session-1",
-		},
-		"session-2": {
-			Id: "session-2",
-		},
+	db := dtestutil.NewTestDatabroker(t)
+	for i := range 3 {
+		_, err := session.Put(ctx, db, &session.Session{Id: fmt.Sprintf("session-%d", i)})
+		require.NoError(t, err)
+		_, err = databroker.Put(ctx, db, &user.ServiceAccount{Id: fmt.Sprintf("service-account-%d", i)})
+		require.NoError(t, err)
 	}
-	serviceAccounts := map[string]*user.ServiceAccount{
-		"service-account-0": {
-			Id: "service-account-0",
-		},
-		"service-account-1": {
-			Id: "service-account-1",
-		},
-		"service-account-2": {
-			Id: "service-account-2",
-		},
-	}
-	tracker := NewAccessTracker(&testAccessTrackerProvider{
-		dataBrokerServiceClient: &mockDataBrokerServiceClient{
-			get: func(_ context.Context, in *databroker.GetRequest, _ ...grpc.CallOption) (*databroker.GetResponse, error) {
-				mu.Lock()
-				defer mu.Unlock()
 
-				switch in.GetType() {
-				case "type.googleapis.com/session.Session":
-					s, ok := sessions[in.GetId()]
-					if !ok {
-						return nil, status.Errorf(codes.NotFound, "unknown session")
-					}
-					return &databroker.GetResponse{
-						Record: &databroker.Record{
-							Type: in.GetType(),
-							Id:   in.GetId(),
-							Data: protoutil.NewAny(s),
-						},
-					}, nil
-				case "type.googleapis.com/user.ServiceAccount":
-					sa, ok := serviceAccounts[in.GetId()]
-					if !ok {
-						return nil, status.Errorf(codes.NotFound, "unknown service account")
-					}
-					return &databroker.GetResponse{
-						Record: &databroker.Record{
-							Type: in.GetType(),
-							Id:   in.GetId(),
-							Data: protoutil.NewAny(sa),
-						},
-					}, nil
-				default:
-					return nil, status.Errorf(codes.InvalidArgument, "unknown type: %s", in.GetType())
-				}
-			},
-			put: func(_ context.Context, in *databroker.PutRequest, _ ...grpc.CallOption) (*databroker.PutResponse, error) {
-				mu.Lock()
-				defer mu.Unlock()
-
-				res := new(databroker.PutResponse)
-				for _, record := range in.GetRecords() {
-					switch record.GetType() {
-					case "type.googleapis.com/session.Session":
-						data, _ := record.GetData().UnmarshalNew()
-						sessions[record.GetId()] = data.(*session.Session)
-						res.Records = append(res.Records, &databroker.Record{
-							Type: record.GetType(),
-							Id:   record.GetId(),
-							Data: protoutil.NewAny(data),
-						})
-					case "type.googleapis.com/user.ServiceAccount":
-						data, _ := record.GetData().UnmarshalNew()
-						serviceAccounts[record.GetId()] = data.(*user.ServiceAccount)
-						res.Records = append(res.Records, &databroker.Record{
-							Type: record.GetType(),
-							Id:   record.GetId(),
-							Data: protoutil.NewAny(data),
-						})
-					default:
-						return nil, status.Errorf(codes.InvalidArgument, "unknown type: %s", record.GetType())
-					}
-				}
-				return res, nil
-			},
-		},
-	}, 200, time.Second)
+	tracker := NewAccessTracker(&testAccessTrackerProvider{dataBrokerServiceClient: db}, 200, time.Second)
 	go tracker.Run(ctx)
 
 	for i := range 100 {
 		tracker.TrackSessionAccess(fmt.Sprintf("session-%d", i%3))
-	}
-	for i := range 100 {
 		tracker.TrackServiceAccountAccess(fmt.Sprintf("service-account-%d", i%3))
 	}
 
 	assert.Eventually(t, func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-
-		return sessions["session-0"].GetAccessedAt().IsValid() &&
-			sessions["session-1"].GetAccessedAt().IsValid() &&
-			sessions["session-2"].GetAccessedAt().IsValid() &&
-			serviceAccounts["service-account-0"].GetAccessedAt().IsValid() &&
-			serviceAccounts["service-account-1"].GetAccessedAt().IsValid() &&
-			serviceAccounts["service-account-2"].GetAccessedAt().IsValid()
-	}, time.Second*10, time.Millisecond*100)
+		for i := range 3 {
+			s, err := session.Get(ctx, db, fmt.Sprintf("session-%d", i))
+			if err != nil || !s.GetAccessedAt().IsValid() {
+				return false
+			}
+			sa, err := user.GetServiceAccount(ctx, db, fmt.Sprintf("service-account-%d", i))
+			if err != nil || !sa.GetAccessedAt().IsValid() {
+				return false
+			}
+		}
+		return true
+	}, 10*time.Second, 100*time.Millisecond)
 }
