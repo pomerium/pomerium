@@ -7,9 +7,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -528,13 +529,7 @@ func sourceHostnames(cfg *config.Config) []string {
 		delete(dedupe, domain)
 	}
 
-	var h []string
-	for k := range dedupe {
-		h = append(h, k)
-	}
-	sort.Strings(h)
-
-	return h
+	return slices.Sorted(maps.Keys(dedupe))
 }
 
 var eligibleSchemes = map[string]struct{}{

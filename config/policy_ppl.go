@@ -3,7 +3,8 @@ package config
 import (
 	"bytes"
 	"encoding/json"
-	"sort"
+	"maps"
+	"slices"
 
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
@@ -44,12 +45,7 @@ func (p *Policy) ToPPL() *parser.Policy {
 			})
 	}
 	for _, aic := range p.AllAllowedIDPClaims() {
-		var ks []string
-		for k := range aic {
-			ks = append(ks, k)
-		}
-		sort.Strings(ks)
-		for _, k := range ks {
+		for _, k := range slices.Sorted(maps.Keys(aic)) {
 			for _, v := range aic[k] {
 				bs, _ := json.Marshal(v)
 				data, _ := parser.ParseValue(bytes.NewReader(bs))

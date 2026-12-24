@@ -14,7 +14,6 @@ import (
 	"net/http/pprof"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -246,9 +245,7 @@ func (srv *debugServer) serveDatabrokerOptionsIndex(w http.ResponseWriter, r *ht
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprintf(w, "<html><head><title>Databroker Types</title></head><body><ul>")
-	ordTypes := slices.Collect(maps.Keys(types))
-	slices.Sort(ordTypes)
-	for _, typ := range ordTypes {
+	for _, typ := range slices.Sorted(maps.Keys(types)) {
 		fmt.Fprintf(w, "<li><a href=\"/options/%s\">%s</a></li>", url.PathEscape(typ), html.EscapeString(typ))
 	}
 	fmt.Fprintf(w, "</ul></body></html>")
@@ -326,19 +323,13 @@ func (srv *debugServer) serveDatabrokerIndex(w http.ResponseWriter, r *http.Requ
 		}
 	}
 
-	var typeList []string
-	for t := range types {
-		typeList = append(typeList, t)
-	}
-	sort.Strings(typeList)
-
 	type Record struct {
 		Type  string
 		Link  string
 		Count int
 	}
 	var records []Record
-	for _, t := range typeList {
+	for _, t := range slices.Sorted(maps.Keys(types)) {
 		records = append(records, Record{
 			Type: t,
 			Link: "/databroker/?" + (url.Values{

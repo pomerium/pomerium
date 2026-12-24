@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -425,10 +424,7 @@ func (s *Stateful) GetSessionBindingInfo(w http.ResponseWriter, r *http.Request,
 
 	renderData := []handlers.SessionBindingData{}
 
-	stableKeys := slices.Collect(maps.Keys(pairs))
-	sort.Strings(stableKeys)
-
-	for _, sessionBindingID := range stableKeys {
+	for _, sessionBindingID := range slices.Sorted(maps.Keys(pairs)) {
 		p := pairs[sessionBindingID]
 		redirectToSessB := *r.URL
 		redirectToIdenB := *r.URL
