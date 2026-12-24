@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	csrf "filippo.io/csrf/gorilla"
 	"github.com/gorilla/mux"
 	"github.com/rs/cors"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
@@ -43,22 +42,21 @@ func (a *Authenticate) Mount(r *mux.Router) {
 
 	a.mountOIDCBridgeHandlers(r)
 
-	// disable csrf checking for these endpoints
+	crossOriginProtection := http.NewCrossOriginProtection()
 	r.Use(func(h http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == endpoints.PathPomeriumVerifyAccessToken ||
-				r.URL.Path == endpoints.PathPomeriumVerifyIdentityToken ||
-				r.URL.Path == endpoints.PathAuthenticateCallback { // protected by separate CSRF token
-				r = csrf.UnsafeSkipCheck(r)
+		return httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+			switch r.URL.Path {
+			case endpoints.PathPomeriumVerifyAccessToken,
+				endpoints.PathPomeriumVerifyIdentityToken,
+				endpoints.PathAuthenticateCallback: // protected by separate CSRF token
+			default:
+				if err := crossOriginProtection.Check(r); err != nil {
+					return httputil.NewError(http.StatusBadRequest, err)
+				}
 			}
 			h.ServeHTTP(w, r)
+			return nil
 		})
-	})
-	r.Use(func(h http.Handler) http.Handler {
-		csrfOptions := []csrf.Option{
-			csrf.ErrorHandler(httputil.HandlerFunc(httputil.CSRFFailureHandler)),
-		}
-		return csrf.Protect(nil, csrfOptions...)(h)
 	})
 	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.tracerProvider)))
 

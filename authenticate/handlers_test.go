@@ -1025,3 +1025,43 @@ func (*stubFlow) GetUserInfoData(*http.Request, *session.Handle) handlers.UserIn
 }
 
 func (*stubFlow) LogAuthenticateEvent(*http.Request) {}
+
+func TestCrossOriginProtection(t *testing.T) {
+	t.Parallel()
+
+	h := testAuthenticate(t).Handler()
+
+	for _, tc := range []struct {
+		method, path, secFetchSite, origin string
+		wantBlocked                        bool
+	}{
+		{method: "POST", path: "/.pomerium/sign_out"},
+		{method: "POST", path: "/.pomerium/sign_out", secFetchSite: "cross-site", wantBlocked: true},
+		{method: "POST", path: "/.pomerium/sign_out", origin: "https://auth.example.com"},
+		{method: "POST", path: "/.pomerium/sign_out", origin: "https://other.example.com", wantBlocked: true},
+		{method: "GET", path: "/.pomerium/sign_out", secFetchSite: "cross-site"},
+		{method: "POST", path: "/oauth2/callback", secFetchSite: "cross-site"},
+		{method: "POST", path: "/oauth2/callback/", secFetchSite: "cross-site", wantBlocked: true},
+		{method: "POST", path: "/.pomerium/verify-access-token", secFetchSite: "cross-site"},
+		{method: "POST", path: "/.pomerium/verify-identity-token", secFetchSite: "cross-site"},
+	} {
+		r := httptest.NewRequest(tc.method, "https://auth.example.com"+tc.path, nil)
+		if tc.secFetchSite != "" {
+			r.Header.Set("Sec-Fetch-Site", tc.secFetchSite)
+		}
+		if tc.origin != "" {
+			r.Header.Set("Origin", tc.origin)
+		}
+		w := httptest.NewRecorder()
+		logs := log.CaptureOutput(t.Context(), func(ctx context.Context) {
+			h.ServeHTTP(w, r.WithContext(ctx))
+		})
+
+		if !tc.wantBlocked {
+			assert.NotContains(t, logs, "cross-origin request detected", "%+v", tc)
+		} else {
+			assert.Equal(t, http.StatusBadRequest, w.Code, "%+v", tc)
+			assert.Contains(t, logs, "cross-origin request detected", "%+v", tc)
+		}
+	}
+}
