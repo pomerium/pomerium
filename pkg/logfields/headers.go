@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog"
 )
 
@@ -29,25 +28,25 @@ func HTTPHeaders[TField interface{ ~string }](
 	src map[string]string,
 ) *zerolog.Event {
 	all := false
-	include := set.New[string](len(fields))
+	include := make(map[string]struct{}, len(fields))
 	for _, field := range fields {
 		if field == headersFieldName {
 			all = true
 			break
 		} else if strings.HasPrefix(string(field), headersFieldPrefix) {
-			include.Insert(CanonicalHeaderKey(string(field[len(headersFieldPrefix):])))
+			include[CanonicalHeaderKey(string(field[len(headersFieldPrefix):]))] = struct{}{}
 		}
 	}
 
 	// nothing to log
-	if include.Size() == 0 && !all {
+	if len(include) == 0 && !all {
 		return evt
 	}
 
 	hdrs := map[string]string{}
 	for k, v := range src {
 		h := CanonicalHeaderKey(k)
-		if all || include.Contains(h) {
+		if _, ok := include[h]; all || ok {
 			hdrs[h] = v
 		}
 	}

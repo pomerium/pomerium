@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/hashicorp/go-set/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -41,9 +40,8 @@ func (backend registryServer) List(
 	}
 
 	if len(req.GetKinds()) > 0 {
-		lookup := set.From(req.GetKinds())
 		svcs = slices.DeleteFunc(svcs, func(svc *registrypb.Service) bool {
-			return !lookup.Contains(svc.GetKind())
+			return !slices.Contains(req.GetKinds(), svc.GetKind())
 		})
 	}
 	return &registrypb.ServiceList{Services: svcs}, nil

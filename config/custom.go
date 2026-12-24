@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -14,7 +15,6 @@ import (
 	"unicode"
 
 	"github.com/go-viper/mapstructure/v2"
-	goset "github.com/hashicorp/go-set/v3"
 	"github.com/volatiletech/null/v9"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -645,16 +645,28 @@ func serializable(in any) (any, error) {
 	}
 }
 
+// A JWTGroupsFilter limits the groups included in JWTs. The zero value allows every group.
 type JWTGroupsFilter struct {
-	set *goset.Set[string]
+	// a pointer keeps the type comparable
+	set *map[string]struct{}
 }
 
 func NewJWTGroupsFilter(groups []string) JWTGroupsFilter {
-	var s *goset.Set[string]
-	if len(groups) > 0 {
-		s = goset.From(groups)
+	if len(groups) == 0 {
+		return JWTGroupsFilter{}
 	}
-	return JWTGroupsFilter{s}
+	set := make(map[string]struct{}, len(groups))
+	for _, group := range groups {
+		set[group] = struct{}{}
+	}
+	return JWTGroupsFilter{&set}
+}
+
+func (f JWTGroupsFilter) groups() map[string]struct{} {
+	if f.set == nil {
+		return nil
+	}
+	return *f.set
 }
 
 func (f JWTGroupsFilter) Enabled() bool {
@@ -662,14 +674,12 @@ func (f JWTGroupsFilter) Enabled() bool {
 }
 
 func (f JWTGroupsFilter) IsAllowed(group string) bool {
-	return f.set == nil || f.set.Contains(group)
+	_, ok := f.groups()[group]
+	return ok || f.set == nil
 }
 
 func (f JWTGroupsFilter) ToSlice() []string {
-	if f.set == nil {
-		return nil
-	}
-	return slices.Sorted(f.set.Items())
+	return slices.Sorted(maps.Keys(f.groups()))
 }
 
 func (f JWTGroupsFilter) Hash() (uint64, error) {
@@ -677,12 +687,7 @@ func (f JWTGroupsFilter) Hash() (uint64, error) {
 }
 
 func (f JWTGroupsFilter) Equal(other JWTGroupsFilter) bool {
-	if f.set == nil && other.set == nil {
-		return true
-	} else if f.set == nil || other.set == nil {
-		return false
-	}
-	return f.set.Equal(other.set)
+	return maps.Equal(f.groups(), other.groups())
 }
 
 func MCPFromPB(src *configpb.MCP) *MCP {

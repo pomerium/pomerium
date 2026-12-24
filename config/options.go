@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -26,7 +25,6 @@ import (
 
 	"filippo.io/keygen"
 	"github.com/go-viper/mapstructure/v2"
-	goset "github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog"
 	"github.com/spf13/viper"
 	"github.com/volatiletech/null/v9"
@@ -1332,7 +1330,7 @@ func (o *Options) GetCodecType() configpb.CodecType {
 
 // GetAllRouteableHTTPHosts returns all the possible HTTP hosts handled by the Pomerium options.
 func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) {
-	hosts := goset.NewTreeSet(cmp.Compare[string])
+	hosts := []string{}
 	mcpHosts := make(map[string]bool)
 
 	if IsAuthenticate(o.Services) {
@@ -1342,7 +1340,7 @@ func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) 
 				return nil, nil, err
 			}
 			domains := urlutil.GetDomainsForURL(authenticateURL, !o.IsRuntimeFlagSet(RuntimeFlagMatchAnyIncomingPort))
-			hosts.InsertSlice(domains)
+			hosts = append(hosts, domains...)
 		}
 
 		if o.AuthenticateURLString != "" {
@@ -1351,7 +1349,7 @@ func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) 
 				return nil, nil, err
 			}
 			domains := urlutil.GetDomainsForURL(authenticateURL, !o.IsRuntimeFlagSet(RuntimeFlagMatchAnyIncomingPort))
-			hosts.InsertSlice(domains)
+			hosts = append(hosts, domains...)
 		}
 	}
 
@@ -1368,7 +1366,7 @@ func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) 
 			}
 
 			domains := urlutil.GetDomainsForURL(fromURL, !o.IsRuntimeFlagSet(RuntimeFlagMatchAnyIncomingPort))
-			hosts.InsertSlice(domains)
+			hosts = append(hosts, domains...)
 
 			// Track if the domains are associated with an MCP policy
 			if policy.IsMCPServer() {
@@ -1380,7 +1378,7 @@ func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) 
 			if policy.TLSDownstreamServerName != "" {
 				tlsURL := fromURL.ResolveReference(&url.URL{Host: policy.TLSDownstreamServerName})
 				tlsDomains := urlutil.GetDomainsForURL(tlsURL, !o.IsRuntimeFlagSet(RuntimeFlagMatchAnyIncomingPort))
-				hosts.InsertSlice(tlsDomains)
+				hosts = append(hosts, tlsDomains...)
 
 				// Track if the TLS domains are associated with an MCP policy
 				if policy.IsMCPServer() {
@@ -1392,7 +1390,8 @@ func (o *Options) GetAllRouteableHTTPHosts() ([]string, map[string]bool, error) 
 		}
 	}
 
-	return hosts.Slice(), mcpHosts, nil
+	slices.Sort(hosts)
+	return slices.Compact(hosts), mcpHosts, nil
 }
 
 // GetClientSecret gets the client secret.
@@ -1523,18 +1522,19 @@ func (o *Options) GetAuthorizeLogFields() []logfields.AuthorizeLogField {
 // both those explicitly added and those derived from "to" addresses for MCP
 // server routes.
 func (o *Options) GetMCPAllowedAsMetadataDomains() []string {
-	s := goset.NewTreeSet(strings.Compare)
+	domains := []string{}
 	for route := range o.GetAllPolicies() {
 		if route.MCP == nil || route.MCP.Server == nil {
 			continue
 		}
 
 		for _, to := range route.To {
-			s.Insert(to.URL.Hostname())
+			domains = append(domains, to.URL.Hostname())
 		}
 	}
-	s.InsertSlice(o.MCPAllowedASMetadataDomains)
-	return s.Slice()
+	domains = append(domains, o.MCPAllowedASMetadataDomains...)
+	slices.Sort(domains)
+	return slices.Compact(domains)
 }
 
 // NewCookie creates a new Cookie.

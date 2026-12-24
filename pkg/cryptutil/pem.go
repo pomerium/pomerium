@@ -7,8 +7,6 @@ import (
 	"encoding/pem"
 	"iter"
 	"slices"
-
-	"github.com/hashicorp/go-set/v3"
 )
 
 type signedCertificateIndex struct {
@@ -50,7 +48,7 @@ func (idx *signedCertificateIndex) depthMap() map[int]int {
 	depth := make(map[int]int)
 	for _, id := range idx.subjectKeyToID {
 		// use a set to avoid cycles
-		seen := set.From([]int{id})
+		seen := map[int]struct{}{id: {}}
 		for {
 			depth[id]++
 
@@ -64,10 +62,10 @@ func (idx *signedCertificateIndex) depthMap() map[int]int {
 				break
 			}
 
-			if seen.Contains(id) {
+			if _, ok := seen[id]; ok {
 				break
 			}
-			seen.Insert(id)
+			seen[id] = struct{}{}
 		}
 	}
 	return depth

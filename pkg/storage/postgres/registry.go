@@ -2,9 +2,9 @@ package postgres
 
 import (
 	"context"
+	"slices"
 	"time"
 
-	"github.com/hashicorp/go-set/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -37,10 +37,9 @@ func (backend registryServer) List(
 	}
 
 	res := new(registry.ServiceList)
-	s := set.New[registry.ServiceKind](len(all))
-	s.InsertSlice(req.GetKinds())
+	kinds := req.GetKinds()
 	for _, svc := range all {
-		if s.Size() == 0 || s.Contains(svc.GetKind()) {
+		if len(kinds) == 0 || slices.Contains(kinds, svc.GetKind()) {
 			res.Services = append(res.Services, svc)
 		}
 	}

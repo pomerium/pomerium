@@ -1,7 +1,6 @@
 package fileutil
 
 import (
-	"cmp"
 	"context"
 	"io"
 	"io/fs"
@@ -12,7 +11,6 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/zeebo/xxh3"
 
 	"github.com/pomerium/pomerium/internal/log"
@@ -106,13 +104,14 @@ func (w *Watcher) Watch(filePaths []string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	w.filePaths = set.TreeSetFrom(filePaths, cmp.Compare[string]).Slice()
+	w.filePaths = slices.Compact(slices.Sorted(slices.Values(filePaths)))
 
-	var dps []string
-	for _, fp := range filePaths {
+	dps := make([]string, 0, len(w.filePaths))
+	for _, fp := range w.filePaths {
 		dps = append(dps, filepath.Dir(fp))
 	}
-	w.directoryPaths = set.TreeSetFrom(dps, cmp.Compare[string]).Slice()
+	slices.Sort(dps)
+	w.directoryPaths = slices.Compact(dps)
 
 	w.checkLocked()
 }
@@ -288,14 +287,15 @@ func updateMap[TKey comparable, T any](
 	create func(k TKey) T,
 	remove func(k TKey, v T),
 ) {
+	s := make(map[TKey]struct{}, len(keys))
 	for _, k := range keys {
+		s[k] = struct{}{}
 		if _, ok := dst[k]; !ok {
 			dst[k] = create(k)
 		}
 	}
-	s := set.From(keys)
 	for k, v := range dst {
-		if !s.Contains(k) {
+		if _, ok := s[k]; !ok {
 			remove(k, v)
 			delete(dst, k)
 		}

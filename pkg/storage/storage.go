@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	set "github.com/hashicorp/go-set/v3"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -103,11 +102,13 @@ func GetPutOptions(opts ...PutOption) PutOptions {
 // of independent version assertions, and two assertions on one record cannot
 // both hold once either is written, so backends reject the batch up front.
 func CheckDistinctRecords(records []*databroker.Record) error {
-	seen := set.New[[2]string](len(records))
+	seen := make(map[[2]string]struct{}, len(records))
 	for _, record := range records {
-		if !seen.Insert([2]string{record.GetType(), record.GetId()}) {
+		key := [2]string{record.GetType(), record.GetId()}
+		if _, ok := seen[key]; ok {
 			return fmt.Errorf("record (type=%s id=%s): %w", record.GetType(), record.GetId(), databroker.ErrDuplicateRecord)
 		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }

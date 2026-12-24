@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"github.com/go-jose/go-jose/v4"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/errgroup"
@@ -349,7 +349,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 }
 
 // Internal endpoints that require a logged-in user.
-var internalPathsNeedingLogin = set.From([]string{
+var internalPathsNeedingLogin = []string{
 	endpoints.PathPomeriumJWT,
 	endpoints.PathPomeriumUser,
 	endpoints.PathPomeriumWebAuthn,
@@ -359,10 +359,10 @@ var internalPathsNeedingLogin = set.From([]string{
 	endpoints.PathPomeriumMCPClientCallback,
 	endpoints.PathPomeriumMCPConnect,
 	endpoints.PathPomeriumMCPRoutes,
-})
+}
 
 func (e *Evaluator) evaluateInternal(_ context.Context, req *Request) (*PolicyResponse, error) {
-	if internalPathsNeedingLogin.Contains(req.HTTP.Path) {
+	if slices.Contains(internalPathsNeedingLogin, req.HTTP.Path) {
 		if req.Session.ID == "" {
 			return &PolicyResponse{
 				Allow: NewRuleResult(false, criteria.ReasonUserUnauthenticated),

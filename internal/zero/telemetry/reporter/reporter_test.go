@@ -3,7 +3,6 @@ package reporter
 import (
 	"testing"
 
-	"github.com/hashicorp/go-set/v3"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -11,12 +10,12 @@ func Test_getResource(t *testing.T) {
 	t.Parallel()
 
 	r := getResource()
-	ks := set.New[string](0)
+	var ks []string
 	for _, attr := range r.Attributes() {
-		ks.Insert(string(attr.Key))
+		ks = append(ks, string(attr.Key))
 	}
-	assert.True(t, ks.Contains("pomerium.config.version"))
-	assert.True(t, ks.Contains("pomerium.envoy.version"))
-	assert.True(t, ks.Contains("pomerium.mcp.version"))
-	assert.True(t, ks.Contains("pomerium.ssh.version"))
+	assert.Contains(t, ks, "pomerium.config.version")
+	assert.Contains(t, ks, "pomerium.envoy.version")
+	assert.Contains(t, ks, "pomerium.mcp.version")
+	assert.Contains(t, ks, "pomerium.ssh.version")
 }

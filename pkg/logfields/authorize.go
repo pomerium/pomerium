@@ -3,8 +3,7 @@ package logfields
 import (
 	"errors"
 	"fmt"
-
-	"github.com/hashicorp/go-set/v3"
+	"slices"
 )
 
 // An AuthorizeLogField is a field in the authorize logs.
@@ -102,15 +101,13 @@ func DefaultAuthorizeLogFields() []AuthorizeLogField {
 // ErrUnknownAuthorizeLogField indicates that an authorize log field is unknown.
 var ErrUnknownAuthorizeLogField = errors.New("unknown authorize log field")
 
-var authorizeLogFieldLookup = set.From(AllAuthorizeLogFields())
-
 // Validate returns an error if the authorize log field is invalid.
 func (field AuthorizeLogField) Validate() error {
 	if _, ok := GetHeaderField(field); ok {
 		return nil
 	}
 
-	if !authorizeLogFieldLookup.Contains(field) {
+	if !slices.Contains(AllAuthorizeLogFields(), field) {
 		return fmt.Errorf("%w: %s", ErrUnknownAuthorizeLogField, field)
 	}
 

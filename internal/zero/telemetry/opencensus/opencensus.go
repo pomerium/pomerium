@@ -5,7 +5,6 @@ import (
 	"context"
 	"sync/atomic"
 
-	"github.com/hashicorp/go-set/v3"
 	"go.opentelemetry.io/otel/bridge/opencensus"
 	"go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -13,7 +12,7 @@ import (
 
 type Producer struct {
 	producer metric.Producer
-	filter   atomic.Pointer[set.Set[string]]
+	filter   atomic.Pointer[map[string]struct{}]
 }
 
 var _ metric.Producer = (*Producer)(nil)
@@ -27,7 +26,10 @@ func New() *Producer {
 }
 
 func (p *Producer) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, error) {
-	filter := p.filter.Load()
+	var filter map[string]struct{}
+	if fp := p.filter.Load(); fp != nil {
+		filter = *fp
+	}
 	metrics, err := p.producer.Produce(ctx)
 	if err != nil {
 		return nil, err
@@ -36,7 +38,7 @@ func (p *Producer) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, erro
 	for _, sm := range metrics {
 		var m []metricdata.Metrics
 		for _, metric := range sm.Metrics {
-			if filter.Contains(metric.Name) {
+			if _, ok := filter[metric.Name]; ok {
 				m = append(m, metric)
 			}
 		}
@@ -51,5 +53,9 @@ func (p *Producer) Produce(ctx context.Context) ([]metricdata.ScopeMetrics, erro
 }
 
 func (p *Producer) SetFilter(names []string) {
-	p.filter.Store(set.From(names))
+	filter := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		filter[name] = struct{}{}
+	}
+	p.filter.Store(&filter)
 }

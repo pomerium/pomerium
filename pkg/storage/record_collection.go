@@ -9,7 +9,6 @@ import (
 	"slices"
 
 	"github.com/gaissmai/bart"
-	set "github.com/hashicorp/go-set/v3"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -305,14 +304,12 @@ func intersection(xs [][]*databroker.Record) []*databroker.Record {
 			lookup[[2]string{e.GetType(), e.GetId()}]++
 		}
 	}
-	seen := set.New[[2]string](0)
 	for _, x := range xs {
 		for _, e := range x {
-			if lookup[[2]string{e.GetType(), e.GetId()}] == len(xs) {
-				if !seen.Contains([2]string{e.GetType(), e.GetId()}) {
-					final = append(final, e)
-					seen.Insert([2]string{e.GetType(), e.GetId()})
-				}
+			key := [2]string{e.GetType(), e.GetId()}
+			if lookup[key] == len(xs) {
+				final = append(final, e)
+				delete(lookup, key)
 			}
 		}
 	}
@@ -321,12 +318,12 @@ func intersection(xs [][]*databroker.Record) []*databroker.Record {
 
 func union(xs [][]*databroker.Record) []*databroker.Record {
 	var final []*databroker.Record
-	seen := set.New[[2]string](0)
+	seen := make(map[[2]string]struct{})
 	for _, x := range xs {
 		for _, e := range x {
-			if !seen.Contains([2]string{e.GetType(), e.GetId()}) {
+			if _, ok := seen[[2]string{e.GetType(), e.GetId()}]; !ok {
 				final = append(final, e)
-				seen.Insert([2]string{e.GetType(), e.GetId()})
+				seen[[2]string{e.GetType(), e.GetId()}] = struct{}{}
 			}
 		}
 	}

@@ -3,8 +3,7 @@ package logfields
 import (
 	"errors"
 	"fmt"
-
-	"github.com/hashicorp/go-set/v3"
+	"slices"
 )
 
 // An AccessLogField is a field in the access logs.
@@ -84,15 +83,13 @@ func DefaultAccessLogFields() []AccessLogField {
 // ErrUnknownAccessLogField indicates that an access log field is unknown.
 var ErrUnknownAccessLogField = errors.New("unknown access log field")
 
-var accessLogFieldLookup = set.From(AllAccessLogFields())
-
 // Validate returns an error if the access log field is invalid.
 func (field AccessLogField) Validate() error {
 	if _, ok := GetHeaderField(field); ok {
 		return nil
 	}
 
-	if !accessLogFieldLookup.Contains(field) {
+	if !slices.Contains(AllAccessLogFields(), field) {
 		return fmt.Errorf("%w: %s", ErrUnknownAccessLogField, field)
 	}
 

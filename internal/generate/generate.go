@@ -10,7 +10,6 @@ import (
 
 	"github.com/dave/jennifer/jen"
 	"github.com/ettle/strcase"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -35,7 +34,7 @@ func generateConfig(ctx context.Context) error {
 	f.ImportAlias("github.com/pomerium/pomerium/pkg/grpc/config", "configpb")
 	f.ImportAlias("github.com/pomerium/pomerium/pkg/nullable", ".")
 
-	excludeMessages := set.From([]string{
+	excludeMessages := []string{
 		"pomerium.config.CertificateInfo",
 		"pomerium.config.CircuitBreakerThresholds",
 		"pomerium.config.Config",
@@ -119,13 +118,13 @@ func generateConfig(ctx context.Context) error {
 		"pomerium.config.UpstreamTunnel",
 		"pomerium.config.VersionedConfig",
 		"pomerium.config.VersionedConfig.Condition",
-	})
+	}
 
 	var mds []protoreflect.MessageDescriptor
 	protoregistry.GlobalTypes.RangeMessages(func(mt protoreflect.MessageType) bool {
 		md := mt.Descriptor()
 		name := string(md.FullName())
-		if strings.HasPrefix(name, "pomerium.config.") && !excludeMessages.Contains(name) {
+		if strings.HasPrefix(name, "pomerium.config.") && !slices.Contains(excludeMessages, name) {
 			mds = append(mds, md)
 		}
 		return true

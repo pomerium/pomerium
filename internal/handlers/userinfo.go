@@ -3,7 +3,7 @@ package handlers
 import (
 	"net/http"
 
-	"github.com/pomerium/datasource/pkg/directory"
+	"github.com/pomerium/pomerium/internal/directory"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/pkg/diagnostics"
 	"github.com/pomerium/pomerium/pkg/grpc/identity"

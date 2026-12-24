@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hashicorp/go-set/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -212,14 +211,14 @@ func TestSyncSeesConcurrentWrites(t *testing.T) {
 	done := make(chan struct{})
 	go func() { writersDone.Wait(); close(done) }()
 
-	seen := set.New[string](0)
+	seen := make(map[string]struct{})
 	syncOnce := func() {
 		for record, err := range backend.Sync(ctx, "example", serverVersion, cursor, false) {
 			require.NoError(t, err)
 			if record.GetType() == storage.ControlFrameRecordType {
 				continue
 			}
-			seen.Insert(record.GetId())
+			seen[record.GetId()] = struct{}{}
 			cursor = max(cursor, record.GetVersion())
 		}
 	}
@@ -236,5 +235,5 @@ func TestSyncSeesConcurrentWrites(t *testing.T) {
 	}
 	syncOnce()
 
-	assert.Equal(t, writers*recordsPerWriter, seen.Size(), "the sync skipped records")
+	assert.Len(t, seen, writers*recordsPerWriter, "the sync skipped records")
 }

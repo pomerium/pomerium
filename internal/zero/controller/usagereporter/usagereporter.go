@@ -15,7 +15,6 @@ import (
 	"time"
 
 	backoff "github.com/cenkalti/backoff/v4"
-	set "github.com/hashicorp/go-set/v3"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/pomerium/pomerium/internal/log"
@@ -46,7 +45,7 @@ type UsageReporter struct {
 
 	mu       sync.Mutex
 	byUserID map[string]usageReporterRecord
-	updates  *set.Set[string]
+	updates  map[string]struct{}
 }
 
 // New creates a new UsageReporter.
@@ -57,7 +56,7 @@ func New(api API, pseudonymizationKey []byte, reportInterval time.Duration) *Usa
 		reportInterval:      reportInterval,
 
 		byUserID: make(map[string]usageReporterRecord),
-		updates:  set.New[string](0),
+		updates:  make(map[string]struct{}),
 	}
 }
 
@@ -132,11 +131,11 @@ func (ur *UsageReporter) runReporter(ctx context.Context) error {
 	for {
 		// collect the updated records since last run
 		ur.mu.Lock()
-		records := make([]usageReporterRecord, 0, ur.updates.Size())
-		for userID := range ur.updates.Items() {
+		records := make([]usageReporterRecord, 0, len(ur.updates))
+		for userID := range ur.updates {
 			records = append(records, ur.byUserID[userID])
 		}
-		ur.updates = set.New[string](0)
+		ur.updates = make(map[string]struct{})
 		ur.mu.Unlock()
 
 		if len(records) > 0 {
@@ -170,7 +169,7 @@ func (ur *UsageReporter) onUpdateSession(s *session.Session) {
 	nr.userID = userID
 	if nr != r {
 		ur.byUserID[userID] = nr
-		ur.updates.Insert(userID)
+		ur.updates[userID] = struct{}{}
 	}
 }
 
@@ -190,7 +189,7 @@ func (ur *UsageReporter) onUpdateUser(u *user.User) {
 	nr.userEmail = cmp.Or(nr.userEmail, u.GetEmail())
 	if nr != r {
 		ur.byUserID[userID] = nr
-		ur.updates.Insert(userID)
+		ur.updates[userID] = struct{}{}
 	}
 }
 

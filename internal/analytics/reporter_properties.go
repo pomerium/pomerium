@@ -14,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/posthog/posthog-go"
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/host"
@@ -93,7 +92,7 @@ func (r *reporter) CreatePosthogPropertiesForMemory(info *mem.VirtualMemoryStat)
 }
 
 func (r *reporter) CreatePosthogPropertiesForPolicies(cfg *config.Config) posthog.Properties {
-	trackedCriterionNames := set.From([]string{
+	trackedCriterionNames := []string{
 		"accept",
 		"authenticated_user",
 		"claim",
@@ -116,9 +115,9 @@ func (r *reporter) CreatePosthogPropertiesForPolicies(cfg *config.Config) postho
 		"ssh_username_matches_claim",
 		"ssh_username_matches_email",
 		"user",
-	})
+	}
 	getCriterionName := func(criterionName string) string {
-		if trackedCriterionNames.Contains(criterionName) {
+		if slices.Contains(trackedCriterionNames, criterionName) {
 			return criterionName
 		}
 		return "other"
@@ -275,7 +274,7 @@ func (r *reporter) CreatePosthogPropertiesForRouteSettings(cfg *config.Config) p
 		inherited.IdpAccessTokenAllowedAudiences = &configpb.Route_StringList{Values: settings.IdpAccessTokenAllowedAudiences.Values}
 	}
 
-	changedRouteSettings := set.NewTreeSet(strings.Compare)
+	changedRouteSettings := []string{}
 	for policy := range cfg.Options.GetAllPolicies() {
 		route, err := policy.ToProto()
 		if err != nil {
@@ -293,21 +292,23 @@ func (r *reporter) CreatePosthogPropertiesForRouteSettings(cfg *config.Config) p
 			return true
 		})
 
-		for _, field := range getChangedFields(inherited, route) {
+		for field := range getChangedFields(inherited, route) {
 			if name := getChangedRouteSettingsName(field); name != "" {
-				changedRouteSettings.Insert(name)
+				changedRouteSettings = append(changedRouteSettings, name)
 			}
 		}
 		if len(route.To) > 1 {
-			changedRouteSettings.Insert("load_balancing")
+			changedRouteSettings = append(changedRouteSettings, "load_balancing")
 		}
 		if proto.Size(route.GetMcp().GetServer()) > 0 {
-			changedRouteSettings.Insert("mcp")
+			changedRouteSettings = append(changedRouteSettings, "mcp")
 		}
 	}
 
+	slices.Sort(changedRouteSettings)
+
 	p := posthog.NewProperties()
-	p["changed_route_settings"] = changedRouteSettings.Slice()
+	p["changed_route_settings"] = slices.Compact(changedRouteSettings)
 	return normalizePropertyTypes(p)
 }
 
@@ -361,14 +362,15 @@ func (r *reporter) CreatePosthogPropertiesForSettings(cfg *config.Config) postho
 	}
 	p["services"] = getServicesName(cfg.Options.Services)
 
-	changedSettings := set.NewTreeSet(strings.Compare)
-	for _, field := range getChangedFields(config.NewDefaultOptions().ToProto().Settings, cfg.Options.ToProto().Settings) {
+	changedSettings := []string{}
+	for field := range getChangedFields(config.NewDefaultOptions().ToProto().Settings, cfg.Options.ToProto().Settings) {
 		if name := getChangedSettingsName(field); name != "" {
-			changedSettings.Insert(name)
+			changedSettings = append(changedSettings, name)
 		}
 	}
 
-	p["changed_settings"] = changedSettings.Slice()
+	slices.Sort(changedSettings)
+	p["changed_settings"] = slices.Compact(changedSettings)
 
 	return normalizePropertyTypes(p)
 }
@@ -397,8 +399,8 @@ func normalizePropertyTypes(p posthog.Properties) posthog.Properties {
 
 // getChangedFields returns the names of the top-level protobuf fields that
 // differ between x and y.
-func getChangedFields(x, y proto.Message) []string {
-	changed := set.New[string](0)
+func getChangedFields(x, y proto.Message) map[string]struct{} {
+	changed := make(map[string]struct{})
 	cmp.Equal(x, y, protocmp.Transform(),
 		cmp.Reporter(&cmpReporter{callback: func(path cmp.Path, result cmp.Result) {
 			if result.Equal() {
@@ -408,13 +410,13 @@ func getChangedFields(x, y proto.Message) []string {
 			for _, step := range path {
 				if field, ok := step.(cmp.MapIndex); ok {
 					if key, ok := reflect.TypeAssert[string](field.Key()); ok {
-						changed.Insert(key)
+						changed[key] = struct{}{}
 					}
 					return
 				}
 			}
 		}}))
-	return changed.Slice()
+	return changed
 }
 
 type cmpReporter struct {

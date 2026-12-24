@@ -48,4 +48,16 @@ func TestValidateTailscaleListenerSettings(t *testing.T) {
 			}),
 		}).ValidateTailscaleListenerSettings(),
 		"tailscale_listeners[0]: tailscale_listener: hostname must be non-empty")
+
+	listener := config.TailscaleListenerSettings{
+		AuthKey:  nullable.From("AUTH_KEY"),
+		Hostname: nullable.From("a"),
+	}
+	other := listener
+	other.Hostname = nullable.From("b")
+	assert.EqualError(t,
+		(&config.Options{
+			TailscaleListeners: nullable.From([]config.TailscaleListenerSettings{listener, other, listener}),
+		}).ValidateTailscaleListenerSettings(),
+		"config: tailscale_listeners[2]: hostname must be unique across listeners")
 }

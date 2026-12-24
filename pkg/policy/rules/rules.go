@@ -4,7 +4,7 @@ package rules
 import (
 	"github.com/open-policy-agent/opa/ast"
 
-	"github.com/pomerium/datasource/pkg/directory"
+	"github.com/pomerium/pomerium/internal/directory"
 )
 
 // GetSession gets the session for the given id.

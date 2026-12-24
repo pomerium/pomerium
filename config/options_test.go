@@ -929,7 +929,7 @@ func TestOptions_GetAllRouteableHTTPHosts(t *testing.T) {
 		AuthenticateURLString: "https://authenticate.example.com",
 		AuthorizeURLString:    "https://authorize.example.com",
 		DataBroker:            DataBrokerOptions{ServiceURL: "https://databroker.example.com"},
-		Policies:              []Policy{p1, p2, p3, p4},
+		Policies:              []Policy{p4, p1, p2, p3, p1},
 		Services:              "all",
 	}
 	hosts, mcpHosts, err := opts.GetAllRouteableHTTPHosts()

@@ -9,7 +9,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/volatiletech/null/v9"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -1069,10 +1068,10 @@ func (srv *backendConfigServer) putEntity(
 
 func (srv *backendConfigServer) updateLocalRecords(cfg *config.Config) {
 	// store all the known route IDs, so we can clean up names
-	routeIDs := set.New[string](0)
+	routeIDs := make(map[string]struct{})
 	for r := range cfg.Options.GetAllPolicies() {
 		routeID, _ := r.RouteID()
-		routeIDs.Insert(routeID)
+		routeIDs[routeID] = struct{}{}
 	}
 
 	pbcfg := cfg.Options.ToProto()
@@ -1118,7 +1117,7 @@ func (srv *backendConfigServer) updateLocalRecords(cfg *config.Config) {
 		if route.OriginatorId == nil {
 			route.OriginatorId = new("local")
 		}
-		if routeIDs.Contains(route.GetName()) {
+		if _, ok := routeIDs[route.GetName()]; ok {
 			route.Name = new(names[i])
 		}
 		protoutil.ScrubSensitive(route)

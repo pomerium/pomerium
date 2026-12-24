@@ -16,6 +16,7 @@ import (
 	"google.golang.org/protobuf/types/known/wrapperspb"
 	"gopkg.in/yaml.v3"
 
+	"github.com/pomerium/pomerium/internal/hashutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/nullable"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
@@ -427,4 +428,58 @@ func TestDecodeBase64BytesHookFunc(t *testing.T) {
 		"data": base64.StdEncoding.EncodeToString([]byte("TEST")),
 	})
 	assert.Equal(t, []byte("TEST"), obj.Data)
+}
+
+func TestJWTGroupsFilter(t *testing.T) {
+	t.Parallel()
+
+	for _, groups := range [][]string{nil, {}} {
+		f := NewJWTGroupsFilter(groups)
+		assert.False(t, f.Enabled())
+		assert.True(t, f.IsAllowed("a"))
+		assert.Nil(t, f.ToSlice())
+		assert.True(t, f.Equal(JWTGroupsFilter{}))
+		assert.False(t, f.Equal(NewJWTGroupsFilter([]string{""})))
+	}
+
+	f := NewJWTGroupsFilter([]string{"b", "a", "b"})
+	assert.True(t, f.Enabled())
+	assert.True(t, f.IsAllowed("a"))
+	assert.False(t, f.IsAllowed("c"))
+	assert.False(t, f.IsAllowed(""))
+	assert.Equal(t, []string{"a", "b"}, f.ToSlice())
+	assert.True(t, f.Equal(NewJWTGroupsFilter([]string{"a", "b"})))
+	assert.False(t, f.Equal(NewJWTGroupsFilter([]string{"a", "c"})))
+	assert.False(t, f.Equal(NewJWTGroupsFilter([]string{"a"})))
+	assert.False(t, f.Equal(JWTGroupsFilter{}))
+	assert.Empty(t, cmp.Diff(f, NewJWTGroupsFilter([]string{"a", "b"})))
+
+	same := f
+	assert.True(t, f == same)
+	assert.False(t, f == NewJWTGroupsFilter([]string{"a", "b"}))
+	assert.True(t, NewJWTGroupsFilter(nil) == JWTGroupsFilter{})
+}
+
+func TestJWTGroupsFilterHash(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		groups             []string
+		want, wantAsStruct uint64
+	}{
+		{nil, 0, 0x20df2ad4b9af9b1c},
+		{[]string{""}, 0x854121d5f7000a9d, 0x4f3da25e1754e11d},
+		{[]string{"a"}, 0xc9eee2631b99a3e5, 0x3002e90fea8fc351},
+		{[]string{"b", "a", "b"}, 0x6bc873a4a93ee34f, 0x30a0c7898b33e181},
+	} {
+		f := NewJWTGroupsFilter(tc.groups)
+
+		h, err := f.Hash()
+		assert.NoError(t, err)
+		assert.Equal(t, tc.want, h, "%q", tc.groups)
+
+		h, err = hashutil.Hash(struct{ Filter JWTGroupsFilter }{f})
+		assert.NoError(t, err)
+		assert.Equal(t, tc.wantAsStruct, h, "%q", tc.groups)
+	}
 }

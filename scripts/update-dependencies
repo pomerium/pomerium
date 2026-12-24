@@ -78,7 +78,6 @@ update-pomerium() {
 
 	require-command go
 
-	go-get-direct github.com/pomerium/datasource main
 	go-get-direct github.com/pomerium/protoutil main
 	go-get-direct github.com/pomerium/webauthn main
 	go mod tidy

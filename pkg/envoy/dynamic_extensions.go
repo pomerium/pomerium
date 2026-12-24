@@ -12,7 +12,6 @@ import (
 
 	xds_type_v3 "github.com/cncf/xds/go/xds/type/v3"
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
-	"github.com/hashicorp/go-set/v3"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -237,18 +236,18 @@ func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, in
 		return []string{}, []health.Attr{}, nil
 	}
 
-	extIDsToCheck := set.New[string](len(configuredExtensions))
+	extIDsToCheck := make(map[string]struct{}, len(configuredExtensions))
 	filePathsToID := map[string]string{}
 	for _, ext := range configuredExtensions {
-		extIDsToCheck.Insert(ext.id)
+		extIDsToCheck[ext.id] = struct{}{}
 		filePathsToID[ext.path] = ext.id
 	}
 
 	for _, loadedExt := range info.Loaded {
-		_ = extIDsToCheck.Remove(loadedExt.ID)
+		delete(extIDsToCheck, loadedExt.ID)
 	}
 
-	if extIDsToCheck.Size() == 0 {
+	if len(extIDsToCheck) == 0 {
 		return []string{}, slicesutil.Map(configuredExtensions, func(ext dynamicExtension) health.Attr {
 			return health.StrAttr(ext.id, "loaded")
 		}), nil
@@ -259,15 +258,17 @@ func (srv *Server) compareExtensions(configuredExtensions []dynamicExtension, in
 		if !ok {
 			continue
 		}
-		_ = extIDsToCheck.Remove(id)
+		delete(extIDsToCheck, id)
 		if failedExt.Err != "" {
 			retAttrs = append(retAttrs, health.StrAttr(id, fmt.Sprintf("extension failed to load : %s", failedExt.Err)))
 		} else {
 			retAttrs = append(retAttrs, health.StrAttr(id, "extension failed to load"))
 		}
 	}
-	for _, remainingID := range extIDsToCheck.Slice() {
+	notReported = make([]string, 0, len(extIDsToCheck))
+	for remainingID := range extIDsToCheck {
+		notReported = append(notReported, remainingID)
 		retAttrs = append(retAttrs, health.StrAttr(remainingID, "health not reported"))
 	}
-	return extIDsToCheck.Slice(), retAttrs, fmt.Errorf("not all configured extensions loaded")
+	return notReported, retAttrs, fmt.Errorf("not all configured extensions loaded")
 }

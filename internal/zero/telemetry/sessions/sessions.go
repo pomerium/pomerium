@@ -3,9 +3,9 @@ package sessions
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
-
-	"github.com/hashicorp/go-set/v3"
 
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -28,7 +28,7 @@ func CurrentUsers(
 		return nil, fmt.Errorf("fetching sessions: %w", err)
 	}
 
-	users := set.New[string](len(records))
+	users := make(map[string]struct{})
 	utcNow := time.Now().UTC()
 	threshold := time.Date(utcNow.Year(), utcNow.Month(), utcNow.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -47,8 +47,8 @@ func CurrentUsers(
 		if s.AccessedAt.AsTime().Before(threshold) {
 			continue
 		}
-		users.Insert(s.UserId)
+		users[s.UserId] = struct{}{}
 	}
 
-	return users.Slice(), nil
+	return slices.AppendSeq([]string{}, maps.Keys(users)), nil
 }

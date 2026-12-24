@@ -5,8 +5,6 @@ import (
 	"net"
 	"strconv"
 	"strings"
-
-	goset "github.com/hashicorp/go-set/v3"
 )
 
 // ValidateCookieSameSite validates the cookie same site option.
@@ -42,14 +40,15 @@ func (o *Options) ValidateTailscaleListenerSettings() error {
 		return nil
 	}
 
-	seen := goset.New[string](0)
+	seen := make(map[string]struct{})
 	for i, t := range o.TailscaleListeners.Value {
 		if err := t.Validate(); err != nil {
 			return fmt.Errorf("config: tailscale_listeners[%d]: %w", i, err)
 		}
-		if !seen.Insert(t.Hostname.Value) {
+		if _, ok := seen[t.Hostname.Value]; ok {
 			return fmt.Errorf("config: tailscale_listeners[%d]: hostname must be unique across listeners", i)
 		}
+		seen[t.Hostname.Value] = struct{}{}
 	}
 
 	return nil

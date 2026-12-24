@@ -6,8 +6,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"sync"
-
-	"github.com/hashicorp/go-set/v3"
 )
 
 // A PortAllocator allocates ports.
@@ -17,7 +15,7 @@ type PortAllocator interface {
 
 type ephemeralBindPortAllocator struct {
 	mu       sync.Mutex
-	reserved *set.Set[uint16]
+	reserved map[uint16]struct{}
 }
 
 // NewEphemeralBindPortAllocator creates a new PortAllocator that
@@ -25,7 +23,7 @@ type ephemeralBindPortAllocator struct {
 // it and using the assigned port as the allocated port.
 func NewEphemeralBindPortAllocator() PortAllocator {
 	return &ephemeralBindPortAllocator{
-		reserved: set.New[uint16](0),
+		reserved: make(map[uint16]struct{}),
 	}
 }
 
@@ -40,7 +38,8 @@ func (e *ephemeralBindPortAllocator) AllocatePort() (uint16, bool) {
 		}
 		port := uint16(li.Addr().(*net.TCPAddr).Port)
 		defer li.Close()
-		if e.reserved.Insert(port) {
+		if _, ok := e.reserved[port]; !ok {
+			e.reserved[port] = struct{}{}
 			return port, true
 		}
 	}

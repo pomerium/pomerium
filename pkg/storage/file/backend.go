@@ -10,7 +10,6 @@ import (
 
 	"github.com/cockroachdb/pebble/v2"
 	"github.com/gaissmai/bart"
-	"github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -709,10 +708,10 @@ func (backend *Backend) patchRecordsLocked(
 ) (patchedRecords []*databrokerpb.Record, err error) {
 	// update records
 	// keep track of each record type in the list so we can enforce options
-	recordTypes := set.New[string](len(records))
+	recordTypes := make(map[string]struct{})
 	patchedRecords = make([]*databrokerpb.Record, 0, len(records))
 	for _, record := range records {
-		recordTypes.Insert(record.GetType())
+		recordTypes[record.GetType()] = struct{}{}
 		record = proto.CloneOf(record)
 		err = backend.patchRecordLocked(rw, record, fields)
 		if isNotFound(err) {
@@ -725,7 +724,7 @@ func (backend *Backend) patchRecordsLocked(
 	}
 
 	// enforce options
-	for recordType := range recordTypes.Items() {
+	for recordType := range recordTypes {
 		err = backend.enforceOptionsLocked(rw, recordType)
 		if err != nil {
 			return nil, fmt.Errorf("pebble: error enforcing options (type=%s): %w",
@@ -754,9 +753,9 @@ func (backend *Backend) putRecordsLocked(
 
 	// update records
 	// keep track of each record type in the list so we can enforce options
-	recordTypes := set.New[string](len(records))
+	recordTypes := make(map[string]struct{})
 	for i := range records {
-		recordTypes.Insert(records[i].GetType())
+		recordTypes[records[i].GetType()] = struct{}{}
 		records[i] = proto.CloneOf(records[i])
 		err = backend.updateRecordLocked(rw, records[i])
 		if err != nil {
@@ -766,7 +765,7 @@ func (backend *Backend) putRecordsLocked(
 	}
 
 	// enforce options
-	for recordType := range recordTypes.Items() {
+	for recordType := range recordTypes {
 		err = backend.enforceOptionsLocked(rw, recordType)
 		if err != nil {
 			return fmt.Errorf("pebble: error enforcing options (type=%s): %w",
