@@ -70,11 +70,9 @@ func TestServer_waitForExit(t *testing.T) {
 	t.Run("handoff keeps active child on failed start and retires it on success", func(t *testing.T) {
 		t.Parallel()
 		srv := &Server{
-			ServerOptions: ServerOptions{
-				exitGracePeriod: 5 * time.Second,
-				adminAddress:    *netutil.NewInternalAddressForUnixSocket(filepath.Join(t.TempDir(), "admin.sock")),
-			},
-			shutdownC: make(chan error, 1),
+			exitGracePeriod: 5 * time.Second,
+			adminAddress:    *netutil.NewInternalAddressForUnixSocket(filepath.Join(t.TempDir(), "admin.sock")),
+			shutdownC:       make(chan error, 1),
 		}
 
 		srv.mu.Lock()
@@ -119,24 +117,20 @@ func TestServer_waitForExit(t *testing.T) {
 			exited := make(chan struct{})
 			retired := new(stdatomic.Bool)
 			srv := &Server{
-				ServerOptions: ServerOptions{
-					exitGracePeriod: tc.gracePeriod,
-					adminAddress:    *netutil.NewInternalAddressForUnixSocket(filepath.Join(t.TempDir(), "admin.sock")),
-				},
-				cmd:        cmd,
-				cmdExited:  exited,
-				cmdRetired: retired,
-				shutdownC:  make(chan error, 1),
+				exitGracePeriod: tc.gracePeriod,
+				adminAddress:    *netutil.NewInternalAddressForUnixSocket(filepath.Join(t.TempDir(), "admin.sock")),
+				cmd:             cmd,
+				cmdExited:       exited,
+				cmdRetired:      retired,
+				shutdownC:       make(chan error, 1),
 			}
 
 			var waitErr error
 			var wg sync.WaitGroup
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				defer close(exited)
 				waitErr = srv.waitForExit(t.Context(), cmd, retired)
-			}()
+			})
 
 			require.NoError(t, srv.Close())
 			wg.Wait()
