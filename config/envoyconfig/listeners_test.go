@@ -136,8 +136,8 @@ func Test_buildMetricsHTTPConnectionManagerFilter(t *testing.T) {
 	t.Parallel()
 
 	cacheDir, _ := os.UserCacheDir()
-	certFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-crt-5a353247453159375849565a.pem")
-	keyFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-key-3159554e32473758435257364b.pem")
+	certFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-crt-4030548de3a39cdf.pem")
+	keyFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-key-816aff6b3c71fbac.pem")
 
 	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	li, err := b.buildMetricsListener(config.New(&config.Options{

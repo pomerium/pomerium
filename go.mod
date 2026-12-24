@@ -72,7 +72,6 @@ require (
 	github.com/jxskiss/base62 v1.1.0
 	github.com/klauspost/compress v1.20.5
 	github.com/libp2p/go-reuseport v0.4.0
-	github.com/martinlindhe/base36 v1.1.1
 	github.com/mholt/acmez/v3 v3.1.7
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mitchellh/hashstructure/v2 v2.0.2
