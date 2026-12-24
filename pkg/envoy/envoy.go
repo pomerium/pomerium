@@ -26,7 +26,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/natefinch/atomic"
 	"github.com/rs/zerolog"
-	"github.com/shirou/gopsutil/v3/process"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/pomerium/pomerium/config"
@@ -48,17 +47,16 @@ const (
 // A Server is a pomerium proxy implemented via envoy.
 type Server struct {
 	ServerOptions
-	wd        string
-	cmd       *exec.Cmd
-	cmdExited chan struct{}
-	closing   stdatomic.Bool
+	wd         string
+	cmd        *exec.Cmd
+	cmdExited  chan struct{}
+	cmdRetired *stdatomic.Bool
+	closing    stdatomic.Bool
 
 	builder            *envoyconfig.Builder
 	resourceMonitor    ResourceMonitor
 	grpcPort, httpPort string
 	envoyPath          string
-
-	monitorProcessCancel context.CancelFunc
 
 	mu                                sync.Mutex
 	shutdownC                         chan error
@@ -126,16 +124,15 @@ func NewServer(
 	}
 
 	srv := &Server{
-		ServerOptions:        options,
-		wd:                   path.Dir(envoyPath),
-		builder:              builder,
-		grpcPort:             src.GetConfig().GRPCPort,
-		httpPort:             src.GetConfig().HTTPPort,
-		envoyPath:            envoyPath,
-		shutdownC:            shutdown,
-		monitorProcessCancel: func() {},
-		recordingServer:      stdatomic.Pointer[recording.Server]{},
-		recordingServerDone:  make(chan struct{}, 1),
+		ServerOptions:       options,
+		wd:                  path.Dir(envoyPath),
+		builder:             builder,
+		grpcPort:            src.GetConfig().GRPCPort,
+		httpPort:            src.GetConfig().HTTPPort,
+		envoyPath:           envoyPath,
+		shutdownC:           shutdown,
+		recordingServer:     stdatomic.Pointer[recording.Server]{},
+		recordingServerDone: make(chan struct{}, 1),
 	}
 	go srv.runProcessCollector(ctx)
 
@@ -217,7 +214,6 @@ func (srv *Server) Close() error {
 	}
 	health.ReportTerminating(health.EnvoyServer)
 	defer close(srv.shutdownC)
-	srv.monitorProcessCancel()
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
@@ -287,9 +283,6 @@ func (srv *Server) update(ctx context.Context, cfg *config.Config) {
 }
 
 func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
-	// cancel any process monitor since we will be killing the previous process
-	srv.monitorProcessCancel()
-
 	dynCfg, err := srv.configureDynamicExtensions(ctx, cfg, srv.ServerOptions.dynamicExtensionPaths)
 	if err != nil {
 		return fmt.Errorf("envoy: failed to configure dynamic extensions: %w", err)
@@ -337,17 +330,20 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	cmd.Dir = srv.wd
 	cmd.Env = append(cmd.Env, srv.extraEnvVars...)
 
+	return srv.startCommandLocked(ctx, cmd)
+}
+
+func (srv *Server) startCommandLocked(ctx context.Context, cmd *exec.Cmd) error {
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return fmt.Errorf("error creating stderr pipe for envoy: %w", err)
 	}
-	go srv.handleLogs(ctx, stderr)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
+		_ = stderr.Close()
 		return fmt.Errorf("error creating stdout pipe for envoy: %w", err)
 	}
-	go srv.handleLogs(ctx, stdout)
 
 	// make sure envoy is killed if we're killed
 	cmd.SysProcAttr = sysProcAttr
@@ -357,28 +353,25 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 		health.ReportError(health.EnvoyServer, fmt.Errorf("error starting envoy : %w", err))
 		return fmt.Errorf("error starting envoy: %w", err)
 	}
-	// call Wait to avoid zombie processes
+	go srv.handleLogs(ctx, stderr)
+	go srv.handleLogs(ctx, stdout)
+
+	// Retire any still-running predecessor (Linux hot-reload) only after the
+	// replacement has started so a failed Start keeps the active child owned.
+	if srv.cmdRetired != nil {
+		srv.cmdRetired.Store(true)
+	}
+	pid := cmd.Process.Pid
 	exited := make(chan struct{})
+	retired := new(stdatomic.Bool)
+	srv.cmd = cmd
+	srv.cmdExited = exited
+	srv.cmdRetired = retired
+
+	// call Wait to avoid zombie processes and detect unexpected exits
 	go func() {
 		defer close(exited)
-		_ = cmd.Wait()
-	}()
-	go func() {
-		srv.readiness(ctx, exited)
-		log.Ctx(ctx).Debug().Msg("readiness check stopped")
-	}()
-
-	// monitor the process so we exit if it prematurely exits
-	var monitorProcessCtx context.Context
-	monitorProcessCtx, srv.monitorProcessCancel = context.WithCancel(context.WithoutCancel(ctx))
-
-	go func() {
-		pid := cmd.Process.Pid
-		err := srv.monitorProcess(monitorProcessCtx, int32(pid))
-		if err != nil && ctx.Err() == nil && !srv.closing.Load() {
-			// If the envoy subprocess exits and ctx is not done (or waiting for envoy
-			// to gracefully stop), issue a fatal error. If ctx is done, the server is
-			// already exiting, and envoy is expected to be stopped along with it.
+		if err := srv.waitForExit(ctx, cmd, retired); err != nil {
 			log.Ctx(ctx).
 				Fatal().
 				Int("pid", pid).
@@ -389,13 +382,17 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 			Debug().
 			Int("pid", pid).
 			Err(ctx.Err()).
-			Msg("envoy process monitor stopped")
+			Msg("envoy subprocess exited")
+	}()
+	go func() {
+		srv.readiness(ctx, exited)
+		log.Ctx(ctx).Debug().Msg("readiness check stopped")
 	}()
 
 	if srv.resourceMonitor != nil {
 		log.Ctx(ctx).Debug().Str("service", "envoy").Msg("starting resource monitor")
 		go func() {
-			err := srv.resourceMonitor.Run(ctx, cmd.Process.Pid)
+			err := srv.resourceMonitor.Run(ctx, pid)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
 					log.Ctx(ctx).Debug().Err(err).Str("service", "envoy").Msg("resource monitor stopped")
@@ -405,8 +402,6 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 			}
 		}()
 	}
-	srv.cmd = cmd
-	srv.cmdExited = exited
 
 	return nil
 }
@@ -545,29 +540,15 @@ func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
 	}
 }
 
-func (srv *Server) monitorProcess(ctx context.Context, pid int32) error {
-	log.Ctx(ctx).Debug().
-		Int32("pid", pid).
-		Msg("envoy: start monitoring subprocess")
-
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-
-	for {
-		exists, err := process.PidExistsWithContext(ctx, pid)
-		if err != nil {
-			return fmt.Errorf("envoy: error retrieving subprocess information: %w", err)
-		} else if !exists {
-			return errors.New("envoy: subprocess exited")
-		}
-
-		// wait for the next tick
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-		}
+func (srv *Server) waitForExit(ctx context.Context, cmd *exec.Cmd, retired *stdatomic.Bool) error {
+	waitErr := cmd.Wait()
+	if retired.Load() || srv.closing.Load() || ctx.Err() != nil {
+		return nil
 	}
+	if waitErr != nil {
+		return fmt.Errorf("envoy: subprocess exited: %w", waitErr)
+	}
+	return errors.New("envoy: subprocess exited")
 }
 
 func preserveRlimitNofile() error {
