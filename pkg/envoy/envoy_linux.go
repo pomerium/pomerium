@@ -63,16 +63,9 @@ func (srv *Server) runProcessCollector(ctx context.Context) {
 	}
 }
 
-func (srv *Server) prepareRunEnvoyCommand(ctx context.Context, sharedArgs []string) (exePath string, args []string) {
-	// release the previous process so we can hot-reload
-	if srv.cmd != nil && srv.cmd.Process != nil {
-		log.Ctx(ctx).Info().Msg("envoy: releasing envoy process for hot-reload")
-		err := srv.cmd.Process.Release()
-		if err != nil {
-			log.Ctx(ctx).Error().Err(err).Str("service", "envoy").Msg("envoy: failed to release envoy process for hot-reload")
-		}
-	}
-
+func (srv *Server) prepareRunEnvoyCommand(_ context.Context, sharedArgs []string) (exePath string, args []string) {
+	// Keep the previous process running for Envoy hot-reload; its existing Wait
+	// goroutine reaps it once it drains and exits.
 	args = make([]string, len(sharedArgs))
 	copy(args, sharedArgs)
 
