@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"golang.org/x/crypto/cryptobyte"
@@ -75,7 +76,15 @@ func ClientCertConstraintsFromConfig(
 	return constraints, nil
 }
 
-var isValidClientCertificateCache, _ = lru.New2Q[[5]string, bool](100)
+// invalidClientCertificateCacheTTL is how long to cache a failed verification
+const invalidClientCertificateCacheTTL = time.Minute
+
+type clientCertificateCacheEntry struct {
+	valid     bool
+	expiresAt time.Time
+}
+
+var isValidClientCertificateCache, _ = lru.New2Q[[5]string, clientCertificateCacheEntry](100)
 
 func isValidClientCertificate(
 	ca, crl string, certInfo ClientCertificateInfo, constraints ClientCertConstraints,
@@ -99,9 +108,9 @@ func isValidClientCertificate(
 
 	cacheKey := [5]string{ca, crl, cert, intermediates, string(constraintsJSON)}
 
-	value, ok := isValidClientCertificateCache.Get(cacheKey)
-	if ok {
-		return value, nil
+	entry, ok := isValidClientCertificateCache.Get(cacheKey)
+	if ok && !time.Now().After(entry.expiresAt) {
+		return entry.valid, nil
 	}
 
 	roots := x509.NewCertPool()
@@ -120,25 +129,31 @@ func isValidClientCertificate(
 		return false, err
 	}
 
-	verifyErr := verifyClientCertificate(xcert, roots, intermediatesPool, crls, constraints)
+	expiresAt, verifyErr := verifyClientCertificate(xcert, roots, intermediatesPool, crls, constraints)
 	valid := verifyErr == nil
 
 	if verifyErr != nil {
 		log.Debug().Err(verifyErr).Msg("client certificate failed verification: %w")
+		expiresAt = time.Now().Add(invalidClientCertificateCacheTTL)
 	}
 
-	isValidClientCertificateCache.Add(cacheKey, valid)
+	isValidClientCertificateCache.Add(cacheKey, clientCertificateCacheEntry{
+		valid:     valid,
+		expiresAt: expiresAt,
+	})
 
 	return valid, nil
 }
 
+// verifyClientCertificate verifies a client certificate. On success it returns
+// the time after which the certificate must be verified again.
 func verifyClientCertificate(
 	cert *x509.Certificate,
 	roots *x509.CertPool,
 	intermediates *x509.CertPool,
 	crls map[string]*x509.RevocationList,
 	constraints ClientCertConstraints,
-) error {
+) (expiresAt time.Time, err error) {
 	// If a SubjectAltName extension is:
 	//  - marked as critical, and
 	//  - contains only name types that are not recognized by the Go standard
@@ -155,22 +170,42 @@ func verifyClientCertificate(
 		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	})
 	if err != nil {
-		return err
+		return time.Time{}, err
 	}
 
 	// At least one of the verified chains must also pass revocation checking
-	// and satisfy any additional constraints.
+	// and satisfy any additional constraints. If there are several, the
+	// certificate remains valid until the last of them expires.
 	err = errors.New("internal error: no verified chains")
 	for _, chain := range chains {
-		err = validateClientCertificateChain(chain, crls, constraints)
-		if err == nil {
-			return nil
+		chainErr := validateClientCertificateChain(chain, crls, constraints)
+		if chainErr != nil {
+			err = chainErr
+			continue
 		}
+		if t := chainExpiresAt(chain); t.After(expiresAt) {
+			expiresAt = t
+		}
+	}
+	if !expiresAt.IsZero() {
+		return expiresAt, nil
 	}
 
 	// Return an error from one of the chains that did not validate.
 	// (In the common case there will be at most one verified chain.)
-	return err
+	return time.Time{}, err
+}
+
+// chainExpiresAt returns the earliest expiry of any certificate in the chain,
+// including the root. The chain must not be empty.
+func chainExpiresAt(chain []*x509.Certificate) time.Time {
+	expiresAt := chain[0].NotAfter
+	for _, cert := range chain[1:] {
+		if cert.NotAfter.Before(expiresAt) {
+			expiresAt = cert.NotAfter
+		}
+	}
+	return expiresAt
 }
 
 func validateClientCertificateChain(
