@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -15,6 +16,8 @@ import (
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
 	"github.com/pomerium/pomerium/internal/events"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
+	"github.com/pomerium/pomerium/pkg/endpoints"
+	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/netutil"
 )
 
@@ -86,4 +89,59 @@ func TestServerHTTP(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, expected, bs)
 	})
+}
+
+func TestServerHealthProviderReload(t *testing.T) {
+	t.Parallel()
+
+	ports, err := netutil.AllocatePorts(5)
+	require.NoError(t, err)
+
+	ctx := t.Context()
+	cfg := newTestConfig(ports)
+	cfg.Options.Services = config.ServiceAuthenticate
+
+	src := config.NewStaticSource(cfg)
+	srv, err := NewServer(ctx, cfg, config.NewMetricsManager(ctx, src), events.New(), filemgr.NewManager(filemgr.WithCacheDir(t.TempDir())))
+	require.NoError(t, err)
+
+	getChecks := func() []health.Check {
+		rec := httptest.NewRecorder()
+		srv.HealthCheckRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, endpoints.PathStatus, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+
+		var payload struct {
+			Checks []health.Check `json:"checks"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		return payload.Checks
+	}
+
+	getProbeKeys := func(path string) map[string]any {
+		rec := httptest.NewRecorder()
+		srv.HealthCheckRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+
+		var payload map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &payload))
+		return payload
+	}
+
+	checks := getChecks()
+	assert.Contains(t, checks, health.AuthenticateService)
+	assert.NotContains(t, checks, health.ProxyService)
+	readyChecks := getProbeKeys(endpoints.PathReadyz)
+	assert.Contains(t, readyChecks, string(health.AuthenticateService))
+	assert.NotContains(t, readyChecks, string(health.ProxyService))
+
+	nextCfg := cfg.Clone()
+	nextCfg.Options.Services = config.ServiceProxy
+	srv.updateHealthProviders(ctx, nextCfg)
+
+	checks = getChecks()
+	assert.NotContains(t, checks, health.AuthenticateService)
+	assert.Contains(t, checks, health.ProxyService)
+	readyChecks = getProbeKeys(endpoints.PathReadyz)
+	assert.NotContains(t, readyChecks, string(health.AuthenticateService))
+	assert.Contains(t, readyChecks, string(health.ProxyService))
 }

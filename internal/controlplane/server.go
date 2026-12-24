@@ -545,7 +545,6 @@ func (srv *Server) updateHealthProviders(ctx context.Context, cfg *config.Config
 		log.Ctx(ctx).Error().Err(err).Msg("health stream: failed to load shared key, will not update")
 	}
 	srv.ProbeProvider.Store(httpProvider)
-	mgr.Register(health.ProviderHTTP, httpProvider)
 	mgr.Register(health.ProviderMetrics, metricsProvider)
 	srv.configureExtraProviders(ctx, cfg, mgr, checks)
 }
