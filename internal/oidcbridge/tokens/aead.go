@@ -2,19 +2,17 @@ package tokens
 
 import (
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"errors"
-	"io"
 
 	"golang.org/x/crypto/chacha20poly1305"
-	"golang.org/x/crypto/hkdf"
 )
 
 func DeriveEncryptionCipher(sharedSecret []byte) (cipher.AEAD, error) {
-	r := hkdf.New(sha256.New, sharedSecret, nil, []byte("authenticate-oidc-encryption-key"))
-	encryptionKey := make([]byte, chacha20poly1305.KeySize)
-	if _, err := io.ReadFull(r, encryptionKey); err != nil {
+	encryptionKey, err := hkdf.Key(sha256.New, sharedSecret, nil, "authenticate-oidc-encryption-key", chacha20poly1305.KeySize)
+	if err != nil {
 		return nil, err
 	}
 	return chacha20poly1305.NewX(encryptionKey)

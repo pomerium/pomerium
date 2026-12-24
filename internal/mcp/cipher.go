@@ -2,11 +2,9 @@ package mcp
 
 import (
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"fmt"
-	"io"
-
-	"golang.org/x/crypto/hkdf"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -20,29 +18,11 @@ func getCipher(
 		return nil, fmt.Errorf("shared key: %w", err)
 	}
 
-	rnd := hkdf.New(sha256.New, secret, nil, []byte("model-context-protocol"))
-	cipher, err := initCipher(rnd)
+	key, err := hkdf.Key(sha256.New, secret, nil, "model-context-protocol", cryptutil.DefaultKeySize)
 	if err != nil {
-		return nil, fmt.Errorf("new aead cipher: %w", err)
+		return nil, fmt.Errorf("derive key: %w", err)
 	}
-	return cipher, nil
-}
-
-func readKey(r io.Reader) ([]byte, error) {
-	b := make([]byte, cryptutil.DefaultKeySize)
-	_, err := io.ReadFull(r, b)
-	if err != nil {
-		return nil, fmt.Errorf("read from hkdf: %w", err)
-	}
-	return b, nil
-}
-
-func initCipher(r io.Reader) (cipher.AEAD, error) {
-	cipherKey, err := readKey(r)
-	if err != nil {
-		return nil, fmt.Errorf("read key: %w", err)
-	}
-	cipher, err := cryptutil.NewAEADCipher(cipherKey)
+	cipher, err := cryptutil.NewAEADCipher(key)
 	if err != nil {
 		return nil, fmt.Errorf("new aead cipher: %w", err)
 	}

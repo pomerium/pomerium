@@ -2,9 +2,9 @@ package e2e
 
 import (
 	"context"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,7 +16,6 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/hkdf"
 	"golang.org/x/oauth2"
 
 	"github.com/pomerium/pomerium/config"
@@ -163,8 +162,7 @@ func TestMCPTokensIssuedBeforeHostBinding(t *testing.T) {
 // issuedBeforeHostBinding also clears the host of token's stored refresh record.
 func issuedBeforeHostBinding(t *testing.T, env testenv.Environment, host, clientID string, token *oauth2.Token) *oauth2.Token {
 	t.Helper()
-	key := make([]byte, cryptutil.DefaultKeySize)
-	_, err := io.ReadFull(hkdf.New(sha256.New, env.SharedSecret(), nil, []byte("model-context-protocol")), key)
+	key, err := hkdf.Key(sha256.New, env.SharedSecret(), nil, "model-context-protocol", cryptutil.DefaultKeySize)
 	require.NoError(t, err)
 	c, err := cryptutil.NewAEADCipher(key)
 	require.NoError(t, err)

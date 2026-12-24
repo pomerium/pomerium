@@ -2,11 +2,10 @@ package hosted
 
 import (
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/url"
-
-	"golang.org/x/crypto/hkdf"
 
 	"github.com/pomerium/pomerium/pkg/grpc/identity"
 )
@@ -31,13 +30,12 @@ func DeriveProviderInfo(idp *identity.Provider, o Options) error {
 	if err != nil {
 		return err
 	}
-	r := hkdf.New(sha256.New, secret, nil, []byte("hosted-authenticate-derived-jwk"))
-	_, priv, err := ed25519.GenerateKey(r)
+	seed, err := hkdf.Key(sha256.New, secret, nil, "hosted-authenticate-derived-jwk", ed25519.SeedSize)
 	if err != nil {
 		return err
 	}
 	idp.ClientId = authenticateURL.String()
-	idp.ClientSecret = base64.RawStdEncoding.EncodeToString(priv)
+	idp.ClientSecret = base64.RawStdEncoding.EncodeToString(ed25519.NewKeyFromSeed(seed))
 
 	if idp.Url == "" {
 		idp.Url = DefaultProviderURL

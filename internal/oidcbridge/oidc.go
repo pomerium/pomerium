@@ -2,6 +2,7 @@ package oidcbridge
 
 import (
 	"crypto"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
@@ -9,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -20,7 +20,6 @@ import (
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/rs/zerolog/log"
-	"golang.org/x/crypto/hkdf"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/pomerium/pomerium/config"
@@ -101,12 +100,11 @@ func NewHandlers(
 }
 
 func deriveJWKS(sharedSecret []byte) (*jose.JSONWebKeySet, error) {
-	r := hkdf.New(sha256.New, sharedSecret, nil, []byte("authenticate-oidc-signing-key"))
-	var seed [32]byte
-	if _, err := io.ReadFull(r, seed[:]); err != nil {
+	seed, err := hkdf.Key(sha256.New, sharedSecret, nil, "authenticate-oidc-signing-key", 32)
+	if err != nil {
 		return nil, err
 	}
-	signingKey, err := keygen.RSA(4096, seed[:])
+	signingKey, err := keygen.RSA(4096, seed)
 	if err != nil {
 		return nil, err
 	}

@@ -3,6 +3,7 @@ package tokens
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -10,6 +11,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/chacha20poly1305"
 )
+
+// Other replicas and earlier releases issue codes and access tokens with this key.
+func TestDeriveEncryptionCipher(t *testing.T) {
+	aead, err := DeriveEncryptionCipher([]byte("12345678901234567890123456789012"))
+	require.NoError(t, err)
+
+	ciphertext := aead.Seal(nil, make([]byte, aead.NonceSize()), []byte("example"), nil)
+	assert.Equal(t, "c5a5e766fc92f7991867a7d5cebe7e9f76ff44c3e4f479", hex.EncodeToString(ciphertext))
+}
 
 func TestCodeEncryptor(t *testing.T) {
 	cipherKey := make([]byte, chacha20poly1305.KeySize)
