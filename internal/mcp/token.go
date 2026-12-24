@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"crypto/cipher"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -55,38 +56,61 @@ func NewAccessTokens(cfg *config.Config) (*AccessTokens, error) {
 	return &AccessTokens{cipher: c}, nil
 }
 
-// GetAccessTokenForSession returns an access token for a given session and expiration time.
-func (t AccessTokens) GetAccessTokenForSession(sessionID string, sessionExpiresAt time.Time) (string, error) {
-	return t.GetAccessTokenForSessionWithVersion(sessionID, 0, sessionExpiresAt)
+// GetCrossHostAccessToken returns an access token, valid on every host, for
+// the upstream of an MCP client route.
+func (t AccessTokens) GetCrossHostAccessToken(sessionID string, sessionExpiresAt time.Time) (string, error) {
+	return t.seal(opaquetoken.TypeCrossHostAccess, sessionID, 0, sessionExpiresAt, "")
 }
 
-// GetAccessTokenForSessionWithVersion returns an access token that also carries
-// the session's databroker record version, so the authorize service can read
-// the session with a read-your-writes (minimum-version) guarantee.
-func (t AccessTokens) GetAccessTokenForSessionWithVersion(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time) (string, error) {
-	token, err := opaquetoken.Seal(opaquetoken.TypeAccess, sessionID, sessionExpiresAt, "", t.cipher, sessionRecordVersion)
+// GetHostBoundAccessToken returns an access token, valid only on host, that
+// carries the session's record version.
+func (t AccessTokens) GetHostBoundAccessToken(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time, host string) (string, error) {
+	host, err := tokenHost(host)
+	if err != nil {
+		return "", err
+	}
+	return t.seal(opaquetoken.TypeAccess, sessionID, sessionRecordVersion, sessionExpiresAt, host)
+}
+
+func (t AccessTokens) seal(typ opaquetoken.Type, sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time, ad string) (string, error) {
+	token, err := opaquetoken.Seal(typ, sessionID, sessionExpiresAt, ad, t.cipher, sessionRecordVersion)
 	if err != nil {
 		return "", err
 	}
 	return accessTokenPrefix + token, nil
 }
 
-// GetSessionAndVersionFromAccessToken decrypts the access token and returns the
-// underlying session ID together with the databroker record version recorded at
-// issuance time (zero if none).
-func (t AccessTokens) GetSessionAndVersionFromAccessToken(accessToken string) (string, uint64, error) {
-	payload, err := opaquetoken.Open(opaquetoken.TypeAccess, strings.TrimPrefix(accessToken, accessTokenPrefix), t.cipher, "", time.Now())
+// GetSessionAndVersionFromAccessToken returns the session ID and record version
+// (zero if none) of an access token presented on host.
+func (t AccessTokens) GetSessionAndVersionFromAccessToken(accessToken, host string) (string, uint64, error) {
+	host, err := tokenHost(host)
 	if err != nil {
 		return "", 0, err
 	}
-
+	token, now := strings.TrimPrefix(accessToken, accessTokenPrefix), time.Now()
+	payload, err := opaquetoken.Open(opaquetoken.TypeAccess, token, t.cipher, host, now)
+	if err != nil {
+		var crossHostErr error
+		payload, crossHostErr = opaquetoken.Open(opaquetoken.TypeCrossHostAccess, token, t.cipher, "", now)
+		if crossHostErr != nil {
+			return "", 0, errors.Join(err, crossHostErr)
+		}
+	}
 	return payload.GetId(), payload.GetRecordVersion(), nil
 }
 
-// GetAccessTokenForSessionWithVersion is
-// AccessTokens.GetAccessTokenForSessionWithVersion with the Handler's cipher.
-func (srv *Handler) GetAccessTokenForSessionWithVersion(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time) (string, error) {
-	return AccessTokens{cipher: srv.cipher}.GetAccessTokenForSessionWithVersion(sessionID, sessionRecordVersion, sessionExpiresAt)
+func tokenHost(host string) (string, error) {
+	host = strings.ToLower(canonicalHost("https", host))
+	if host == "" {
+		return "", errors.New("empty host")
+	}
+	return host, nil
+}
+
+// GetHostBoundAccessToken is AccessTokens.GetHostBoundAccessToken with the
+// Handler's cipher.
+func (srv *Handler) GetHostBoundAccessToken(sessionID string, sessionRecordVersion uint64, sessionExpiresAt time.Time, host string) (string, error) {
+	return AccessTokens{cipher: srv.cipher}.GetHostBoundAccessToken(sessionID, sessionRecordVersion, sessionExpiresAt, host)
 }
 
 // CreateRefreshToken creates a refresh token for a given session and client.
@@ -105,6 +129,6 @@ func (srv *Handler) DecryptRefreshToken(refreshToken string, clientID string) (*
 
 // GetSessionAndVersionFromAccessToken is
 // AccessTokens.GetSessionAndVersionFromAccessToken with the Handler's cipher.
-func (srv *Handler) GetSessionAndVersionFromAccessToken(accessToken string) (string, uint64, error) {
-	return AccessTokens{cipher: srv.cipher}.GetSessionAndVersionFromAccessToken(accessToken)
+func (srv *Handler) GetSessionAndVersionFromAccessToken(accessToken, host string) (string, uint64, error) {
+	return AccessTokens{cipher: srv.cipher}.GetSessionAndVersionFromAccessToken(accessToken, host)
 }
