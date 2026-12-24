@@ -2,12 +2,10 @@ package derivecert
 
 import (
 	"bytes"
-	"crypto/ecdsa"
-	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"io"
 
-	"filippo.io/keygen"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -34,6 +32,11 @@ func newReader(readerType readerType, psk []byte, domains ...string) io.Reader {
 	return hkdf.New(sha256.New, buf.Bytes(), nil, nil)
 }
 
-func deriveKey(r io.Reader) (*ecdsa.PrivateKey, error) {
-	return keygen.ECDSALegacy(elliptic.P256(), r)
+func deriveKey(r io.Reader) (*mldsa.PrivateKey, error) {
+	var seed [mldsa.PrivateKeySize]byte
+	_, err := io.ReadFull(r, seed[:])
+	if err != nil {
+		return nil, err
+	}
+	return mldsa.NewPrivateKey(mldsa.MLDSA87(), seed[:])
 }
