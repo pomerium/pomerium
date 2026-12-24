@@ -21,7 +21,6 @@ func (srv *Server) registerAccessLogHandlers() {
 
 // StreamAccessLogs receives logs from envoy and prints them to stdout.
 func (srv *Server) StreamAccessLogs(stream envoy_service_accesslog_v3.AccessLogService_StreamAccessLogsServer) error {
-	var logName string
 	for {
 		msg, err := stream.Recv()
 		if err != nil {
@@ -33,14 +32,11 @@ func (srv *Server) StreamAccessLogs(stream envoy_service_accesslog_v3.AccessLogS
 			return err
 		}
 
-		if msg.Identifier != nil {
-			logName = msg.Identifier.LogName
-		}
-
-		if logName == "ingress-http-listener" {
-			accessLogListener(stream.Context(), msg)
-		} else {
+		switch {
+		case msg.GetHttpLogs() != nil:
 			srv.accessLogHTTP(stream.Context(), msg)
+		case msg.GetTcpLogs() != nil:
+			accessLogListener(stream.Context(), msg)
 		}
 	}
 }
@@ -67,7 +63,7 @@ func accessLogListener(
 func (srv *Server) accessLogHTTP(
 	ctx context.Context, msg *envoy_service_accesslog_v3.StreamAccessLogsMessage,
 ) {
-	for _, entry := range msg.GetHttpLogs().LogEntry {
+	for _, entry := range msg.GetHttpLogs().GetLogEntry() {
 		reqPath := entry.GetRequest().GetPath()
 		var evt *zerolog.Event
 		if reqPath == endpoints.PathPing || reqPath == endpoints.PathHealthz {
@@ -143,15 +139,15 @@ func populateLogEvent(
 }
 
 func PopulateCertEventDict(cert *envoy_data_accesslog_v3.TLSProperties_CertificateProperties, dict *zerolog.Event) {
-	if cert.Issuer != "" {
-		dict.Str("issuer", cert.Issuer)
+	if cert.GetIssuer() != "" {
+		dict.Str("issuer", cert.GetIssuer())
 	}
-	if cert.Subject != "" {
-		dict.Str("subject", cert.Subject)
+	if cert.GetSubject() != "" {
+		dict.Str("subject", cert.GetSubject())
 	}
-	if len(cert.SubjectAltName) > 0 {
+	if len(cert.GetSubjectAltName()) > 0 {
 		arr := zerolog.Arr()
-		for _, san := range cert.SubjectAltName {
+		for _, san := range cert.GetSubjectAltName() {
 			// follow openssl GENERAL_NAME_print formatting
 			// envoy only provides dns and uri SANs at the moment
 			switch san := san.GetSan().(type) {
