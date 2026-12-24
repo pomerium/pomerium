@@ -40,6 +40,26 @@ Here are some of the expectations we have of contributors:
   - [Best Practices for Maintainers](https://opensource.guide/best-practices/)
   - [Shrinking Code Review](https://alexgaynor.net/2015/dec/29/shrinking-code-review/)
 
+## Choosing Go dependencies
+
+First check whether you can remove the operation. If you still need it, look for an existing Core helper. For example, `authorize/checkrequest` already converts Envoy request headers, and `pkg/protoutil` handles deterministic protobuf encoding. Keep generic utilities independent of protocol packages.
+
+For a new implementation, prefer the first tier that fits the behavior you need.
+
+| Tier | Where to look | Examples |
+| --- | --- | --- |
+| 1 | Go standard library at the version in `go.mod` | `slices`, `maps`, `cmp`, `net/http`, `crypto/hkdf` |
+| 2 | Maintained [Go subrepositories](https://go.dev/wiki/X-Repositories), protobuf, gRPC and Envoy go-control-plane | `x/oauth2` for PKCE, `x/sync` for concurrency, `proto.CloneOf` for messages, gRPC metadata and Envoy xDS resource types |
+| 3 | Libraries Core already uses for that feature | OpenTelemetry and Prometheus for telemetry, go-jose and go-oidc for identity, Connect for RPC |
+| 4 | Other existing dependencies | Reuse a cache or collection when its eviction or ordering rules match. Keep test helpers in tests. |
+| 5 | A new dependency | Explain what the earlier choices lack and which additional modules the change brings in. |
+
+Check the specific API. Experimental packages such as `x/exp` have different compatibility expectations. A module in `go.mod` might only support tests or tools. Use `go list -deps ./cmd/pomerium` to check the application and `go version -m` on the built binary to verify the linked modules.
+
+For a small utility, weigh the cost of maintaining a local implementation against the dependency it replaces. Preserve license and attribution when adapting upstream code. Prefer maintained implementations for cryptography and protocol parsing.
+
+When replacing an implementation, test observable behavior against the old one. Include fixed examples for stored identifiers and wire formats. Two encoders called Base62 can produce different strings for the same bytes.
+
 ## Docs
 
 Pomerium's documentation is available at <https://www.pomerium.com/docs>. If you find a typo, feel a section could be better described, or have an idea for a totally new application or section, don't hesitate to make a pull request change. There are few ways you can do this.
