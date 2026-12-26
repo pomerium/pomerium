@@ -359,6 +359,8 @@ var internalPathsNeedingLogin = set.From([]string{
 	endpoints.PathPomeriumMCPClientCallback,
 	endpoints.PathPomeriumMCPConnect,
 	endpoints.PathPomeriumMCPRoutes,
+	endpoints.PathPomeriumMCPRoutesDisconnect,
+	endpoints.PathPomeriumMCPRoutesRefresh,
 })
 
 func (e *Evaluator) evaluateInternal(_ context.Context, req *Request) (*PolicyResponse, error) {
