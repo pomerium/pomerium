@@ -81,8 +81,14 @@ func (e *headersEvaluatorEvaluation) execute(ctx context.Context) (*HeadersRespo
 	return e.response, err
 }
 
+// fillJWTAssertionHeader sets X-Pomerium-Jwt-Assertion on internal requests
+// and routes with pass_identity_headers enabled. Routes referencing
+// ${pomerium.jwt} in set_request_headers sign lazily in fillSetRequestHeaders.
 func (e *headersEvaluatorEvaluation) fillJWTAssertionHeader(ctx context.Context) {
-	e.response.Headers.Add("x-pomerium-jwt-assertion", e.getSignedJWT(ctx))
+	if !e.request.IsInternal && !e.request.PassIdentityHeaders {
+		return
+	}
+	e.response.Headers.Add(httputil.HeaderPomeriumJWTAssertion, e.getSignedJWT(ctx))
 }
 
 func (e *headersEvaluatorEvaluation) fillJWTClaimHeaders(ctx context.Context) error {
@@ -246,7 +252,8 @@ func (e *headersEvaluatorEvaluation) fillHeaders(ctx context.Context) error {
 // removeCallerCredentials strips the caller's credentials for Pomerium from
 // the request, so they are not forwarded upstream: a Pomerium JWT in any form
 // the session loader accepts, and the Authorization: Bearer token on routes
-// whose bearer_token_format makes Pomerium authenticate from it.
+// whose bearer_token_format makes Pomerium authenticate from it. It also strips
+// a caller's X-Pomerium-Jwt-Assertion when Pomerium does not sign its own.
 //
 // A header Pomerium sets itself (e.g. via set_request_headers) replaces the
 // caller's and is kept. Internal requests are left alone: Pomerium's own
@@ -258,6 +265,10 @@ func (e *headersEvaluatorEvaluation) removeCallerCredentials() {
 	headers := e.request.HTTP.Headers
 	for _, name := range header.CredentialHeaders(headers) {
 		e.removeCallerHeader(name)
+	}
+	assertionHeader := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion)
+	if _, ok := headers[assertionHeader]; ok {
+		e.removeCallerHeader(assertionHeader)
 	}
 	if _, ok := httputil.BearerToken(headers[httputil.HeaderAuthorization]); ok &&
 		config.ConsumesBearerToken(e.request.BearerTokenFormat) {
