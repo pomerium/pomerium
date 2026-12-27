@@ -1,8 +1,11 @@
 function remove_pomerium_cookie(cookie_name, cookie)
     local result = ""
     for c in cookie:gmatch("([^;]+)") do
-        c = c:gsub("^ +","")
+        c = c:gsub("^[ \t]+", "")
         local name = c:match("^([^=]+)")
+        if name ~= nil then
+            name = name:gsub("[ \t]+$", "")
+        end
         if name ~= cookie_name then
             if string.len(result) > 0 then
                 result = result .. "; " .. c

@@ -17,31 +17,57 @@ func TestLuaCleanUpstream(t *testing.T) {
 
 	bs, err := luaFS.ReadFile("luascripts/clean-upstream.lua")
 	require.NoError(t, err)
+	require.NoError(t, L.DoString(string(bs)))
 
-	err = L.DoString(string(bs))
-	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		cookie string
+		expect string
+	}{
+		{
+			name:   "standard cookies",
+			cookie: "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium=ey;_pomerium_test1=stillhere ; _pomerium_test2=stillhere",
+			expect: "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium_test1=stillhere ; _pomerium_test2=stillhere",
+		},
+		{
+			name:   "leading tabs and mixed whitespace",
+			cookie: "app=1;\t_pomerium=ey; \t_pomerium=ey2; keep=2",
+			expect: "app=1; keep=2",
+		},
+		{
+			name:   "trailing whitespace before equals",
+			cookie: "app=1; _pomerium \t=ey; keep=2",
+			expect: "app=1; keep=2",
+		},
+		{
+			name:   "tab-prefixed non-matching cookie and empty segment",
+			cookie: "app=1;\t_pomerium_other=1; \t ; \t_pomerium=ey",
+			expect: "app=1; _pomerium_other=1; ",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			headers := map[string]string{
+				"context-type": "text/plain",
+				"cookie":       tc.cookie,
+			}
+			metadata := map[string]any{
+				"remove_pomerium_cookie": "_pomerium",
+			}
+			handle := newLuaResponseHandle(L, headers, metadata, map[string]map[string]any{})
 
-	headers := map[string]string{
-		"context-type": "text/plain",
-		"cookie":       "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium=ey;_pomerium_test1=stillhere ; _pomerium_test2=stillhere",
+			err := L.CallByParam(lua.P{
+				Fn:      L.GetGlobal("envoy_on_request"),
+				NRet:    0,
+				Protect: true,
+			}, handle)
+			require.NoError(t, err)
+
+			assert.Equal(t, map[string]string{
+				"context-type": "text/plain",
+				"cookie":       tc.expect,
+			}, headers)
+		})
 	}
-	metadata := map[string]any{
-		"remove_pomerium_cookie": "_pomerium",
-	}
-	dynamicMetadata := map[string]map[string]any{}
-	handle := newLuaResponseHandle(L, headers, metadata, dynamicMetadata)
-
-	err = L.CallByParam(lua.P{
-		Fn:      L.GetGlobal("envoy_on_request"),
-		NRet:    0,
-		Protect: true,
-	}, handle)
-	require.NoError(t, err)
-
-	assert.Equal(t, map[string]string{
-		"context-type": "text/plain",
-		"cookie":       "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium_test1=stillhere ; _pomerium_test2=stillhere",
-	}, headers)
 }
 
 func TestLuaLocalReplyContentType(t *testing.T) {
