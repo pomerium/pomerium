@@ -5,10 +5,15 @@ permissions:
 on:
   schedule:
     - cron: "40 1 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       branch:
-        description: Branch to update (empty = main and the latest release branch)
+        description: Run from main. Choose a target branch or leave blank for main and the latest release.
         required: false
         type: string
   pull_request:
@@ -16,7 +21,9 @@ on:
       - main
     paths:
       - .github/workflows/update-dependencies.yaml
+      - .github/workflows/update-branch-dependencies.yaml
       - scripts/update-dependencies
+      - scripts/test-update-dependencies
 
 jobs:
   branches:
@@ -24,6 +31,16 @@ jobs:
     outputs:
       branches: ${{ steps.branches.outputs.branches }}
     steps:
+      - name: Checkout updater tests
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test updater
+        if: github.event_name == 'pull_request'
+        run: ./scripts/test-update-dependencies
+
       - name: Get Branches
         id: branches
         env:
@@ -39,10 +56,7 @@ jobs:
             branches="$(jq -cn --arg b "$release_branch" '["main", $b] | unique')"
             if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
               branches="$(gh api --paginate "repos/$GITHUB_REPOSITORY/branches?per_page=100" --jq '.[].name' \
-                | grep -E '^[0-9]+-[0-9]+-0$' \
-                | sort -t- -k1,1n -k2,2n \
-                | awk -v from="$release_branch" '$0 == from { on = 1 } on' \
-                | jq -Rcn '["main"] + [inputs]')"
+                | ./scripts/update-dependencies release-branches "$release_branch")"
             fi
           fi
           echo "branches=$branches" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,21 @@
+name: Update Branch Dependencies
+run-name: Update ${{ inputs.branch }} Dependencies
+
+# Older release branches still dispatch this workflow by filename.
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Branch to update
+        default: main
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  update-branch-dependencies:
+    uses: ./.github/workflows/update-dependencies.yaml
+    with:
+      branch: ${{ inputs.branch }}
+    secrets: inherit

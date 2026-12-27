@@ -29,28 +29,42 @@ get-tool-version() {
 
 	require-command mise
 
+	if ! awk -v tool="$_tool" '$1 == tool { found=1 } END { exit !found }' .tool-versions; then
+		return 0
+	fi
 	mise current "$_tool" | awk '{print $1; exit}'
 }
 
 get-docker-tag-with-version() {
-	local _name="${1?"name is required"}"
-	local _tag="${2?"tag is required"}"
-
-	require-command docker
-	require-command jq
-
-	echo "$_tag@$(docker buildx imagetools inspect --format '{{json .}}' "$_name":"$_tag" | jq -r .manifest.digest)"
+	local name="$1" tag="$2" digest
+	digest="$(docker buildx imagetools inspect --format '{{json .}}' "$name:$tag" | jq -er '.manifest.digest')"
+	if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+		echo "Missing or invalid digest for $name:$tag" >&2
+		return 1
+	fi
+	printf '%s@%s\n' "$tag" "$digest"
 }
 
 update-docker() {
-	local _go_tag
-	_go_tag="$(get-docker-tag-with-version golang "$(get-tool-version golang)-bookworm")"
-	local _nodejs_tag
-	_nodejs_tag="$(get-docker-tag-with-version node "$(get-tool-version nodejs)-bookworm")"
+	local go_version node_version go_tag node_tag file
+	if [[ ! -f scripts/update-dependencies || "$(pwd -P)" != "$(git rev-parse --show-toplevel)" ]]; then
+		echo "Run the update from the target repository root" >&2
+		return 1
+	fi
 
-	find . -type f -name "Dockerfile*" | while read -r _file; do
-		replace-in-file '^FROM golang:(.*) AS (.*)$' 'FROM golang:'"$_go_tag"' AS \2' "$_file"
-		replace-in-file '^FROM node:(.*) AS (.*)$' 'FROM node:'"$_nodejs_tag"' AS \2' "$_file"
+	# Resolve both images before touching any Dockerfile.
+	go_version="$(get-tool-version golang)"
+	node_version="$(get-tool-version nodejs)"
+	if [[ -z "$go_version" || -z "$node_version" ]]; then
+		echo "Both Go and Node must be pinned to update the build images" >&2
+		return 1
+	fi
+	go_tag="$(get-docker-tag-with-version golang "$go_version-bookworm")"
+	node_tag="$(get-docker-tag-with-version node "$node_version-bookworm")"
+
+	git ls-files -z -- 'Dockerfile*' '*/Dockerfile*' | while IFS= read -r -d '' file; do
+		replace-in-file '^FROM golang:(.*) AS (.*)$' 'FROM golang:'"$go_tag"' AS \2' "$file"
+		replace-in-file '^FROM node:(.*) AS (.*)$' 'FROM node:'"$node_tag"' AS \2' "$file"
 	done
 }
 
@@ -104,22 +118,58 @@ update-tools() {
 # go-modules github.com/pomerium/pomerium@main github.com/pomerium/sdk-go@main
 update-go-modules() {
 	require-command go
+	if [ "$#" -eq 0 ]; then
+		echo "At least one module is required" >&2
+		return 1
+	fi
 
-	local _spec _module _branch _repo_url
-	for _spec in "$@"; do
-		_module="${_spec%@*}"
-		_branch="${_spec##*@}"
-		_repo_url="https://$(echo "$_module" | cut -d / -f 1-3)"
-		env GOPRIVATE="$_module" \
-			go get "$_module@$(get-commit-sha "$_repo_url" "$_branch")"
+	# A repository can contain multiple Go modules. Resolve each branch once
+	# so a push during the update cannot mix Core and its protobuf revisions.
+	local spec module branch repo key sha i private="${GOPRIVATE:-}"
+	local -a keys=() commits=() modules=()
+	for spec in "$@"; do
+		module="${spec%@*}"
+		branch="${spec##*@}"
+		repo="https://$(echo "$module" | cut -d / -f 1-3)"
+		key="$repo@$branch"
+		for ((i = 0; i < ${#keys[@]}; i++)); do
+			[[ "${keys[i]}" != "$key" ]] || break
+		done
+		if ((i == ${#keys[@]})); then
+			sha="$(get-commit-sha "$repo" "$branch")"
+			if [[ ! "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+				echo "No commit for $key" >&2
+				return 1
+			fi
+			keys+=("$key")
+			commits+=("$sha")
+		fi
+		private="${private:+$private,}$module"
+		modules+=("$module@${commits[i]}")
 	done
+
+	# Ask Go to satisfy all the requested versions together.
+	GOPRIVATE="$private" go get "${modules[@]}"
 	go mod tidy
+}
+
+# A missing stable branch must fail the rehearsal, even if newer branches exist.
+release-branches() {
+	jq -Rcn --arg stable "${1:?release branch required}" '
+		[inputs | select(test("^[0-9]+-[0-9]+-0$"))]
+		| unique | sort_by(split("-") | map(tonumber))
+		| index($stable) as $start
+		| if $start == null then error("Missing release branch \($stable)")
+		  else ["main"] + .[$start:] end'
 }
 
 run() {
 	local _command="$1"
 	shift
 	case "$_command" in
+	release-branches)
+		release-branches "$@"
+		;;
 	docker)
 		update-docker
 		;;
