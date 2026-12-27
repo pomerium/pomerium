@@ -101,7 +101,7 @@ updates:
       - "/internal/acceptance/suites"
       - "/internal/acceptance/suites/mcp/upstream"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 50
     groups:
       npm:
