@@ -351,12 +351,12 @@ func getClaimsFromRequest(r *http.Request) (map[string]any, error) {
 
 func getSessionIDFromClaims(claims map[string]any) (string, bool) {
 	sessionID, ok := claims["sid"].(string)
-	return sessionID, ok
+	return sessionID, ok && sessionID != ""
 }
 
 func getUserIDFromClaims(claims map[string]any) (string, bool) {
 	userID, ok := claims["sub"].(string)
-	return userID, ok
+	return userID, ok && userID != ""
 }
 
 // getOrFetchClient retrieves client registration either from storage (for dynamically registered clients)

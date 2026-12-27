@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
@@ -41,6 +42,7 @@ type serverInfoResponse struct {
 //   - GET  /.pomerium/mcp/routes             (ListRoutes)
 //   - GET  /.pomerium/mcp/connect            (ConnectGet)
 //   - POST /.pomerium/mcp/routes/disconnect  (DisconnectRoutes)
+//   - POST /.pomerium/mcp/routes/refresh     (RefreshRoutes)
 func TestMCPClientRoutes(t *testing.T) {
 	env := testenv.New(t)
 
@@ -350,6 +352,80 @@ func TestMCPClientRoutes(t *testing.T) {
 		}
 		assert.True(t, urls[server1Route.URL().Value()], "server1 should be in response")
 		assert.True(t, urls[server2Route.URL().Value()], "server2 should be in response")
+	})
+
+	// ---- Unauthenticated disconnect / refresh ----
+
+	unauthClient := upstreams.NewHTTPClient(env.ServerCAs(), &upstreams.RequestOptions{})
+	unauthClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+
+	for _, endpoint := range []struct {
+		name string
+		path string
+	}{
+		{name: "disconnect", path: endpoints.PathPomeriumMCPRoutesDisconnect},
+		{name: "refresh", path: endpoints.PathPomeriumMCPRoutesRefresh},
+	} {
+		t.Run("unauthenticated "+endpoint.name+" requires login", func(t *testing.T) {
+			payload, err := json.Marshal(map[string]any{
+				"routes": []string{server1Route.URL().Value()},
+			})
+			require.NoError(t, err)
+
+			for _, tc := range []struct {
+				name      string
+				assertion string
+			}{
+				{name: "no credentials"},
+				{name: "client assertion header", assertion: "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ1c2VyLTEifQ."},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+						server1Route.URL().Value()+endpoint.path,
+						strings.NewReader(string(payload)))
+					require.NoError(t, err)
+					req.Header.Set("Content-Type", "application/json")
+					if tc.assertion != "" {
+						req.Header.Set(httputil.HeaderPomeriumJWTAssertion, tc.assertion)
+					}
+
+					resp, err := unauthClient.Do(req)
+					require.NoError(t, err)
+					defer resp.Body.Close()
+
+					assert.NotEqual(t, http.StatusOK, resp.StatusCode)
+					assert.Less(t, resp.StatusCode, http.StatusInternalServerError)
+					assert.Contains(t, []int{http.StatusFound, http.StatusUnauthorized, http.StatusForbidden}, resp.StatusCode)
+				})
+			}
+		})
+	}
+
+	// ---- RefreshRoutes ----
+
+	t.Run("refresh returns updated server list", func(t *testing.T) {
+		client := authenticatedClient(t, server1Route)
+		payload, err := json.Marshal(map[string]any{
+			"routes": []string{server1Route.URL().Value()},
+		})
+		require.NoError(t, err)
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			server1Route.URL().Value()+endpoints.PathPomeriumMCPRoutesRefresh,
+			strings.NewReader(string(payload)))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+
+		resp, err := client.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+
+		var result serverListResponse
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&result))
+		require.GreaterOrEqual(t, len(result.Servers), 2)
 	})
 }
 

@@ -552,3 +552,49 @@ func TestNegotiateTokenEndpointAuthMethod(t *testing.T) {
 		})
 	}
 }
+
+func TestClaimsExtractors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		claims   map[string]any
+		wantUser string
+		wantUOK  bool
+		wantSess string
+		wantSOK  bool
+	}{
+		{
+			name:     "valid claims",
+			claims:   map[string]any{"sub": "user-1", "sid": "sess-1"},
+			wantUser: "user-1",
+			wantUOK:  true,
+			wantSess: "sess-1",
+			wantSOK:  true,
+		},
+		{
+			name:   "empty strings rejected",
+			claims: map[string]any{"sub": "", "sid": ""},
+		},
+		{
+			name:   "missing keys",
+			claims: map[string]any{},
+		},
+		{
+			name:   "non-string values",
+			claims: map[string]any{"sub": 123, "sid": true},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			gotUser, uok := getUserIDFromClaims(tc.claims)
+			assert.Equal(t, tc.wantUOK, uok)
+			assert.Equal(t, tc.wantUser, gotUser)
+
+			gotSess, sok := getSessionIDFromClaims(tc.claims)
+			assert.Equal(t, tc.wantSOK, sok)
+			assert.Equal(t, tc.wantSess, gotSess)
+		})
+	}
+}

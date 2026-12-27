@@ -296,12 +296,53 @@ func TestRefreshRoutesBadRequest(t *testing.T) {
 func TestRefreshRoutesUnauthenticated(t *testing.T) {
 	t.Parallel()
 
-	srv, _, _ := newRefreshTestHandler(t, nil)
+	t.Run("missing assertion header", func(t *testing.T) {
+		t.Parallel()
+
+		srv, _, _ := newRefreshTestHandler(t, nil)
+
+		w := httptest.NewRecorder()
+		srv.RefreshRoutes(w, refreshRequest(t, `{"routes":["`+refreshTestRouteURL+`"]}`, false))
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+
+	t.Run("empty sub claim", func(t *testing.T) {
+		t.Parallel()
+
+		srv, _, _ := newRefreshTestHandler(t, nil)
+
+		req := httptest.NewRequest(http.MethodPost, "/.pomerium/mcp/routes/refresh", strings.NewReader(`{"routes":["`+refreshTestRouteURL+`"]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "", ""))
+
+		w := httptest.NewRecorder()
+		srv.RefreshRoutes(w, req)
+
+		assert.Equal(t, http.StatusUnauthorized, w.Code)
+	})
+}
+
+func TestDisconnectRoutesEmptySubClaim(t *testing.T) {
+	t.Parallel()
+
+	srv, storage, _ := newRefreshTestHandler(t, nil)
+	require.NoError(t, storage.PutUpstreamMCPToken(context.Background(), &oauth21proto.UpstreamMCPToken{
+		UserId:         "",
+		RouteId:        refreshTestRouteID,
+		UpstreamServer: refreshTestUpstream,
+		AccessToken:    "tok",
+	}))
+
+	req := httptest.NewRequest(http.MethodPost, "/.pomerium/mcp/routes/disconnect", strings.NewReader(`{"routes":["`+refreshTestRouteURL+`"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(httputil.HeaderPomeriumJWTAssertion, makeTestJWT(t, "", ""))
 
 	w := httptest.NewRecorder()
-	srv.RefreshRoutes(w, refreshRequest(t, `{"routes":["`+refreshTestRouteURL+`"]}`, false))
+	srv.DisconnectRoutes(w, req)
 
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.NotNil(t, storage.get("", refreshTestRouteID, refreshTestUpstream))
 }
 
 // TestRefreshRoutesMuxWiring exercises the endpoint through HandlerFunc so the
