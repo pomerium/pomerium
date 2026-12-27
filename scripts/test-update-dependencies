@@ -26,13 +26,19 @@ git() {
 	[[ "$3" != refs/heads/missing ]] || return 0
 	printf '%040d\t%s\n' "$(wc -l <lookups)" "$3"
 }
-go() { echo "$*" >>calls; }
+go() {
+	if [[ "$1" == get ]]; then
+		printf '%s\n' "${GOPRIVATE-}" >>goprivate
+	fi
+	echo "$*" >>calls
+}
 export -f git go
 core=github.com/pomerium/pomerium
 "$updater" go-modules "$core@main" "$core/pkg/grpc/config@main" "$core/pkg/grpc/databroker@main"
 sha="$(printf '%040d' 1)"
 [[ "$(wc -l <lookups)" -eq 1 ]]
 [[ "$(head -1 calls)" == "get $core@$sha $core/pkg/grpc/config@$sha $core/pkg/grpc/databroker@$sha" ]]
+[[ "$(cat goprivate)" == *"$core,$core/pkg/grpc/config,$core/pkg/grpc/databroker" ]]
 [[ "$(tail -1 calls)" == 'mod tidy' ]]
 
 : >calls
@@ -51,10 +57,16 @@ cp Dockerfile Dockerfile.untracked
 git add Dockerfile
 printf 'golang 1.27.5\nnodejs 24.0.0\n' >.tool-versions
 mise() {
-	case "$2" in
-	golang) echo 1.27.5 ;;
-	nodejs) echo 24.0.0 ;;
-	esac
+	if [[ "$1" == current ]]; then
+		case "$2" in
+		golang) echo 1.27.5 ;;
+		nodejs) echo 24.0.0 ;;
+		protoc) echo 37.0 ;;
+		goreleaser) echo 2.20.6 ;;
+		esac
+		return
+	fi
+	echo "$*" >>mise-calls
 }
 docker() {
 	if [[ "$6" == node:* ]]; then
@@ -87,3 +99,11 @@ echo 'nodejs 24.0.0' >>.tool-versions
 "$updater" docker
 [[ "$(cat Dockerfile)" == "FROM node:24.0.0-bookworm@sha256:$(printf '%064d' 1) AS ui" ]]
 [[ "$(cat Dockerfile.untracked)" == 'FROM node:original AS ui' ]]
+
+# Tools stay on the branch's pinned line and skip tools absent from .tool-versions.
+if "$updater" tools 2>error; then
+	echo "Accepted empty tools argument list" >&2
+	exit 1
+fi
+"$updater" tools golang@minor nodejs@major protoc goreleaser@major
+[[ "$(cat mise-calls)" == 'upgrade --bump --pin golang@1.27 nodejs@24' ]]

@@ -84,6 +84,10 @@ get-commit-sha() {
 # A tool that the branch does not pin is skipped.
 update-tools() {
 	require-command mise
+	if [ "$#" -eq 0 ]; then
+		echo "At least one tool is required" >&2
+		return 1
+	fi
 
 	local _spec _tool _line _current
 	local -a _upgrades=()
