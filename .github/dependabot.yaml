@@ -4,9 +4,15 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       docker:
+        patterns:
+          - "*"
+      docker-security:
+        applies-to: security-updates
         patterns:
           - "*"
     ignore:
@@ -16,9 +22,15 @@ updates:
     directory: "/.github/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       docker:
+        patterns:
+          - "*"
+      docker-security:
+        applies-to: security-updates
         patterns:
           - "*"
     ignore:
@@ -28,16 +40,24 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       github-actions:
+        patterns:
+          - "*"
+      github-actions-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "gomod"
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       go:
         patterns:
@@ -73,47 +93,83 @@ updates:
           - "github.com/atotto/clipboard"
           - "github.com/sahilm/fuzzy"
           - "github.com/creack/pty"
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "gomod"
     directory: "/pkg/grpc/config/"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       go-grpc-config:
+        patterns:
+          - "*"
+      go-grpc-config-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "gomod"
     directory: "/pkg/grpc/databroker/"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       go-grpc-databroker:
+        patterns:
+          - "*"
+      go-grpc-databroker-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/ui"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/browser"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/ws-server"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   # npm workspace for the container-based e2e suites (mcp, downstream-mtls);
@@ -121,10 +177,16 @@ updates:
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/suites"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   # In-container MCP server for the mcp suite - a separate npm project outside
@@ -133,9 +195,15 @@ updates:
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/suites/mcp/upstream"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 10
     groups:
       npm:
+        patterns:
+          - "*"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
