@@ -73,6 +73,10 @@ updates:
           - "github.com/atotto/clipboard"
           - "github.com/sahilm/fuzzy"
           - "github.com/creack/pty"
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "gomod"
     directory: "/pkg/grpc/config/"
     schedule:
@@ -90,7 +94,12 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "npm"
-    directory: "/ui"
+    directories:
+      - "/ui"
+      - "/internal/acceptance/browser"
+      - "/internal/acceptance/ws-server"
+      - "/internal/acceptance/suites"
+      - "/internal/acceptance/suites/mcp/upstream"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 50
@@ -98,44 +107,7 @@ updates:
       npm:
         patterns:
           - "*"
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/browser"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
-        patterns:
-          - "*"
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/ws-server"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
-        patterns:
-          - "*"
-  # npm workspace for the container-based e2e suites (mcp, downstream-mtls);
-  # one lockfile at the workspace root covers every member.
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/suites"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
-        patterns:
-          - "*"
-  # In-container MCP server for the mcp suite - a separate npm project outside
-  # the suites workspace (its own lockfile), so it needs its own entry. This is
-  # where the fast-uri / ip-address advisories lived.
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/suites/mcp/upstream"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
