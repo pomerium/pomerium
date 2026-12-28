@@ -42,7 +42,6 @@ updates:
       interval: "monthly"
     cooldown:
       default-days: 7
-    open-pull-requests-limit: 50
     groups:
       go:
         patterns:
@@ -80,6 +79,7 @@ updates:
           - "github.com/creack/pty"
       go-security:
         applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
   - package-ecosystem: "npm"
@@ -97,6 +97,7 @@ updates:
           - "*"
       npm-ui-security:
         applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
   - package-ecosystem: "npm"
@@ -118,5 +119,6 @@ updates:
           - "*"
       npm-acceptance-security:
         applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
