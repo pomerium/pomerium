@@ -34,10 +34,14 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      - "/pkg/grpc/config/"
+      - "/pkg/grpc/databroker/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
     groups:
       go:
         patterns:
@@ -73,69 +77,48 @@ updates:
           - "github.com/atotto/clipboard"
           - "github.com/sahilm/fuzzy"
           - "github.com/creack/pty"
-  - package-ecosystem: "gomod"
-    directory: "/pkg/grpc/config/"
-    schedule:
-      interval: "monthly"
-    groups:
-      go-grpc-config:
-        patterns:
-          - "*"
-  - package-ecosystem: "gomod"
-    directory: "/pkg/grpc/databroker/"
-    schedule:
-      interval: "monthly"
-    groups:
-      go-grpc-databroker:
+      go-security:
+        applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/ui"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      npm:
+      npm-ui:
+        patterns:
+          - "*"
+      npm-ui-security:
+        applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
   - package-ecosystem: "npm"
-    directory: "/internal/acceptance/browser"
+    directories:
+      - "/internal/acceptance/browser"
+      - "/internal/acceptance/ws-server"
+      - "/internal/acceptance/suites"
+      - "/internal/acceptance/suites/mcp/upstream"
     schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      npm:
+      npm-acceptance:
         patterns:
           - "*"
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/ws-server"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
-        patterns:
-          - "*"
-  # npm workspace for the container-based e2e suites (mcp, downstream-mtls);
-  # one lockfile at the workspace root covers every member.
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/suites"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
-        patterns:
-          - "*"
-  # In-container MCP server for the mcp suite - a separate npm project outside
-  # the suites workspace (its own lockfile), so it needs its own entry. This is
-  # where the fast-uri / ip-address advisories lived.
-  - package-ecosystem: "npm"
-    directory: "/internal/acceptance/suites/mcp/upstream"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
+      npm-acceptance-security:
+        applies-to: security-updates
+        update-types: ["minor", "patch"]
         patterns:
           - "*"
