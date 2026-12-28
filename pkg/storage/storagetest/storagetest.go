@@ -319,7 +319,11 @@ func TestBackend(t *testing.T, backend storage.Backend) {
 
 		n := 10
 
-		go func() {
+		// The sync can deliver the last record before its Put returns, so wait for
+		// the writer before the deferred clearTimeout cancels the context.
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() {
 			for i := range n {
 				_, err := backend.Put(ctx, []*databroker.Record{{
 					Type: "sync-test",
@@ -329,7 +333,7 @@ func TestBackend(t *testing.T, backend storage.Backend) {
 				assert.NoError(t, err)
 				time.Sleep(50 * time.Millisecond)
 			}
-		}()
+		})
 
 		for i := range n + 1 {
 			record, err, valid := next()

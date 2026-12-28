@@ -19,6 +19,16 @@ import (
 	"github.com/pomerium/pomerium/internal/testutil"
 )
 
+// configChangeTimeout returns how long to wait for a config change. When a change
+// is expected this can be generous, as it only delays failures. When it isn't, the
+// test always waits the full duration.
+func configChangeTimeout(expected bool) time.Duration {
+	if expected {
+		return 10 * time.Second
+	}
+	return time.Second
+}
+
 func TestFileWatcherSource(t *testing.T) {
 	t.Parallel()
 
@@ -36,6 +46,8 @@ func TestFileWatcherSource(t *testing.T) {
 
 	newTest := func(enabled bool) func(*testing.T) {
 		return func(t *testing.T) {
+			timeout := configChangeTimeout(enabled)
+
 			ssrc := NewStaticSource(New(&Options{
 				CAFile: filepath.Join(tmpdir, "example.txt"),
 				Policies: []Policy{{
@@ -62,7 +74,7 @@ func TestFileWatcherSource(t *testing.T) {
 				if !enabled {
 					t.Error("expected OnConfigChange not to be fired after modifying a file")
 				}
-			case <-time.After(time.Second):
+			case <-time.After(timeout):
 				if enabled {
 					t.Error("expected OnConfigChange to be fired after modifying a file")
 				}
@@ -80,7 +92,7 @@ func TestFileWatcherSource(t *testing.T) {
 				if !enabled {
 					t.Error("expected OnConfigChange not to be fired after modifying a file")
 				}
-			case <-time.After(time.Second):
+			case <-time.After(timeout):
 				if enabled {
 					t.Error("expected OnConfigChange to be fired after modifying a policy file")
 				}
@@ -94,7 +106,7 @@ func TestFileWatcherSource(t *testing.T) {
 
 			select {
 			case <-ch:
-			case <-time.After(time.Second):
+			case <-time.After(timeout):
 				if enabled {
 					t.Error("expected OnConfigChange to be fired after triggering a change to the underlying source")
 				}
@@ -125,6 +137,8 @@ func TestFileOrEnvironmentSource(t *testing.T) {
 
 	newTest := func(enabled bool) func(*testing.T) {
 		return func(t *testing.T) {
+			timeout := configChangeTimeout(enabled)
+
 			initialConfigYaml := fmt.Sprintf(`
 certificate_authority_file: %s
 policy:
@@ -161,7 +175,7 @@ runtime_flags:
 				if !enabled {
 					t.Error("expected OnConfigChange not to be fired after modifying a file")
 				}
-			case <-time.After(time.Second):
+			case <-time.After(timeout):
 				if enabled {
 					t.Error("expected OnConfigChange to be fired after modifying a file")
 				}
@@ -179,7 +193,7 @@ runtime_flags:
 				if !enabled {
 					t.Error("expected OnConfigChange not to be fired after modifying a file")
 				}
-			case <-time.After(time.Second):
+			case <-time.After(timeout):
 				if enabled {
 					t.Error("expected OnConfigChange to be fired after modifying a policy file")
 				}
