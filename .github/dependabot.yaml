@@ -34,7 +34,10 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "gomod"
-    directory: "/"
+    directories:
+      - "/"
+      - "/pkg/grpc/config/"
+      - "/pkg/grpc/databroker/"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 50
@@ -75,22 +78,6 @@ updates:
           - "github.com/creack/pty"
       go-security:
         applies-to: security-updates
-        patterns:
-          - "*"
-  - package-ecosystem: "gomod"
-    directory: "/pkg/grpc/config/"
-    schedule:
-      interval: "monthly"
-    groups:
-      go-grpc-config:
-        patterns:
-          - "*"
-  - package-ecosystem: "gomod"
-    directory: "/pkg/grpc/databroker/"
-    schedule:
-      interval: "monthly"
-    groups:
-      go-grpc-databroker:
         patterns:
           - "*"
   - package-ecosystem: "npm"
