@@ -40,6 +40,8 @@ updates:
       - "/pkg/grpc/databroker/"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 50
     groups:
       go:
@@ -81,22 +83,40 @@ updates:
         patterns:
           - "*"
   - package-ecosystem: "npm"
+    directory: "/ui"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      npm-ui:
+        patterns:
+          - "*"
+      npm-ui-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+  - package-ecosystem: "npm"
     directories:
-      - "/ui"
       - "/internal/acceptance/browser"
       - "/internal/acceptance/ws-server"
       - "/internal/acceptance/suites"
       - "/internal/acceptance/suites/mcp/upstream"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     groups:
-      npm:
+      npm-acceptance:
         patterns:
           - "*"
-      npm-security:
+      npm-acceptance-security:
         applies-to: security-updates
         patterns:
           - "*"
