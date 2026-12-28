@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sync"
 	"time"
 )
@@ -15,17 +16,56 @@ import (
 // ErrSSRFBlocked is returned when a request is blocked by SSRF protection.
 var ErrSSRFBlocked = errors.New("ssrf protection")
 
+// nat64WellKnownPrefix is the prefix DNS64 uses to map public IPv4 hosts into
+// IPv6 (RFC 6052). The IPv4 address is embedded in the last four bytes.
+var nat64WellKnownPrefix = netip.MustParsePrefix("64:ff9b::/96")
+
+// ipv6GlobalUnicast is the only IPv6 range IANA has allocated for global unicast.
+var ipv6GlobalUnicast = netip.MustParsePrefix("2000::/3")
+
+// specialPrefixes are ranges that are not public unicast destinations, but which
+// the netip.Addr predicates don't report. IPv6 ranges outside ipv6GlobalUnicast
+// are always blocked, so they don't need to be listed.
+var specialPrefixes = []netip.Prefix{
+	// IPv4
+	netip.MustParsePrefix("0.0.0.0/8"),       // "this network" (RFC 791)
+	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space, CGNAT (RFC 6598)
+	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments (RFC 6890)
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation (RFC 5737)
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking (RFC 2544)
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation (RFC 5737)
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (RFC 5737)
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved and broadcast (RFC 1112, RFC 919)
+
+	// IPv6
+	netip.MustParsePrefix("2001::/32"),     // Teredo, embeds an IPv4 address (RFC 4380)
+	netip.MustParsePrefix("2001:db8::/32"), // documentation (RFC 3849)
+	netip.MustParsePrefix("2002::/16"),     // 6to4, embeds an IPv4 address (RFC 3056)
+}
+
 // isInternalOrSpecial returns true if the IP address is private, loopback, link-local,
 // multicast, or otherwise not a public unicast address.
 func isInternalOrSpecial(ip netip.Addr) bool {
-	ip = ip.Unmap()
+	// A prefix never contains an address with a zone, so the zone has to be
+	// removed for the prefix checks to apply.
+	ip = ip.Unmap().WithZone("")
+
+	// On a network that uses DNS64, every IPv4-only host resolves to an address
+	// in this prefix, so check the embedded address instead of blocking them all.
+	if nat64WellKnownPrefix.Contains(ip) {
+		b := ip.As16()
+		ip = netip.AddrFrom4([4]byte(b[12:]))
+	}
+
 	return !ip.IsValid() ||
 		ip.IsPrivate() ||
 		ip.IsLoopback() ||
 		ip.IsLinkLocalUnicast() ||
 		ip.IsLinkLocalMulticast() ||
 		ip.IsMulticast() ||
-		ip.IsUnspecified()
+		ip.IsUnspecified() ||
+		(ip.Is6() && !ipv6GlobalUnicast.Contains(ip)) ||
+		slices.ContainsFunc(specialPrefixes, func(p netip.Prefix) bool { return p.Contains(ip) })
 }
 
 // resolveAndValidate resolves a hostname to IP addresses and returns the first
