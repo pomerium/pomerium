@@ -1,77 +1,69 @@
 name: Dependabot Auto-Merge
 
 on:
-  workflow_run:
-    workflows:
-      - Dependabot Auto-Merge Trigger
-    types:
-      - completed
-
-permissions:
-  contents: read
+  pull_request:
 
 jobs:
   auto-merge:
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.conclusion == 'success'
+      github.actor == 'dependabot[bot]' ||
+      (github.event.action == 'synchronize' &&
+       github.event.pull_request.user.login == 'dependabot[bot]' &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     permissions:
-      actions: read
-      contents: read
+      pull-requests: read
     steps:
-      - name: Download eligible PR number
-        id: download
-        continue-on-error: true
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dependabot-auto-merge-pr
-          run-id: ${{ github.event.workflow_run.id }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/dependabot-auto-merge
+      - name: Fetch Dependabot metadata
+        if: github.actor == 'dependabot[bot]'
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
-      - name: Read PR number
-        id: pr
-        if: steps.download.outcome == 'success'
+      - name: Check eligibility
+        if: github.actor == 'dependabot[bot]'
+        id: check
+        env:
+          DEPS_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
-          pr_number="$(head -c 16 "$RUNNER_TEMP/dependabot-auto-merge/pr-number" | tr -d '[:space:]')"
-          if ! [[ "$pr_number" =~ ^[0-9]+$ ]]; then
-            echo "::error::invalid PR number"
-            exit 1
+          if jq -e '
+            length > 0 and
+            all(.[];
+              (.packageEcosystem == "npm_and_yarn" or .packageEcosystem == "go_modules") and
+              (
+                .updateType == "version-update:semver-patch" or
+                (.updateType == "version-update:semver-minor" and ((.prevVersion // "") | test("^v?[1-9]")))
+              )
+            )
+          ' <<<"$DEPS_JSON" >/dev/null; then
+            echo "eligible=true" >> "$GITHUB_OUTPUT"
           fi
-          echo "number=$pr_number" >> "$GITHUB_OUTPUT"
 
       - name: Create CI app token
+        if: steps.check.outputs.eligible == 'true' || github.event.action == 'synchronize'
         id: app-token
-        if: steps.pr.outputs.number != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.POMERIUM_CI_APP_CLIENT_ID }}
           private-key: ${{ secrets.POMERIUM_CI_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-          permission-workflows: write
 
-      - name: Verify live PR and enable auto-merge
-        if: steps.pr.outputs.number != ''
+      - name: Approve and enable auto-merge, or revoke
+        if: steps.app-token.outputs.token
         env:
+          ELIGIBLE: ${{ steps.check.outputs.eligible }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
         run: |
-          meta="$(gh pr view "$PR_NUMBER" -R "$REPO" --json author,state,isCrossRepository,headRefName,url)"
-          author="$(jq -r '.author.login' <<<"$meta")"
-          state="$(jq -r '.state' <<<"$meta")"
-          cross="$(jq -r '.isCrossRepository' <<<"$meta")"
-          branch="$(jq -r '.headRefName' <<<"$meta")"
-          url="$(jq -r '.url' <<<"$meta")"
-          if [[ "$author" != "app/dependabot" && "$author" != "dependabot[bot]" ]]; then
-            echo "Skipping PR #$PR_NUMBER: author is $author"
-            exit 0
+          if [[ "$ELIGIBLE" == "true" ]]; then
+            gh pr review --approve "$PR_URL"
+            gh pr merge --auto --squash "$PR_URL"
+          else
+            gh pr merge --disable-auto "$PR_URL" || true
+            for id in $(gh api "repos/$REPO/pulls/$PR_NUMBER/reviews" --jq '.[] | select(.user.login == "pomerium-ci-bot[bot]" and .state == "APPROVED") | .id'); do
+              gh api -X PUT "repos/$REPO/pulls/$PR_NUMBER/reviews/$id/dismissals" \
+                -f message="Dismissed automated approval."
+            done
           fi
-          if [[ "$state" != "OPEN" || "$cross" != "false" || "$branch" != dependabot/* ]]; then
-            echo "Skipping PR #$PR_NUMBER: state=$state cross=$cross branch=$branch"
-            exit 0
-          fi
-          gh pr review --approve "$url"
-          gh pr merge --auto --squash "$url"

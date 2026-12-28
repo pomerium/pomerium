@@ -102,7 +102,6 @@ updates:
       - "/internal/acceptance/suites/mcp/upstream"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 50
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
