@@ -16,6 +16,7 @@ var luascripts struct {
 	SetClientCertificateMetadata string
 	LocalReplyType               string
 	RejectPathSemicolons         string
+	ProtectOrigin                string
 }
 
 func init() {
@@ -27,6 +28,7 @@ func init() {
 		"luascripts/set-client-certificate-metadata.lua": &luascripts.SetClientCertificateMetadata,
 		"luascripts/local-reply-type.lua":                &luascripts.LocalReplyType,
 		"luascripts/reject-path-semicolons.lua":          &luascripts.RejectPathSemicolons,
+		"luascripts/protect-origin.lua":                  &luascripts.ProtectOrigin,
 	}
 
 	err := fs.WalkDir(luaFS, "luascripts", func(p string, d fs.DirEntry, err error) error {

@@ -105,6 +105,7 @@ type OutlierDetection struct {
 }
 
 type RouteOptions struct {
+	AllowServiceWorkers Value[bool]                         `json:"allow_service_workers,omitzero" mapstructure:"allow_service_workers" yaml:"allow_service_workers,omitempty"`
 	AllowUpgrades       Value[[]string]                     `json:"allow_upgrades,omitzero" mapstructure:"allow_upgrades" yaml:"allow_upgrades,omitempty"`
 	BearerTokenFormat   Value[configpb.BearerTokenFormat]   `json:"bearer_token_format,omitzero" mapstructure:"bearer_token_format" yaml:"bearer_token_format,omitempty"`
 	JWTIssuerFormat     Value[configpb.IssuerFormat]        `json:"jwt_issuer_format,omitzero" mapstructure:"jwt_issuer_format" yaml:"jwt_issuer_format,omitempty"`
@@ -456,6 +457,7 @@ func setRouteOptionsFromProto(dst *RouteOptions, src *configpb.Route) error {
 		return nil
 	}
 	return errors.Join(
+		setNullableBoolFromProto(&dst.AllowServiceWorkers, src.AllowServiceWorkers),
 		setNullableStringListFromProto(&dst.AllowUpgrades, src.AllowUpgrades),
 		setNullableBearerTokenFormatFromProto(&dst.BearerTokenFormat, src.BearerTokenFormat),
 		setNullableIssuerFormatFromProto(&dst.JWTIssuerFormat, src.JwtIssuerFormat),
@@ -1095,6 +1097,7 @@ func setRouteOptionsToProto(dst **configpb.Route, src *RouteOptions) error {
 	}
 	obj := *dst
 	return errors.Join(
+		setNullableBoolToProto(&obj.AllowServiceWorkers, src.AllowServiceWorkers),
 		setNullableStringListToProto(&obj.AllowUpgrades, src.AllowUpgrades),
 		setNullableBearerTokenFormatToProto(&obj.BearerTokenFormat, src.BearerTokenFormat),
 		setNullableIssuerFormatToProto(&obj.JwtIssuerFormat, src.JWTIssuerFormat),
