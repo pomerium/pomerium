@@ -3,7 +3,10 @@ package envoyconfig
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,34 +17,86 @@ func TestLuaCleanUpstream(t *testing.T) {
 	t.Parallel()
 
 	L := newLua(t)
+	require.NoError(t, L.DoString(luascripts.CleanUpstream))
 
-	bs, err := luaFS.ReadFile("luascripts/clean-upstream.lua")
-	require.NoError(t, err)
-
-	err = L.DoString(string(bs))
-	require.NoError(t, err)
-
-	headers := map[string]string{
-		"context-type": "text/plain",
-		"cookie":       "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium=ey;_pomerium_test1=stillhere ; _pomerium_test2=stillhere",
+	check := func(t *testing.T, cookieName, input, want string) {
+		t.Helper()
+		headers := map[string]string{"content-type": "text/plain", "cookie": input}
+		metadata := map[string]any{}
+		if cookieName != "" {
+			metadata["remove_pomerium_cookie"] = cookieName
+		}
+		handle := newLuaResponseHandle(L, headers, metadata, nil)
+		require.NoError(t, L.CallByParam(lua.P{
+			Fn:      L.GetGlobal("envoy_on_request"),
+			Protect: true,
+		}, handle))
+		expected := map[string]string{"content-type": "text/plain"}
+		if want != "" {
+			expected["cookie"] = want
+		}
+		require.Equal(t, expected, headers, "input %q", input)
 	}
-	metadata := map[string]any{
-		"remove_pomerium_cookie": "_pomerium",
+
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"preserve application spacing", "app=1 ;\t_pomerium=ey;\t_pomerium_other=1; keep \t=2", "app=1 ; _pomerium_other=1; keep \t=2"},
+		{"preserve values", "app=aaa_pomerium=123; _pomerium=ey; other=\"a b\"; app=; pad=a==", "app=aaa_pomerium=123; other=\"a b\"; app=; pad=a=="},
+		{"similar names", "_pomerium_other=1; _Pomerium=2; _pomerium=ey", "_pomerium_other=1; _Pomerium=2"},
+		{"duplicates", "app=1;\t_pomerium=ey; \t_pomerium=ey2; keep=2", "app=1; keep=2"},
+		{"whitespace after equals", "_pomerium= \tey; app=1", "app=1"},
+		{"empty segments", ";; \t; _pomerium=; ;\tapp=1;\t;", "app=1"},
+		{"no app cookies", " \t; _pomerium; _pomerium=\"ey\";\t", ""},
+		{"empty field", "", ""},
+		{"long padding", "app=1;" + strings.Repeat("\t ", 1024) + "_pomerium" + strings.Repeat(" \t", 1024) + "=ey", "app=1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			check(t, "_pomerium", tc.input, tc.want)
+		})
 	}
-	dynamicMetadata := map[string]map[string]any{}
-	handle := newLuaResponseHandle(L, headers, metadata, dynamicMetadata)
 
-	err = L.CallByParam(lua.P{
-		Fn:      L.GetGlobal("envoy_on_request"),
-		NRet:    0,
-		Protect: true,
-	}, handle)
-	require.NoError(t, err)
+	t.Run("route without removal metadata", func(t *testing.T) {
+		check(t, "", "app=1;\t_pomerium=ey", "app=1;\t_pomerium=ey")
+	})
 
-	assert.Equal(t, map[string]string{
-		"context-type": "text/plain",
-		"cookie":       "cookieA=aaa_pomerium=123; cookieb=bbb; _pomerium_test1=stillhere ; _pomerium_test2=stillhere",
-	}, headers)
+	t.Run("configured name is literal", func(t *testing.T) {
+		check(t, "__Host-s.id+%", " __Host-s.id+% \t=ey; __Host-sXid+%=1; _pomerium=app", "__Host-sXid+%=1; _pomerium=app")
+	})
+
+	t.Run("Go session reader whitespace", func(t *testing.T) {
+		padding := []string{"", " ", "\t", " \t ", "\t \t", "\r", "\n", "\r\n\t"}
+		for _, left := range padding {
+			for _, right := range padding {
+				input := "app=1;" + left + "_pomerium" + right + "=ey; keep=2"
+				req := &http.Request{Header: http.Header{"Cookie": {input}}}
+				require.Len(t, req.CookiesNamed("_pomerium"), 1)
+				check(t, "_pomerium", input, "app=1; keep=2")
+			}
+		}
+	})
+
+	t.Run("ambiguous whitespace", func(t *testing.T) {
+		// Exercise bytes that may be rejected before the filter runs as well
+		// as Unicode spaces and invisible format characters.
+		for r := rune(0); r <= unicode.MaxRune; r++ {
+			if !unicode.IsSpace(r) && !unicode.IsControl(r) && !unicode.Is(unicode.Cf, r) {
+				continue
+			}
+			ws := string(r)
+			input := "app=1;" + ws + "_pomerium=ey; _pomerium" + ws + "=ey; _pome" + ws + "rium=ey; keep=2"
+			check(t, "_pomerium", input, "app=1; keep=2")
+		}
+	})
+
+	t.Run("valid application names", func(t *testing.T) {
+		for i := 0; i < 128; i++ {
+			name := "a" + string(rune(i)) + "b"
+			if (&http.Cookie{Name: name}).Valid() == nil {
+				check(t, "_pomerium", name+"=1; _pomerium=ey", name+"=1")
+			}
+		}
+	})
 }
 
 func TestLuaLocalReplyContentType(t *testing.T) {
@@ -255,6 +310,31 @@ func newLuaResponseHandle(L *lua.LState,
 func newLuaHeaders(L *lua.LState, headers map[string]string) lua.LValue {
 	typ := L.NewTable()
 	L.SetFuncs(typ, map[string]lua.LGFunction{
+		"getNumValues": func(L *lua.LState) int {
+			_, ok := headers[L.CheckString(2)]
+			if ok {
+				L.Push(lua.LNumber(1))
+			} else {
+				L.Push(lua.LNumber(0))
+			}
+			return 1
+		},
+		"getAtIndex": func(L *lua.LState) int {
+			value, ok := headers[L.CheckString(2)]
+			if !ok || L.CheckInt(3) != 0 {
+				return 0
+			}
+			L.Push(lua.LString(value))
+			return 1
+		},
+		"add": func(L *lua.LState) int {
+			key := L.CheckString(2)
+			if _, ok := headers[key]; ok {
+				L.RaiseError("unexpected duplicate header %q", key)
+			}
+			headers[key] = L.CheckString(3)
+			return 0
+		},
 		"get": func(L *lua.LState) int {
 			_ = L.CheckTable(1)
 			key := L.CheckString(2)
