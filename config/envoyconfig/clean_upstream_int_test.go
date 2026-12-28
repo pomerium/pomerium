@@ -1,13 +1,18 @@
 package envoyconfig_test
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -16,6 +21,8 @@ import (
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	"github.com/pomerium/pomerium/pkg/nullable"
 )
 
 func TestCleanUpstreamCookieWhitespace(t *testing.T) {
@@ -37,6 +44,9 @@ func TestCleanUpstreamCookieWhitespace(t *testing.T) {
 		})
 
 	env.AddUpstream(up)
+	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
+		cfg.Options.CodecType = nullable.From(configpb.CodecType_CODEC_TYPE_HTTP3)
+	}))
 	env.Start()
 	snippets.WaitStartupComplete(env)
 
@@ -44,6 +54,7 @@ func TestCleanUpstreamCookieWhitespace(t *testing.T) {
 	routeURL := route.URL().Value()
 
 	loginClient := upstreams.NewHTTPClient(env.ServerCAs(), &upstreams.RequestOptions{})
+	t.Cleanup(loginClient.Transport.(*upstreams.Transport).Base.CloseIdleConnections)
 	loginReq, err := http.NewRequestWithContext(ctx, http.MethodGet, routeURL+"/echo", nil)
 	require.NoError(t, err)
 	loginResp, err := upstreams.AuthenticateFlow(ctx, loginClient, loginReq, "user@example.com", true)
@@ -62,94 +73,103 @@ func TestCleanUpstreamCookieWhitespace(t *testing.T) {
 	}
 	require.NotEmpty(t, sessionCookie)
 
-	newClient := func(useHTTP2 bool) *http.Client {
+	newClient := func(t *testing.T, major int) *http.Client {
 		c := upstreams.NewHTTPClient(env.ServerCAs(), &upstreams.RequestOptions{})
 		c.Jar = nil
+		c.Timeout = 15 * time.Second
 		c.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 			return http.ErrUseLastResponse
 		}
-		base := c.Transport.(*upstreams.Transport).Base
-		base.ForceAttemptHTTP2 = useHTTP2
-		if !useHTTP2 {
-			base.TLSNextProto = make(map[string]func(authority string, c *tls.Conn) http.RoundTripper)
+		if major == 3 {
+			addr := net.JoinHostPort(env.Host(), parsedRouteURL.Port())
+			rt := &http3.Transport{
+				TLSClientConfig: &tls.Config{RootCAs: env.ServerCAs()},
+				Dial: func(ctx context.Context, _ string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+					return quic.DialAddr(ctx, addr, tlsCfg, cfg)
+				},
+			}
+			t.Cleanup(func() { _ = rt.Close() })
+			c.Transport = rt
+		} else {
+			base := c.Transport.(*upstreams.Transport).Base
+			base.Protocols = new(http.Protocols)
+			base.Protocols.SetHTTP1(major == 1)
+			base.Protocols.SetHTTP2(major == 2)
+			t.Cleanup(base.CloseIdleConnections)
 		}
 		return c
 	}
 
-	assertStripped := func(t *testing.T, client *http.Client, wantMajor int, cookies, wantKeep []string) {
-		t.Helper()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, routeURL+"/echo", nil)
-		require.NoError(t, err)
-		for _, c := range cookies {
-			req.Header.Add("Cookie", c)
-		}
-
-		resp, err := client.Do(req)
-		require.NoError(t, err)
-		defer resp.Body.Close()
-
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-		assert.Equal(t, wantMajor, resp.ProtoMajor)
-
-		var upstreamCookies []string
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&upstreamCookies))
-		joined := strings.Join(upstreamCookies, "; ")
-
-		assert.NotContains(t, joined, "_pomerium=")
-		assert.NotContains(t, joined, sessionCookie)
-		for _, want := range wantKeep {
-			assert.Contains(t, joined, want)
-		}
+	session := "_pomerium=" + sessionCookie
+	type cookieCase struct {
+		name   string
+		fields []string
+		want   []string
+	}
+	cases := []cookieCase{
+		{"space separator", []string{"app=1; " + session}, []string{"app=1"}},
+		{"tab separator", []string{"app=1;\t" + session}, []string{"app=1"}},
+		{"session only", []string{"\t" + session}, nil},
+		{"mixed whitespace before equals", []string{"app=1; \t _pomerium \t =" + sessionCookie + "; keep=2"}, []string{"app=1; keep=2"}},
+		{"similar names", []string{"_pomerium_other=keep;\t" + session + "; _Pomerium=2"}, []string{"_pomerium_other=keep; _Pomerium=2"}},
+		{"duplicate names", []string{session + "; app=1;\t_pomerium \t=second; keep=2"}, []string{"app=1; keep=2"}},
+		{"internal tab", []string{session + "; _pome\trium=second; app=1"}, []string{"app=1"}},
+		{"application values", []string{session + "; app=\"a b\"; data=a==; app=; keep=_pomerium=x"}, []string{"app=\"a b\"; data=a==; app=; keep=_pomerium=x"}},
+		// Keep the authenticating cookie in the first field for HTTP/1.1.
+		{"multiple fields", []string{session + "; app=1", "\t_pomerium \t=second", "keep=2"}, []string{"app=1; keep=2"}},
+		{"session in multiple fields", []string{session + "; app=1", "keep=2;\t" + session}, []string{"app=1; keep=2"}},
 	}
 
-	singleHeaderCases := []struct {
-		name     string
-		cookie   string
-		wantKeep []string
-	}{
-		{
-			name:     "space separator",
-			cookie:   "app=1; _pomerium=" + sessionCookie,
-			wantKeep: []string{"app=1"},
-		},
-		{
-			name:     "tab separator",
-			cookie:   "app=1;\t_pomerium=" + sessionCookie,
-			wantKeep: []string{"app=1"},
-		},
-		{
-			name:   "leading tab only",
-			cookie: "\t_pomerium=" + sessionCookie,
-		},
-		{
-			name:     "similarly prefixed cookie",
-			cookie:   "app=1;\t_pomerium_other=keep;\t_pomerium=" + sessionCookie,
-			wantKeep: []string{"app=1", "_pomerium_other=keep"},
-		},
+	unicodeCases := []cookieCase{
+		{"nonbreaking space", []string{session + "; \u00a0_pomerium=second; app=1"}, []string{"app=1"}},
+		{"zero width space", []string{session + "; _pomerium\u200b=second; app=1"}, []string{"app=1"}},
 	}
 
 	for _, proto := range []struct {
-		name      string
-		useHTTP2  bool
-		wantMajor int
-	}{
-		{name: "http1", useHTTP2: false, wantMajor: 1},
-		{name: "http2", useHTTP2: true, wantMajor: 2},
-	} {
+		name  string
+		major int
+	}{{"http1", 1}, {"http2", 2}, {"http3", 3}} {
 		t.Run(proto.name, func(t *testing.T) {
-			client := newClient(proto.useHTTP2)
-			for _, tc := range singleHeaderCases {
+			client := newClient(t, proto.major)
+			run := func(tc cookieCase, rejectHeader bool) {
 				t.Run(tc.name, func(t *testing.T) {
-					assertStripped(t, client, proto.wantMajor, []string{tc.cookie}, tc.wantKeep)
+					req, err := http.NewRequestWithContext(ctx, http.MethodGet, routeURL+"/echo", nil)
+					require.NoError(t, err)
+					for _, field := range tc.fields {
+						req.Header.Add("Cookie", field)
+					}
+					resp, err := client.Do(req)
+					if rejectHeader {
+						if resp != nil {
+							resp.Body.Close()
+						}
+						require.ErrorIs(t, err, &http3.Error{Remote: true, ErrorCode: http3.ErrCodeFrameError})
+						require.ErrorContains(t, err, "http3.invalid_header_field")
+						return
+					}
+					require.NoError(t, err)
+					defer resp.Body.Close()
+					require.Equal(t, http.StatusOK, resp.StatusCode)
+					require.Equal(t, proto.major, resp.ProtoMajor)
+
+					var got []string
+					require.NoError(t, json.NewDecoder(resp.Body).Decode(&got))
+					for _, field := range got {
+						require.False(t, strings.Contains(field, sessionCookie), "upstream received the session value")
+					}
+					assert.Equal(t, tc.want, got)
 				})
+			}
+			for _, tc := range cases {
+				run(tc, false)
+			}
+			if proto.major > 1 {
+				run(cookieCase{"split cookie", []string{"app=1", "\t" + session}, []string{"app=1"}}, false)
+			}
+			// Envoy rejects non-ASCII field values at the HTTP/3 codec before Lua runs.
+			for _, tc := range unicodeCases {
+				run(tc, proto.major == 3)
 			}
 		})
 	}
-
-	t.Run("http2/multiple cookie headers with tab", func(t *testing.T) {
-		assertStripped(t, newClient(true), 2,
-			[]string{"app=1", "\t_pomerium=" + sessionCookie},
-			[]string{"app=1"},
-		)
-	})
 }
