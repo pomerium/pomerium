@@ -19,6 +19,109 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
+	HealthNotifierV2_SyncHealthV2_FullMethodName = "/health.HealthNotifierV2/SyncHealthV2"
+)
+
+// HealthNotifierV2Client is the client API for HealthNotifierV2 service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type HealthNotifierV2Client interface {
+	SyncHealthV2(ctx context.Context, in *HealthStreamRequestV2, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HealthMessageV2], error)
+}
+
+type healthNotifierV2Client struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewHealthNotifierV2Client(cc grpc.ClientConnInterface) HealthNotifierV2Client {
+	return &healthNotifierV2Client{cc}
+}
+
+func (c *healthNotifierV2Client) SyncHealthV2(ctx context.Context, in *HealthStreamRequestV2, opts ...grpc.CallOption) (grpc.ServerStreamingClient[HealthMessageV2], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &HealthNotifierV2_ServiceDesc.Streams[0], HealthNotifierV2_SyncHealthV2_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[HealthStreamRequestV2, HealthMessageV2]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HealthNotifierV2_SyncHealthV2Client = grpc.ServerStreamingClient[HealthMessageV2]
+
+// HealthNotifierV2Server is the server API for HealthNotifierV2 service.
+// All implementations should embed UnimplementedHealthNotifierV2Server
+// for forward compatibility.
+type HealthNotifierV2Server interface {
+	SyncHealthV2(*HealthStreamRequestV2, grpc.ServerStreamingServer[HealthMessageV2]) error
+}
+
+// UnimplementedHealthNotifierV2Server should be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedHealthNotifierV2Server struct{}
+
+func (UnimplementedHealthNotifierV2Server) SyncHealthV2(*HealthStreamRequestV2, grpc.ServerStreamingServer[HealthMessageV2]) error {
+	return status.Error(codes.Unimplemented, "method SyncHealthV2 not implemented")
+}
+func (UnimplementedHealthNotifierV2Server) testEmbeddedByValue() {}
+
+// UnsafeHealthNotifierV2Server may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to HealthNotifierV2Server will
+// result in compilation errors.
+type UnsafeHealthNotifierV2Server interface {
+	mustEmbedUnimplementedHealthNotifierV2Server()
+}
+
+func RegisterHealthNotifierV2Server(s grpc.ServiceRegistrar, srv HealthNotifierV2Server) {
+	// If the following call panics, it indicates UnimplementedHealthNotifierV2Server was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&HealthNotifierV2_ServiceDesc, srv)
+}
+
+func _HealthNotifierV2_SyncHealthV2_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(HealthStreamRequestV2)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(HealthNotifierV2Server).SyncHealthV2(m, &grpc.GenericServerStream[HealthStreamRequestV2, HealthMessageV2]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type HealthNotifierV2_SyncHealthV2Server = grpc.ServerStreamingServer[HealthMessageV2]
+
+// HealthNotifierV2_ServiceDesc is the grpc.ServiceDesc for HealthNotifierV2 service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var HealthNotifierV2_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "health.HealthNotifierV2",
+	HandlerType: (*HealthNotifierV2Server)(nil),
+	Methods:     []grpc.MethodDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "SyncHealthV2",
+			Handler:       _HealthNotifierV2_SyncHealthV2_Handler,
+			ServerStreams: true,
+		},
+	},
+	Metadata: "health.proto",
+}
+
+const (
 	HealthNotifier_SyncHealth_FullMethodName = "/health.HealthNotifier/SyncHealth"
 )
 
