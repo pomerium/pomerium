@@ -125,7 +125,7 @@ func (srv *Handler) Token(w http.ResponseWriter, r *http.Request) {
 			}
 			oauth21.ErrorResponseWithDescription(w, code, oauth21.InvalidClient, authErr.description)
 		case errors.Is(err, errServerFault):
-			http.Error(w, "internal error", http.StatusInternalServerError)
+			oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		default:
 			oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidRequest)
 		}
@@ -200,7 +200,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		log.Ctx(ctx).Error().Err(err).
 			Str("auth-req-id", code.Id).
 			Msg("mcp/token/auth-code: failed to get authorization request")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -242,7 +242,15 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 	err = srv.storage.DeleteAuthorizationRequest(ctx, code.Id)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/auth-code: failed to delete authorization request")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
+		return
+	}
+
+	if authReq.GetHost() == "" {
+		log.Ctx(ctx).Info().
+			Str("auth-req-id", code.Id).
+			Msg("mcp/token/auth-code: authorization request is not bound to a host")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
 		return
 	}
 
@@ -264,7 +272,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		log.Ctx(ctx).Error().Err(err).
 			Str("session-id", authReq.SessionId).
 			Msg("mcp/token/auth-code: failed to get session")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -298,6 +306,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		IssuedAt:             timestamppb.Now(),
 		ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 		Scopes:               authReq.GetScopes(),
+		Host:                 authReq.GetHost(),
 	}
 
 	log.Ctx(ctx).Debug().
@@ -312,7 +321,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 
 	if err := srv.storage.PutMCPRefreshToken(ctx, refreshTokenRecord); err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/auth-code: failed to store MCP refresh token")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -323,7 +332,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 	resp, err := srv.createTokenResponse(session.Id, sessionRecordVersion, sessionExpiresAt, refreshTokenRecord, authReq.GetScopes())
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/auth-code: failed to create token response")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -504,7 +513,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		log.Ctx(ctx).Error().Err(err).
 			Str("refresh-token-id", refreshCode.Id).
 			Msg("mcp/token/refresh: failed to get refresh token record")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -550,6 +559,14 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if refreshTokenRecord.Host == "" {
+		log.Ctx(ctx).Info().
+			Str("refresh-token-id", refreshTokenRecord.Id).
+			Msg("mcp/token/refresh: refresh token is not bound to a host")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
+		return
+	}
+
 	log.Ctx(ctx).Debug().
 		Str("refresh-token-id", refreshTokenRecord.Id).
 		Str("user-id", refreshTokenRecord.UserId).
@@ -588,6 +605,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		IssuedAt:             timestamppb.Now(),
 		ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 		Scopes:               refreshTokenRecord.Scopes,
+		Host:                 refreshTokenRecord.Host,
 	}
 
 	log.Ctx(ctx).Debug().
@@ -602,7 +620,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		log.Ctx(ctx).Error().Err(err).
 			Str("refresh-token-id", newRefreshTokenRecord.Id).
 			Msg("mcp/token/refresh: failed to store new refresh token")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -627,7 +645,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 	resp, err := srv.createTokenResponse(newSession.Id, newSessionRecordVersion, sessionExpiresAt, newRefreshTokenRecord, refreshTokenRecord.Scopes)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("mcp/token/refresh: failed to create token response")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 
@@ -757,7 +775,7 @@ func (srv *Handler) createTokenResponse(
 	refreshTokenRecord *oauth21proto.MCPRefreshToken,
 	scopes []string,
 ) (*oauth21proto.TokenResponse, error) {
-	accessToken, err := srv.GetAccessTokenForSessionWithVersion(sessionID, sessionRecordVersion, sessionExpiresAt)
+	accessToken, err := srv.GetHostBoundAccessToken(sessionID, sessionRecordVersion, sessionExpiresAt, refreshTokenRecord.GetHost())
 	if err != nil {
 		return nil, fmt.Errorf("create access token: %w", err)
 	}
@@ -791,7 +809,7 @@ func writeTokenResponse(w http.ResponseWriter, resp *oauth21proto.TokenResponse)
 	data, err := json.Marshal(resp)
 	if err != nil {
 		log.Error().Err(err).Msg("mcp/token: failed to marshal token response")
-		http.Error(w, "internal error", http.StatusInternalServerError)
+		oauth21.ErrorResponse(w, http.StatusInternalServerError, oauth21.ServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

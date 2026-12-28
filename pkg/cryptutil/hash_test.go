@@ -19,7 +19,7 @@ func BenchmarkSHA256(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.SetBytes(int64(len(data)))
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = sha256.Sum256(data)
 	}
 }
@@ -31,7 +31,7 @@ func BenchmarkSHA512_256(b *testing.B) {
 		b.Fatal(err)
 	}
 	b.SetBytes(int64(len(data)))
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_ = sha512.Sum512_256(data)
 	}
 }

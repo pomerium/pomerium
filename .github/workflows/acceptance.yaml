@@ -56,9 +56,8 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
         with:
           go-version-file: .tool-versions
-          # This job builds pomerium inside docker, so the host Go caches stay
-          # empty. Saving them would claim the shared setup-go cache key with
-          # an empty cache before the test.yaml build job can save a real one.
+          # This job builds pomerium inside docker, so the host Go caches would
+          # go unused.
           cache: false
 
       - name: Install Playwright dependencies
@@ -293,6 +292,12 @@ jobs:
 
       - name: Test summary generator
         run: node --test internal/acceptance/scripts/generate-summary.test.mjs
+
+      - name: Test suite Makefiles and helpers
+        run: |
+          node --test \
+            internal/acceptance/suites/suites.test.mjs \
+            internal/acceptance/suites/mcp/mcp-client/consent.test.mjs
 
       - name: Download harness results
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

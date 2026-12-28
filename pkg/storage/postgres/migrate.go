@@ -221,6 +221,17 @@ var migrations = []func(context.Context, pgx.Tx) error{
 		}
 		return nil
 	},
+	// lease metadata
+	10: func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `
+			ALTER TABLE `+schemaName+`.`+leasesTableName+`
+			ADD COLUMN IF NOT EXISTS metadata JSONB NULL
+		`)
+		if err != nil {
+			return err
+		}
+		return nil
+	},
 }
 
 func migrate(ctx context.Context, tx pgx.Tx) (serverVersion uint64, err error) {

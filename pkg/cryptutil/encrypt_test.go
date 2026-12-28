@@ -73,8 +73,8 @@ func BenchmarkAEADCipher(b *testing.B) {
 	}
 
 	ciphertext := Encrypt(c, plaintext, nil)
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+
+	for b.Loop() {
 		Decrypt(c, ciphertext, nil)
 	}
 }

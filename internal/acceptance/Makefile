@@ -37,12 +37,12 @@ help:
 	@echo "  make test-mcp-headed - Run the MCP e2e suite with a visible browser"
 	@echo ""
 	@echo "Downstream mTLS suite (testcontainers, self-contained - does NOT use the compose stack):"
-	@echo "  make deps-downstream-mtls        - Install suite deps + Chromium, refresh pomerium image"
+	@echo "  make deps-downstream-mtls        - Install suite deps + Chromium"
 	@echo "  make test-downstream-mtls        - Run the downstream mTLS e2e suite (headless)"
 	@echo "  make test-downstream-mtls-headed - Run it with a visible browser"
 	@echo ""
 	@echo "Upstream TLS suite (testcontainers, self-contained - does NOT use the compose stack):"
-	@echo "  make deps-upstream-tls        - Install suite deps + Chromium, refresh pomerium image"
+	@echo "  make deps-upstream-tls        - Install suite deps + Chromium"
 	@echo "  make test-upstream-tls        - Run the upstream TLS/mTLS e2e suite (headless)"
 	@echo "  make test-upstream-tls-headed - Run it with a visible browser"
 	@echo ""
@@ -97,7 +97,7 @@ test-go: up
 # ---------------------------------------------------------------------------
 # Downstream mTLS e2e suite (internal/acceptance/suites/downstream-mtls):
 # testcontainers-based and entirely self-contained - it boots its own Keycloak
-# + upstream + Pomerium (official image) and does NOT use the compose stack
+# + upstream + Pomerium (built from source) and does NOT use the compose stack
 # above. Do not run `make up` and `make test-downstream-mtls` at the same
 # time: both bind host ports 8443/8080.
 # ---------------------------------------------------------------------------
@@ -113,7 +113,7 @@ test-downstream-mtls-headed:
 # ---------------------------------------------------------------------------
 # Upstream TLS/mTLS e2e suite (internal/acceptance/suites/upstream-tls):
 # testcontainers-based and entirely self-contained - it boots its own Keycloak
-# + upstreams (verify + Node TLS/mTLS echo servers) + Pomerium (official image)
+# + upstreams (verify + Node TLS/mTLS echo servers) + Pomerium (built from source)
 # and does NOT use the compose stack above. Do not run `make up` and
 # `make test-upstream-tls` at the same time: both bind host ports 8443/8080.
 # ---------------------------------------------------------------------------
@@ -155,7 +155,8 @@ status:
 
 # ---------------------------------------------------------------------------
 # MCP e2e suite (internal/acceptance/mcp): testcontainers-based and entirely
-# self-contained - it boots its own Keycloak + upstream + Pomerium and does NOT
+# self-contained - it boots its own Keycloak + upstream + Pomerium (built from
+# source) and does NOT
 # use the compose stack above. Do not run `make up` and `make test-mcp` at the
 # same time: both bind host ports 8443/8080.
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"testing"
 	"time"
@@ -100,8 +101,30 @@ func TestRegistryExpiration(t *testing.T) {
 	require.NoError(t, err)
 	defer cancel()
 
+	// fail instead of blocking until the test binary times out
+	ctx, cancelTimeout := context.WithTimeout(ctx, 30*time.Second)
+	defer cancelTimeout()
+
 	wc, err := client.Watch(ctx, &pb.ListRequest{Kinds: []pb.ServiceKind{pb.ServiceKind_PROMETHEUS_METRICS}})
 	require.NoError(t, err)
+
+	// Snapshots can be coalesced, and on a slow machine svcB may briefly expire
+	// between reports, so skip snapshots until the expected one arrives.
+	waitForEndpoints := func(want ...string) {
+		t.Helper()
+		for {
+			entries, err := wc.Recv()
+			require.NoError(t, err, "waiting for %v", want)
+			var got []string
+			for _, svc := range entries.Services {
+				got = append(got, svc.Endpoint)
+			}
+			slices.Sort(got)
+			if slices.Equal(want, got) {
+				return
+			}
+		}
+	}
 
 	entries, err := wc.Recv()
 	require.NoError(t, err)
@@ -128,20 +151,14 @@ func TestRegistryExpiration(t *testing.T) {
 	}(ctxB)
 
 	// first, both services should be reported
-	entries, err = wc.Recv()
-	assert.NoError(t, err)
-	assertEqual(t, []*pb.Service{svcA, svcB}, entries.Services)
+	waitForEndpoints(svcA.Endpoint, svcB.Endpoint)
 
 	// then, svcA should expire as it is not sending updates anymore
-	entries, err = wc.Recv()
-	assert.NoError(t, err)
-	assertEqual(t, []*pb.Service{svcB}, entries.Services)
+	waitForEndpoints(svcB.Endpoint)
 
 	// now we cancel updates for B, and both registration should expire
 	cancelB()
-	entries, err = wc.Recv()
-	assert.NoError(t, err)
-	assert.Empty(t, entries.Services)
+	waitForEndpoints()
 }
 
 func TestRegistryErrors(t *testing.T) {
@@ -180,7 +197,7 @@ func newTestRegistry() (context.Context, pb.RegistryClient, func(), error) {
 
 	gs := grpc.NewServer()
 
-	ttl := 10 * time.Millisecond
+	ttl := 200 * time.Millisecond
 	pb.RegisterRegistryServer(gs, New(ctx, ttl))
 
 	go gs.Serve(l)

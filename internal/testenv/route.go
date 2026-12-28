@@ -47,7 +47,7 @@ func (b *PolicyRoute) From(fromURL values.Value[string]) Route {
 
 // To implements Route.
 func (b *PolicyRoute) To(toURL values.Value[string]) Route {
-	b.to = append(b.to, toURL)
+	b.to = values.List[string]{toURL}
 	return b
 }
 

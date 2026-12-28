@@ -129,6 +129,144 @@ func TestLuaRewriteHeaders(t *testing.T) {
 	assert.Equal(t, "https://frontend/one/some/uri/", headers["Location"])
 }
 
+func TestLuaRejectPathSemicolons(t *testing.T) {
+	t.Parallel()
+
+	L := newLua(t)
+
+	bs, err := luaFS.ReadFile("luascripts/reject-path-semicolons.lua")
+	require.NoError(t, err)
+
+	err = L.DoString(string(bs))
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		path   string
+		reject bool
+	}{
+		{"/", false},
+		{"/public/hello.txt", false},
+		{"/search?a=1;b=2", false},
+		{"/search?q=%3B", false},
+		{"/search?q=%3b", false},
+		{"/file%3Bname", true},
+		{"/file%3bname", true},
+		{"/public/..%3B/admin/secret.txt", true},
+		{"/public/..;/admin/secret.txt", true},
+		{"/admin;x=y/secret.txt", true},
+		{"/index.html;jsessionid=1234", true},
+		{"/heroes;id=15?a=1", true},
+		{";", true},
+	} {
+		headers := map[string]string{":path": tc.path}
+		var responded []any
+		handle := newLuaType(L, map[string]lua.LGFunction{
+			"headers": func(L *lua.LState) int {
+				L.Push(newLuaHeaders(L, headers))
+				return 1
+			},
+			"respond": func(L *lua.LState) int {
+				_ = L.CheckTable(1)
+				responded = []any{fromLua(L, L.CheckTable(2)), L.CheckString(3)}
+				return 0
+			},
+		})
+
+		err = L.CallByParam(lua.P{
+			Fn:      L.GetGlobal("envoy_on_request"),
+			NRet:    0,
+			Protect: true,
+		}, handle)
+		require.NoError(t, err)
+
+		if tc.reject {
+			if assert.Len(t, responded, 2, "expected %q to be rejected", tc.path) {
+				assert.Equal(t, "400", responded[0].(map[string]any)[":status"])
+			}
+		} else {
+			assert.Nil(t, responded, "expected %q to be allowed", tc.path)
+		}
+	}
+
+	// requests without a path, such as CONNECT, are allowed
+	handle := newLuaRequestHandle(L, map[string]string{}, map[string]map[string]any{})
+	err = L.CallByParam(lua.P{
+		Fn:      L.GetGlobal("envoy_on_request"),
+		NRet:    0,
+		Protect: true,
+	}, handle)
+	require.NoError(t, err)
+}
+
+func TestLuaProtectOrigin(t *testing.T) {
+	t.Parallel()
+
+	L := newLua(t)
+	require.NoError(t, L.DoString(luascripts.ProtectOrigin))
+
+	t.Run("request", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			headers  map[string]string
+			metadata map[string]any
+			block    bool
+		}{
+			{"not a service worker", map[string]string{":path": "/sw.js"}, nil, false},
+			{"root script", map[string]string{":path": "/sw.js", "service-worker": "script"}, nil, true},
+			{"nested script", map[string]string{":path": "/a/b/sw.js", "service-worker": "script"}, nil, true},
+			{"disallowed", map[string]string{":path": "/sw.js", "service-worker": "script"}, map[string]any{"allow_service_workers": false}, true},
+			{"allowed", map[string]string{":path": "/sw.js", "service-worker": "script"}, map[string]any{"allow_service_workers": true}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var status any
+				handle := newLuaType(L, map[string]lua.LGFunction{
+					"headers": func(L *lua.LState) int {
+						L.Push(newLuaHeaders(L, tc.headers))
+						return 1
+					},
+					"metadata": func(L *lua.LState) int {
+						L.Push(newLuaMetadata(L, tc.metadata))
+						return 1
+					},
+					"respond": func(L *lua.LState) int {
+						status = fromLua(L, L.CheckTable(2)).(map[string]any)[":status"]
+						return 0
+					},
+				})
+				require.NoError(t, L.CallByParam(lua.P{
+					Fn:      L.GetGlobal("envoy_on_request"),
+					Protect: true,
+				}, handle))
+
+				if tc.block {
+					assert.Equal(t, "403", status)
+				} else {
+					assert.Nil(t, status)
+				}
+			})
+		}
+	})
+
+	t.Run("response", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			headers map[string]string
+			expect  string
+		}{
+			{"clears stored policy", map[string]string{}, `{"max_age":0}`},
+			{"keeps configured policy", map[string]string{"nel": "CONFIGURED"}, "CONFIGURED"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				require.NoError(t, L.CallByParam(lua.P{
+					Fn:      L.GetGlobal("envoy_on_response"),
+					Protect: true,
+				}, newLuaResponseHandle(L, tc.headers, nil, nil)))
+				assert.Equal(t, tc.expect, tc.headers["nel"])
+			})
+		}
+	})
+}
+
 func newLua(t *testing.T) *lua.LState {
 	L := lua.NewState()
 	t.Cleanup(L.Close)

@@ -37,13 +37,14 @@ type Store struct {
 	jwtGroupsFilter                                   atomic.Pointer[config.JWTGroupsFilter]
 	defaultJWTIssuerFormat                            atomic.Pointer[nullable.Value[configpb.IssuerFormat]]
 	signingKey                                        atomic.Pointer[jose.JSONWebKey]
+	jwtAssertionKeys                                  atomic.Pointer[jose.JSONWebKeySet]
 	mcpAccessTokenProvider                            atomic.Pointer[MCPAccessTokenProvider]
 }
 
 type MCPAccessTokenProvider interface {
-	// GetAccessTokenForSession returns an access token for the given session ID and expiration time,
+	// GetCrossHostAccessToken returns an access token for the given session ID and expiration time,
 	// that may be used by the MCP client to interact with the MCP servers fronted by Pomerium.
-	GetAccessTokenForSession(sessionID string, expiresAt time.Time) (string, error)
+	GetCrossHostAccessToken(sessionID string, expiresAt time.Time) (string, error)
 }
 
 // New creates a new Store.
@@ -85,6 +86,15 @@ func (s *Store) GetDefaultJWTIssuerFormat() configpb.IssuerFormat {
 
 func (s *Store) GetSigningKey() *jose.JSONWebKey {
 	return s.signingKey.Load()
+}
+
+// GetJWTAssertionKeys returns the public keys JWT assertions issued by
+// Pomerium are signed with.
+func (s *Store) GetJWTAssertionKeys() jose.JSONWebKeySet {
+	if keys := s.jwtAssertionKeys.Load(); keys != nil {
+		return *keys
+	}
+	return jose.JSONWebKeySet{}
 }
 
 func (s *Store) GetMCPAccessTokenProvider() MCPAccessTokenProvider {
@@ -130,6 +140,12 @@ func (s *Store) UpdateRoutePolicies(routePolicies []*config.Policy) {
 func (s *Store) UpdateSigningKey(signingKey *jose.JSONWebKey) {
 	s.write("/signing_key", signingKey)
 	s.signingKey.Store(signingKey)
+}
+
+// UpdateJWTAssertionKeys updates the public keys JWT assertions issued by
+// Pomerium are signed with.
+func (s *Store) UpdateJWTAssertionKeys(keys jose.JSONWebKeySet) {
+	s.jwtAssertionKeys.Store(&keys)
 }
 
 func (s *Store) UpdateMCPAccessTokenProvider(mcpAccessTokenProvider MCPAccessTokenProvider) {

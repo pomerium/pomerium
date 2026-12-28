@@ -185,6 +185,17 @@ export type SessionBindingInfoPageData = BasePageData &
     page: "SessionBindingInfo";
     sessionBindings: SessionBindingData[];
   };
+export type MCPConsentPageData = BasePageData &
+  RuntimeFlags & {
+    page: "MCPConsent";
+    authReqId: string;
+    clientId: string;
+    clientName: string;
+    redirectUri: string;
+    routeUrl: string;
+    scopes?: string[];
+  };
+
 export type SessionBindingData = {
   SessionBindingID: string;
   Protocol: string;
@@ -211,7 +222,8 @@ export type PageData =
   | WebAuthnRegistrationPageData
   | SignInVerifyPageData
   | SignInSuccessPageData
-  | SessionBindingInfoPageData;
+  | SessionBindingInfoPageData
+  | MCPConsentPageData;
 
 export type PolicyEvaluationTrace = {
   id?: string;

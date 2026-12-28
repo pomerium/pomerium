@@ -1,0 +1,35 @@
+# Backport Trigger triggers Backport workflows. It listens to pull requests
+# which have been labeled and merged. Labeling can occur before or after
+# the PR is merged.
+#
+# This job will save the pull request number to an artifact that is then read
+# by the Backport workflow.
+#
+# This is the recommended flow from GitHub:
+# https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/
+name: Backport Trigger
+permissions: {}
+on:
+  pull_request:
+    types:
+      - closed
+      - labeled
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    name: Record PR for backport
+    if: >
+      github.event.pull_request.merged == true &&
+      contains(toJSON(github.event.pull_request.labels.*.name), '"backport ')
+    steps:
+      - name: Save PR number
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: echo "$PR_NUMBER" > pr-number
+
+      - name: Upload PR number
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: backport-pr
+          path: pr-number
+          retention-days: 1

@@ -1,31 +1,92 @@
-// Package version enables setting build-time version using ldflags.
+// Package version reports the version of this build.
 package version
 
 import (
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strconv"
-	"strings"
 	"time"
+
+	"golang.org/x/mod/module"
 )
 
 var (
-	// ProjectName is the canonical project name set by ldl flags
-	ProjectName = ""
-	// ProjectURL is the canonical project url  set by ldl flags
-	ProjectURL = ""
-	// Version specifies Semantic versioning increment (MAJOR.MINOR.PATCH).
+	// ProjectName is the canonical project name.
+	ProjectName = "pomerium"
+	// ProjectURL is the canonical project url.
+	ProjectURL = "https://www.pomerium.com"
+	// Version is the module version of this build.
 	Version = "v0.0.0"
-	// GitCommit specifies the git commit sha, set by the compiler.
+	// GitCommit is the full git commit hash this binary was built from.
 	GitCommit = ""
-	// BuildMeta specifies release type (dev,rc1,beta,etc)
-	BuildMeta = ""
-	// Timestamp specifies the build time, set by the compiler as UNIX timestamp.
+	// Timestamp is the time of the git commit this binary was built from, as a
+	// UNIX timestamp.
 	Timestamp = ""
 
+	// officialBuild is set to "1" with -ldflags -X for official builds.
 	officialBuild  = "0"
 	runtimeVersion = runtime.Version()
 )
+
+func init() {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		setFromBuildInfo(info)
+	}
+}
+
+const modulePath = "github.com/pomerium/pomerium"
+
+// setFromBuildInfo populates the version variables from the module and
+// version control information the go command embeds in binaries it builds.
+func setFromBuildInfo(info *debug.BuildInfo) {
+	if info.Main.Path != modulePath {
+		setFromDependency(info.Deps)
+		return
+	}
+
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		Version = v
+	}
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			GitCommit = s.Value
+		case "vcs.time":
+			if t, err := time.Parse(time.RFC3339, s.Value); err == nil {
+				Timestamp = strconv.FormatInt(t.Unix(), 10)
+			}
+		}
+	}
+}
+
+// setFromDependency populates the version variables when pomerium is built as
+// a dependency of another module, such as the ingress controller.
+func setFromDependency(deps []*debug.Module) {
+	for _, dep := range deps {
+		if dep.Path != modulePath {
+			continue
+		}
+		// a module replaced by a directory has no version of its own
+		if dep.Replace != nil && dep.Replace.Version != "" && dep.Replace.Version != "(devel)" {
+			dep = dep.Replace
+		}
+		if dep.Version == "" || dep.Version == "(devel)" {
+			return
+		}
+		Version = dep.Version
+		if !module.IsPseudoVersion(Version) {
+			return
+		}
+		if rev, err := module.PseudoVersionRev(Version); err == nil {
+			GitCommit = rev
+		}
+		if t, err := module.PseudoVersionTime(Version); err == nil {
+			Timestamp = strconv.FormatInt(t.Unix(), 10)
+		}
+		return
+	}
+}
 
 // IsOfficialBuild returns true if this is an official build.
 func IsOfficialBuild() bool {
@@ -41,6 +102,8 @@ func License() (name, url string) {
 	return "Apache License 2.0", "https://github.com/pomerium/pomerium/blob/main/LICENSE"
 }
 
+// BuildTime returns the time of the git commit this binary was built from, in
+// RFC 3339 format, or "" if unknown.
 func BuildTime() string {
 	tm, err := strconv.Atoi(Timestamp)
 	if err != nil {
@@ -49,22 +112,27 @@ func BuildTime() string {
 	return time.Unix(int64(tm), 0).UTC().Format(time.RFC3339)
 }
 
-// FullVersion returns a version string.
+// FullVersion returns the same thing as Version.
 func FullVersion() string {
-	var sb strings.Builder
-	sb.Grow(len(Version) + len(GitCommit) + len(BuildMeta) + len("-") + len("+"))
-	sb.WriteString(Version)
-	if BuildMeta != "" {
-		sb.WriteString("-" + BuildMeta)
+	return Version
+}
+
+// ReleaseVersion returns the version of the release this build is based on:
+// Version for a tagged build, or the base tag of a pseudo-version (e.g.
+// v0.34.0 for v0.34.1-0.20261207193019-f4e8e07a53e4).
+func ReleaseVersion() string {
+	if !module.IsPseudoVersion(Version) {
+		return Version
 	}
-	if GitCommit != "" {
-		sb.WriteString("+" + GitCommit)
+	base, err := module.PseudoVersionBase(Version)
+	if err != nil || base == "" {
+		return "v0.0.0"
 	}
-	return sb.String()
+	return base
 }
 
 // UserAgent returns a user-agent string as specified in RFC 2616:14.43
 // https://tools.ietf.org/html/rfc2616
 func UserAgent() string {
-	return fmt.Sprintf("%s/%s (+%s; %s; %s)", ProjectName, Version, ProjectURL, GitCommit, runtimeVersion)
+	return fmt.Sprintf("%s/%s (+%s; %s; %s)", ProjectName, Version, ProjectURL, GitCommit[:min(len(GitCommit), 12)], runtimeVersion)
 }

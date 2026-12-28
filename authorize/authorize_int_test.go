@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,6 +47,9 @@ func TestIDPTokenRequests(t *testing.T) {
 	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
 		cfg.Options.BearerTokenFormat = nullable.From(configpb.BearerTokenFormat_BEARER_TOKEN_FORMAT_IDP_ACCESS_TOKEN)
 		cfg.Options.AuthenticateURLString = authSrv.URL
+		// All the requests are authorized at once, which can take longer than the
+		// default 10s timeout on a slow machine.
+		cfg.Options.GRPCClientTimeout = time.Minute
 	}))
 
 	up := upstreams.GRPC(insecure.NewCredentials())

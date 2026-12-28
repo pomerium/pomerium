@@ -105,6 +105,7 @@ type OutlierDetection struct {
 }
 
 type RouteOptions struct {
+	AllowServiceWorkers Value[bool]                         `json:"allow_service_workers,omitzero" mapstructure:"allow_service_workers" yaml:"allow_service_workers,omitempty"`
 	AllowUpgrades       Value[[]string]                     `json:"allow_upgrades,omitzero" mapstructure:"allow_upgrades" yaml:"allow_upgrades,omitempty"`
 	BearerTokenFormat   Value[configpb.BearerTokenFormat]   `json:"bearer_token_format,omitzero" mapstructure:"bearer_token_format" yaml:"bearer_token_format,omitempty"`
 	JWTIssuerFormat     Value[configpb.IssuerFormat]        `json:"jwt_issuer_format,omitzero" mapstructure:"jwt_issuer_format" yaml:"jwt_issuer_format,omitempty"`
@@ -156,6 +157,7 @@ type GlobalOptions struct {
 	OriginatorID                       Value[string]                                `json:"originator_id,omitzero" mapstructure:"originator_id" yaml:"originator_id,omitempty"`
 	PathWithEscapedSlashesAction       Value[configpb.PathWithEscapedSlashesAction] `json:"path_with_escaped_slashes_action,omitzero" mapstructure:"path_with_escaped_slashes_action" yaml:"path_with_escaped_slashes_action,omitempty"`
 	ReadonlyConsoleAudiences           Value[[]string]                              `json:"readonly_console_audiences,omitzero" mapstructure:"readonly_console_audiences" yaml:"readonly_console_audiences,omitempty"`
+	RejectPathSemicolons               Value[bool]                                  `json:"reject_path_semicolons,omitzero" mapstructure:"reject_path_semicolons" yaml:"reject_path_semicolons,omitempty"`
 	SessionRecordingConcurrency        Value[uint32]                                `json:"session_recording_concurrency,omitzero" mapstructure:"session_recording_concurrency" yaml:"session_recording_concurrency,omitempty"`
 	SSHTwoPersonApprovalRequestTimeout Value[time.Duration]                         `json:"ssh_two_person_approval_request_timeout,omitzero" mapstructure:"ssh_two_person_approval_request_timeout" yaml:"ssh_two_person_approval_request_timeout,omitempty"`
 	TailscaleListeners                 Value[[]TailscaleListenerSettings]           `json:"tailscale_listeners,omitzero" mapstructure:"tailscale_listeners" yaml:"tailscale_listeners,omitempty"`
@@ -455,6 +457,7 @@ func setRouteOptionsFromProto(dst *RouteOptions, src *configpb.Route) error {
 		return nil
 	}
 	return errors.Join(
+		setNullableBoolFromProto(&dst.AllowServiceWorkers, src.AllowServiceWorkers),
 		setNullableStringListFromProto(&dst.AllowUpgrades, src.AllowUpgrades),
 		setNullableBearerTokenFormatFromProto(&dst.BearerTokenFormat, src.BearerTokenFormat),
 		setNullableIssuerFormatFromProto(&dst.JWTIssuerFormat, src.JwtIssuerFormat),
@@ -671,6 +674,7 @@ func setGlobalOptionsFromProto(dst *GlobalOptions, src *configpb.Settings) error
 		setNullableStringFromProto(&dst.OriginatorID, src.OriginatorId),
 		setNullablePathWithEscapedSlashesActionFromProto(&dst.PathWithEscapedSlashesAction, src.PathWithEscapedSlashesAction),
 		setNullableStringListFromProto(&dst.ReadonlyConsoleAudiences, src.ReadonlyConsoleAudiences),
+		setNullableBoolFromProto(&dst.RejectPathSemicolons, src.RejectPathSemicolons),
 		setNullableUInt32FromProto(&dst.SessionRecordingConcurrency, src.SessionRecordingConcurrency),
 		setNullableDurationFromProto(&dst.SSHTwoPersonApprovalRequestTimeout, src.SshTwoPersonApprovalRequestTimeout),
 		setNullableSliceOfTailscaleListenerSettingsFromProto(&dst.TailscaleListeners, src.TailscaleListeners),
@@ -1093,6 +1097,7 @@ func setRouteOptionsToProto(dst **configpb.Route, src *RouteOptions) error {
 	}
 	obj := *dst
 	return errors.Join(
+		setNullableBoolToProto(&obj.AllowServiceWorkers, src.AllowServiceWorkers),
 		setNullableStringListToProto(&obj.AllowUpgrades, src.AllowUpgrades),
 		setNullableBearerTokenFormatToProto(&obj.BearerTokenFormat, src.BearerTokenFormat),
 		setNullableIssuerFormatToProto(&obj.JwtIssuerFormat, src.JWTIssuerFormat),
@@ -1299,6 +1304,7 @@ func setGlobalOptionsToProto(dst **configpb.Settings, src *GlobalOptions) error 
 		setNullableStringToProto(&obj.OriginatorId, src.OriginatorID),
 		setNullablePathWithEscapedSlashesActionToProto(&obj.PathWithEscapedSlashesAction, src.PathWithEscapedSlashesAction),
 		setNullableStringListToProto(&obj.ReadonlyConsoleAudiences, src.ReadonlyConsoleAudiences),
+		setNullableBoolToProto(&obj.RejectPathSemicolons, src.RejectPathSemicolons),
 		setNullableUInt32ToProto(&obj.SessionRecordingConcurrency, src.SessionRecordingConcurrency),
 		setNullableDurationToProto(&obj.SshTwoPersonApprovalRequestTimeout, src.SSHTwoPersonApprovalRequestTimeout),
 		setNullableSliceOfTailscaleListenerSettingsToProto(&obj.TailscaleListeners, src.TailscaleListeners),

@@ -25,7 +25,7 @@ before:
 
 builds:
   - id: pomerium
-    main: cmd/pomerium/main.go
+    main: ./cmd/pomerium
     binary: pomerium
     goarch:
       - arm64
@@ -34,11 +34,6 @@ builds:
 
     ldflags:
       - -s -w
-      - -X github.com/pomerium/pomerium/internal/version.Version={{.Version}}
-      - -X github.com/pomerium/pomerium/internal/version.GitCommit={{.ShortCommit}}
-      - -X github.com/pomerium/pomerium/internal/version.Timestamp={{.Timestamp}}
-      - -X github.com/pomerium/pomerium/internal/version.ProjectName=pomerium
-      - -X github.com/pomerium/pomerium/internal/version.ProjectURL=https://www.pomerium.com
       - -X github.com/pomerium/pomerium/internal/version.officialBuild=1
 
 notarize:

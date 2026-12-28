@@ -65,7 +65,7 @@ const VERIFY_IMAGE =
 const NODE_IMAGE =
   process.env.NODE_IMAGE ||
   "node:22-alpine@sha256:16e22a550f3863206a3f701448c45f7912c6896a62de43add43bb9c86130c3e2";
-const POMERIUM_IMAGE = process.env.POMERIUM_IMAGE || "pomerium/pomerium:main";
+const POMERIUM_IMAGE = process.env.POMERIUM_IMAGE || "pomerium-acceptance:local";
 
 const STARTUP_TIMEOUT_MS = 240_000;
 // Pomerium boots in ~2s; keep its startup wait WELL below the Playwright test

@@ -8,7 +8,7 @@
 //
 //   keycloak.localhost.pomerium.io   HTTP  8080  (reuses ../../keycloak realm import)
 //   mcp-upstream                     HTTP  8080  (node:22 + ./upstream, mounted)
-//   mcp./authenticate.localhost...   HTTPS 8443  (pomerium/pomerium:main)
+//   mcp./authenticate.localhost...   HTTPS 8443  (built from source by `make image`)
 
 import * as path from "node:path";
 import {
@@ -31,7 +31,7 @@ const UPSTREAM_DIR = path.join(MCP_DIR, "upstream");
 
 const KEYCLOAK_IMAGE = "quay.io/keycloak/keycloak:26.5.2";
 const NODE_IMAGE = "node:22-alpine";
-const POMERIUM_IMAGE = process.env.POMERIUM_IMAGE || "pomerium/pomerium:main";
+const POMERIUM_IMAGE = process.env.POMERIUM_IMAGE || "pomerium-acceptance:local";
 
 // testcontainers reuses an already-present local image and never re-pulls a
 // mutable tag on its own. That silently pins the suite to a stale `:main` (a
@@ -130,7 +130,7 @@ export async function startStack(): Promise<Stack> {
     ).start();
     launched.push(upstream);
 
-    // --- Pomerium (official image, all-in-one) -----------------------------
+    // --- Pomerium (all-in-one) -----------------------------
     const pomeriumImage = new GenericContainer(POMERIUM_IMAGE);
     if (POMERIUM_MUTABLE_TAG) {
       pomeriumImage.withPullPolicy(PullPolicy.alwaysPull());

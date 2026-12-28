@@ -1,7 +1,6 @@
 package envoyconfig
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -14,7 +13,6 @@ import (
 	envoy_generic_proxy_action_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/generic_proxy/action/v3"
 	envoy_generic_proxy_matcher_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/generic_proxy/matcher/v3"
 	envoy_generic_proxy_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/filters/network/generic_proxy/v3"
-	"github.com/hashicorp/go-set/v3"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
@@ -70,17 +68,7 @@ func (b *Builder) buildMainRouteConfiguration(
 	_ context.Context,
 	cfg *config.Config,
 ) (*envoy_config_route_v3.RouteConfiguration, error) {
-	authorizeURLs, err := cfg.Options.GetInternalAuthorizeURLs()
-	if err != nil {
-		return nil, err
-	}
-
-	dataBrokerURLs, err := cfg.Options.GetInternalDataBrokerURLs()
-	if err != nil {
-		return nil, err
-	}
-
-	allHosts, mcpHosts, err := getAllRouteableHosts(cfg.Options, cfg.Options.Addr)
+	allHosts, mcpHosts, err := getAllRouteableHosts(cfg.Options)
 	if err != nil {
 		return nil, err
 	}
@@ -90,18 +78,6 @@ func (b *Builder) buildMainRouteConfiguration(
 		vh, err := b.buildVirtualHost(cfg.Options, host, host, mcpHosts[host])
 		if err != nil {
 			return nil, err
-		}
-
-		if cfg.Options.Addr == cfg.Options.GetGRPCAddr() {
-			// if this is a gRPC service domain and we're supposed to handle that, add those routes
-			if (config.IsAuthorize(cfg.Options.Services) && urlsMatchHost(authorizeURLs, host)) ||
-				(config.IsDataBroker(cfg.Options.Services) && urlsMatchHost(dataBrokerURLs, host)) {
-				rs, err := b.buildGRPCRoutes()
-				if err != nil {
-					return nil, err
-				}
-				vh.Routes = append(vh.Routes, rs...)
-			}
 		}
 
 		// if we're the proxy, add all the policy routes
@@ -209,39 +185,13 @@ func buildSSHRouteConfiguration(cfg *config.Config) (*envoy_generic_proxy_v3.Rou
 	}, nil
 }
 
-func getAllRouteableHosts(options *config.Options, addr string) ([]string, map[string]bool, error) {
-	allHosts := set.NewTreeSet(cmp.Compare[string])
-	mcpHosts := make(map[string]bool)
-
-	if addr == options.Addr {
-		hosts, hostsMCP, err := options.GetAllRouteableHTTPHosts()
-		if err != nil {
-			return nil, nil, err
-		}
-		allHosts.InsertSlice(hosts)
-		// Merge any MCP hosts
-		for host, isMCP := range hostsMCP {
-			if isMCP {
-				mcpHosts[host] = true
-			}
-		}
+func getAllRouteableHosts(options *config.Options) ([]string, map[string]bool, error) {
+	hosts, mcpHosts, err := options.GetAllRouteableHTTPHosts()
+	if err != nil {
+		return nil, nil, err
 	}
-
-	if addr == options.GetGRPCAddr() {
-		hosts, err := options.GetAllRouteableGRPCHosts()
-		if err != nil {
-			return nil, nil, err
-		}
-		allHosts.InsertSlice(hosts)
-	}
-
-	var filtered []string
-	for host := range allHosts.Items() {
-		if !strings.Contains(host, "*") {
-			filtered = append(filtered, host)
-		}
-	}
-	return filtered, mcpHosts, nil
+	hosts = slices.DeleteFunc(hosts, func(host string) bool { return strings.Contains(host, "*") })
+	return hosts, mcpHosts, nil
 }
 
 func newRouteConfiguration(name string, virtualHosts []*envoy_config_route_v3.VirtualHost) *envoy_config_route_v3.RouteConfiguration {
@@ -251,15 +201,6 @@ func newRouteConfiguration(name string, virtualHosts []*envoy_config_route_v3.Vi
 		// disable cluster validation since the order of LDS/CDS updates isn't guaranteed
 		ValidateClusters: &wrapperspb.BoolValue{Value: false},
 	}
-}
-
-func urlsMatchHost(urls []*url.URL, host string) bool {
-	for _, u := range urls {
-		if urlMatchesHost(u, host) {
-			return true
-		}
-	}
-	return false
 }
 
 func urlMatchesHost(u *url.URL, host string) bool {

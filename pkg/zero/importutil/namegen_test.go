@@ -415,6 +415,13 @@ func TestGenerateRouteNames(t *testing.T) {
 				"route4",
 			},
 		},
+		{
+			name: "ssh",
+			input: []*configpb.Route{
+				{From: "ssh://testssh"},
+			},
+			expected: []string{"testssh"},
+		},
 	}
 
 	for _, tc := range cases {

@@ -6,8 +6,8 @@
 //      discovery + Dynamic Client Registration + PKCE and produces an authorize
 //      URL via the OAuth provider, then throws UnauthorizedError.
 //   2. Drive the browser through that URL: Pomerium redirects to Keycloak, we
-//      submit credentials (reusing the acceptance suite's helpers), Pomerium
-//      mints a session and issues an authorization code to our loopback server.
+//      submit credentials (reusing the acceptance suite's helpers), approve
+//      the client on Pomerium's consent page, and Pomerium issues an authorization code to our loopback server.
 //   3. finishAuth(code) exchanges the code for tokens; reconnect with a fresh
 //      transport that picks up the stored access token.
 
@@ -19,6 +19,7 @@ import type { Page } from "@playwright/test";
 import { InMemoryOAuthProvider } from "./oauth-provider.js";
 import { startCallbackServer } from "./callback-server.js";
 import { submitLoginForm, waitForLoginPage } from "./keycloak-login.js";
+import { approveConsent } from "./consent.js";
 import { CLIENT_NAME } from "./constants.js";
 import type { TestUser } from "../../shared/users.js";
 
@@ -71,7 +72,9 @@ export async function connectWithBrowserAuth(opts: ConnectOptions): Promise<Conn
       await page.goto(authorizationUrl.toString());
       await waitForLoginPage(page);
       await submitLoginForm(page, user);
-      const code = await callback.waitForCode(authTimeoutMs);
+      const pendingCode = callback.waitForCode(authTimeoutMs);
+      await approveConsent(page, pendingCode);
+      const code = await pendingCode;
 
       // Step 3: exchange the code, then reconnect with the stored token.
       await probeTransport.finishAuth(code);

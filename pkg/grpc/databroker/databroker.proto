@@ -80,12 +80,12 @@ message ListTypesResponse {
 }
 
 message QueryRequest {
-  string                 type   = 1;
-  string                 query  = 2;
-  int64                  offset = 3;
-  int64                  limit  = 4;
-  google.protobuf.Struct filter = 5;
-  optional uint64 minimum_record_version_hint = 6;
+  string                 type                        = 1;
+  string                 query                       = 2;
+  int64                  offset                      = 3;
+  int64                  limit                       = 4;
+  google.protobuf.Struct filter                      = 5;
+  optional uint64        minimum_record_version_hint = 6;
 }
 
 message QueryResponse {
@@ -169,6 +169,20 @@ message SyncLatestResponse {
   }
 }
 
+// A Lease is a time-bound, renewable, exclusive lock.
+message Lease {
+  // Name is the name of the lease. Only a single client can acquire a lease
+  // for the given name at a time.
+  string name = 1;
+  // ID is a generated identifier for the lease. It is used for renewing and
+  // releasing leases.
+  string id = 2;
+  // Expires At indicates when the lease will expire unless it is renewed.
+  google.protobuf.Timestamp expires_at = 3;
+  // Metadata is arbitrary additional data associated with the lease.
+  optional google.protobuf.Struct metadata = 4;
+}
+
 message AcquireLeaseRequest {
   // Name is the name of the lease. Only a single client can hold the lease on
   // the specified name at any one time.
@@ -176,12 +190,20 @@ message AcquireLeaseRequest {
   // Duration is the duration of the lease. After the duration is reached the
   // lease can be acquired by other clients.
   google.protobuf.Duration duration = 2;
+  // Metadata is arbitrary additional data associated with the lease.
+  optional google.protobuf.Struct metadata = 3;
 }
 
 message AcquireLeaseResponse {
   // Id is the id of the acquired lease. Subsequent calls to release or renew
   // will need both the lease name and the lease id.
   string id = 1;
+}
+
+message ListLeasesRequest {}
+
+message ListLeasesResponse {
+  repeated Lease leases = 1;
 }
 
 message ReleaseLeaseRequest {
@@ -205,6 +227,8 @@ service DataBrokerService {
   rpc Get(GetRequest) returns (GetResponse);
   // GetOptions gets the options for a type in the databroker.
   rpc GetOptions(GetOptionsRequest) returns (GetOptionsResponse);
+  // ListLeases lists all the leases.
+  rpc ListLeases(ListLeasesRequest) returns (ListLeasesResponse);
   // ListTypes lists all the known record types.
   rpc ListTypes(google.protobuf.Empty) returns (ListTypesResponse);
   // Put saves a record.

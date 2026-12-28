@@ -2,7 +2,6 @@ package envoyconfig
 
 import (
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
-	"github.com/pomerium/pomerium/internal/httputil/reproxy"
 )
 
 // A Builder builds envoy config from pomerium config.
@@ -13,7 +12,6 @@ type Builder struct {
 	localDebugAddress     string
 	localMetricsAddress   string
 	filemgr               *filemgr.Manager
-	reproxy               *reproxy.Handler
 	addIPV6InternalRanges bool
 
 	// dynamic extensions detected by the dynamic extension config
@@ -29,12 +27,8 @@ func New(
 	localDebugAddress string,
 	localMetricsAddress string,
 	fileManager *filemgr.Manager,
-	reproxyHandler *reproxy.Handler,
 	addIPV6InternalRanges bool,
 ) *Builder {
-	if reproxyHandler == nil {
-		reproxyHandler = reproxy.New()
-	}
 	return &Builder{
 		localConnectAddress:   localConnectAddress,
 		localGRPCAddress:      localGRPCAddress,
@@ -42,7 +36,6 @@ func New(
 		localDebugAddress:     localDebugAddress,
 		localMetricsAddress:   localMetricsAddress,
 		filemgr:               fileManager,
-		reproxy:               reproxyHandler,
 		addIPV6InternalRanges: addIPV6InternalRanges,
 		extensionsToLoad:      []string{},
 	}

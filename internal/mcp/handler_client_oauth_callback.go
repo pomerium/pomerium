@@ -58,6 +58,36 @@ func (srv *Handler) ClientOAuthCallback(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	claims, err := getClaimsFromRequest(r)
+	if err != nil {
+		log.Ctx(ctx).Error().Err(err).Msg("mcp/client-oauth-callback: failed to get claims from request")
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	userID, _ := getUserIDFromClaims(claims)
+	if userID == "" {
+		log.Ctx(ctx).Error().Msg("mcp/client-oauth-callback: user id is not present, this is a misconfigured request")
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+		return
+	}
+	if userID != pending.UserId {
+		log.Ctx(ctx).Error().
+			Str("state_id", stateID).
+			Str("user_id", userID).
+			Str("pending_user_id", pending.UserId).
+			Msg("mcp/client-oauth-callback: authorization was started by another user")
+		if err := srv.storage.DeletePendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost); err != nil {
+			log.Ctx(ctx).Error().Err(err).Str("state_id", stateID).Msg("mcp/client-oauth-callback: failed to delete pending auth state")
+		}
+		if pending.AuthReqId != "" {
+			if err := srv.storage.DeleteAuthorizationRequest(ctx, pending.AuthReqId); err != nil {
+				log.Ctx(ctx).Error().Err(err).Str("auth_req_id", pending.AuthReqId).Msg("mcp/client-oauth-callback: failed to delete authorization request")
+			}
+		}
+		http.Error(w, "Invalid or expired state", http.StatusBadRequest)
+		return
+	}
+
 	// Check expiry
 	if pending.ExpiresAt != nil && pending.ExpiresAt.AsTime().Before(time.Now()) {
 		log.Ctx(ctx).Error().
@@ -72,29 +102,27 @@ func (srv *Handler) ClientOAuthCallback(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// RFC 9207: validate a present iss against the recorded issuer.
-	if pending.MustValidateIssuer {
-		if pending.AuthorizationServerIssuer == "" || iss == "" {
-			log.Ctx(ctx).Error().Str("state_id", stateID).
-				Str("issuer", pending.AuthorizationServerIssuer).
-				Str("received-issuer", iss).
-				Msg("mcp/client-oauth-callback: issuer not specified")
-			if delErr := srv.storage.DeletePendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost); delErr != nil {
-				log.Ctx(ctx).Warn().Err(delErr).Str("state_id", stateID).Msg("mcp/client-oauth-callback: failed to clean up expired pending auth state")
-			}
-			http.Error(w, "Invalid issuer", http.StatusBadRequest)
-			return
+	if pending.MustValidateIssuer && (pending.AuthorizationServerIssuer == "" || iss == "") {
+		log.Ctx(ctx).Error().Str("state_id", stateID).
+			Str("issuer", pending.AuthorizationServerIssuer).
+			Str("received-issuer", iss).
+			Msg("mcp/client-oauth-callback: issuer not specified")
+		if delErr := srv.storage.DeletePendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost); delErr != nil {
+			log.Ctx(ctx).Warn().Err(delErr).Str("state_id", stateID).Msg("mcp/client-oauth-callback: failed to clean up expired pending auth state")
 		}
-		if pending.AuthorizationServerIssuer != "" && iss != pending.AuthorizationServerIssuer {
-			log.Ctx(ctx).Error().Str("state_id", stateID).
-				Str("issuer", pending.AuthorizationServerIssuer).
-				Str("received-issuer", iss).
-				Msg("mcp/client-oauth-callback: issuer mismatch")
-			if delErr := srv.storage.DeletePendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost); delErr != nil {
-				log.Ctx(ctx).Warn().Err(delErr).Str("state_id", stateID).Msg("mcp/client-oauth-callback: failed to clean up expired pending auth state")
-			}
-			http.Error(w, "Invalid issuer", http.StatusBadRequest)
-			return
+		http.Error(w, "Invalid issuer", http.StatusBadRequest)
+		return
+	}
+	if iss != "" && pending.AuthorizationServerIssuer != "" && iss != pending.AuthorizationServerIssuer {
+		log.Ctx(ctx).Error().Str("state_id", stateID).
+			Str("issuer", pending.AuthorizationServerIssuer).
+			Str("received-issuer", iss).
+			Msg("mcp/client-oauth-callback: issuer mismatch")
+		if delErr := srv.storage.DeletePendingUpstreamAuth(ctx, pending.UserId, pending.DownstreamHost); delErr != nil {
+			log.Ctx(ctx).Warn().Err(delErr).Str("state_id", stateID).Msg("mcp/client-oauth-callback: failed to clean up expired pending auth state")
 		}
+		http.Error(w, "Invalid issuer", http.StatusBadRequest)
+		return
 	}
 
 	// Exchange authorization code for tokens

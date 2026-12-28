@@ -3,15 +3,18 @@ package databrokerutil_test
 import (
 	"context"
 	"errors"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -21,6 +24,8 @@ import (
 func TestLeaser(t *testing.T) {
 	t.Parallel()
 
+	hostname, err := os.Hostname()
+	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -32,6 +37,11 @@ func TestLeaser(t *testing.T) {
 			AcquireLease(gomock.Any(), &databroker.AcquireLeaseRequest{
 				Name:     "TEST",
 				Duration: durationpb.New(time.Second * 30),
+				Metadata: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"hostname": structpb.NewStringValue(hostname),
+					},
+				},
 			}).
 			Return(&databroker.AcquireLeaseResponse{
 				Id: "lease1",
@@ -64,6 +74,11 @@ func TestLeaser(t *testing.T) {
 			AcquireLease(gomock.Any(), &databroker.AcquireLeaseRequest{
 				Name:     "TEST",
 				Duration: durationpb.New(time.Second * 30),
+				Metadata: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"hostname": structpb.NewStringValue(hostname),
+					},
+				},
 			}).
 			Return(nil, status.Error(codes.Unavailable, "UNAVAILABLE")).
 			Times(2)
@@ -71,6 +86,11 @@ func TestLeaser(t *testing.T) {
 			AcquireLease(gomock.Any(), &databroker.AcquireLeaseRequest{
 				Name:     "TEST",
 				Duration: durationpb.New(time.Second * 30),
+				Metadata: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"hostname": structpb.NewStringValue(hostname),
+					},
+				},
 			}).
 			Return(&databroker.AcquireLeaseResponse{
 				Id: "lease1",
@@ -103,6 +123,11 @@ func TestLeaser(t *testing.T) {
 			AcquireLease(gomock.Any(), &databroker.AcquireLeaseRequest{
 				Name:     "TEST",
 				Duration: durationpb.New(time.Millisecond),
+				Metadata: &structpb.Struct{
+					Fields: map[string]*structpb.Value{
+						"hostname": structpb.NewStringValue(hostname),
+					},
+				},
 			}).
 			Return(&databroker.AcquireLeaseResponse{
 				Id: "lease1",
@@ -144,6 +169,8 @@ func TestLeaser(t *testing.T) {
 func TestLeasers(t *testing.T) {
 	t.Parallel()
 
+	hostname, err := os.Hostname()
+	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 
@@ -154,6 +181,11 @@ func TestLeasers(t *testing.T) {
 		AcquireLease(gomock.Any(), &databroker.AcquireLeaseRequest{
 			Name:     "TEST",
 			Duration: durationpb.New(time.Second),
+			Metadata: &structpb.Struct{
+				Fields: map[string]*structpb.Value{
+					"hostname": structpb.NewStringValue(hostname),
+				},
+			},
 		}).
 		Return(&databroker.AcquireLeaseResponse{
 			Id: "lease1",
@@ -177,7 +209,7 @@ func TestLeasers(t *testing.T) {
 		return context.Cause(ctx)
 	}
 	leaser := databrokerutil.NewLeasers("TEST", time.Second, client, fn1, fn2)
-	err := leaser.Run(t.Context())
+	err = leaser.Run(t.Context())
 	assert.Equal(t, exitErr, err)
 	assert.EqualValues(t, 11, counter)
 }

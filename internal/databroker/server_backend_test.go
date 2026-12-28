@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"sort"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -27,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/config"
+	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
@@ -213,6 +215,34 @@ func TestServer_ClearKeepsRequiredOptions(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"session_id", "user_id"}, res.GetOptions().GetIndexableFields())
+}
+
+func TestServer_AbandonedMCPAuthorizationRequestExpires(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		srv := newServer(t)
+
+		data := protoutil.NewAny(&oauth21proto.AuthorizationRequest{ClientId: "client"})
+		_, err := srv.Put(t.Context(), &databrokerpb.PutRequest{
+			Records: []*databrokerpb.Record{{Type: data.TypeUrl, Id: "abandoned", Data: data}},
+		})
+		require.NoError(t, err)
+
+		res, err := srv.GetOptions(t.Context(), &databrokerpb.GetOptionsRequest{Type: data.TypeUrl})
+		require.NoError(t, err)
+		ttl := res.GetOptions().GetTtl().AsDuration()
+		// upstream sign-in (15 minutes) plus authorization code (10 minutes)
+		require.GreaterOrEqual(t, ttl, 25*time.Minute)
+
+		time.Sleep(ttl - time.Minute)
+		_, err = srv.Get(t.Context(), &databrokerpb.GetRequest{Type: data.TypeUrl, Id: "abandoned"})
+		require.NoError(t, err, "request should be usable before the TTL")
+
+		time.Sleep(3 * time.Minute)
+		_, err = srv.Get(t.Context(), &databrokerpb.GetRequest{Type: data.TypeUrl, Id: "abandoned"})
+		assert.Equal(t, codes.NotFound, status.Code(err), "abandoned request should be removed after the TTL")
+	})
 }
 
 func TestServer_Lease(t *testing.T) {

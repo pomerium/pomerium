@@ -115,6 +115,7 @@ func (q *policyQuery) prepareQuery(ctx context.Context, store *store.Store) erro
 		getGoogleCloudServerlessHeadersRegoOption,
 		criteria.SSHVerifyUserCert,
 		store.GetDataBrokerRecordOption(),
+		criteria.EmailDomainFunction,
 	)
 
 	pq, err := r.PrepareForEval(ctx)
@@ -128,6 +129,7 @@ func (q *policyQuery) prepareQuery(ctx context.Context, store *store.Store) erro
 			getGoogleCloudServerlessHeadersRegoOption,
 			criteria.SSHVerifyUserCert,
 			store.GetDataBrokerRecordOption(),
+			criteria.EmailDomainFunction,
 		)
 		pq, err = r.PrepareForEval(ctx)
 	}

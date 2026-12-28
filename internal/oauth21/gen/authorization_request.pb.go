@@ -54,7 +54,9 @@ type AuthorizationRequest struct {
 	SessionId string `protobuf:"bytes,8,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// user id this authorization request is associated with.
 	// This is a Pomerium implementation specific field.
-	UserId        string `protobuf:"bytes,9,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	UserId string `protobuf:"bytes,9,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	// host is the host the authorization endpoint was called on.
+	Host          string `protobuf:"bytes,10,opt,name=host,proto3" json:"host,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -152,11 +154,18 @@ func (x *AuthorizationRequest) GetUserId() string {
 	return ""
 }
 
+func (x *AuthorizationRequest) GetHost() string {
+	if x != nil {
+		return x.Host
+	}
+	return ""
+}
+
 var File_authorization_request_proto protoreflect.FileDescriptor
 
 const file_authorization_request_proto_rawDesc = "" +
 	"\n" +
-	"\x1bauthorization_request.proto\x12\aoauth21\x1a\x1bbuf/validate/validate.proto\"\xe0\x03\n" +
+	"\x1bauthorization_request.proto\x12\aoauth21\x1a\x1bbuf/validate/validate.proto\"\xf4\x03\n" +
 	"\x14AuthorizationRequest\x12#\n" +
 	"\tclient_id\x18\x01 \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\bclientId\x12&\n" +
 	"\fredirect_uri\x18\x02 \x01(\tH\x00R\vredirectUri\x88\x01\x01\x123\n" +
@@ -168,7 +177,9 @@ const file_authorization_request_proto_rawDesc = "" +
 	"\x15code_challenge_method\x18\a \x01(\tB\x12\xbaH\x0fr\rR\x04S256R\x05plainH\x03R\x13codeChallengeMethod\x88\x01\x01\x12%\n" +
 	"\n" +
 	"session_id\x18\b \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\tsessionId\x12\x1f\n" +
-	"\auser_id\x18\t \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\x06userIdB\x0f\n" +
+	"\auser_id\x18\t \x01(\tB\x06\xbaH\x03\xc8\x01\x01R\x06userId\x12\x12\n" +
+	"\x04host\x18\n" +
+	" \x01(\tR\x04hostB\x0f\n" +
 	"\r_redirect_uriB\b\n" +
 	"\x06_stateB\x11\n" +
 	"\x0f_code_challengeB\x18\n" +

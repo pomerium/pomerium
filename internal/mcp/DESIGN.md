@@ -144,6 +144,8 @@ sequenceDiagram
     Client->>Envoy: GET /.pomerium/mcp/authorize?...
     Envoy->>PomHTTP: Authorize request
 
+    Note over PomHTTP: No MCPClientConsent for user + route + client_id:<br/>serve the consent page; its POST stores the consent<br/>and redirects back to GET /authorize
+
     Note over PomHTTP: resolveAutoDiscoveryAuth()<br/>(defined in handler_connect.go,<br/>called from both Authorize and ConnectGet):<br/>1. Find PendingUpstreamAuth<br/>2. Link AuthReqID<br/>3. Build upstream auth URL
 
     PomHTTP->>Client: 302 Redirect to Upstream AS
@@ -154,7 +156,7 @@ sequenceDiagram
     UpstreamAS->>UpstreamAS: User consent
     UpstreamAS->>PomHTTP: Redirect callback?code=XXX&state=YYY
 
-    Note over PomHTTP: ClientOAuthCallback():<br/>1. Look up PendingUpstreamAuth by state<br/>2. Validate iss vs recorded issuer (RFC 9207)<br/>3. Exchange code for tokens (+ resource param)<br/>4. Store UpstreamMCPToken<br/>5. Delete PendingUpstreamAuth<br/>6. Complete Pomerium auth flow (issue auth code)
+    Note over PomHTTP: ClientOAuthCallback():<br/>1. Look up PendingUpstreamAuth by state<br/>2. Require the session user to be the user who started the flow<br/>3. Validate iss vs recorded issuer (RFC 9207)<br/>4. Exchange code for tokens (+ resource param)<br/>5. Store UpstreamMCPToken<br/>6. Delete PendingUpstreamAuth<br/>7. Complete Pomerium auth flow (issue auth code)
 
     PomHTTP->>Client: 302 Redirect with Pomerium auth code
     Client->>PomHTTP: POST /.pomerium/mcp/token (exchange code)
@@ -169,6 +171,24 @@ sequenceDiagram
     Envoy->>UpstreamRS: Proxied request (with upstream auth)
     UpstreamRS->>Client: 200 OK
 ```
+
+### Callback User Binding
+
+The upstream token is stored under `PendingUpstreamAuth.UserId`, so only the
+user who started the flow may complete it. Otherwise a user could start a flow,
+send the upstream authorization URL to someone else, and receive that person's
+upstream token.
+
+- The callback path is in `internalPathsNeedingLogin` (`authorize/evaluator`),
+  so a request without a Pomerium session is redirected to sign-in.
+- `ClientOAuthCallback` compares the session user (`sub` of the JWT assertion)
+  with `PendingUpstreamAuth.UserId` before it exchanges the code.
+- On mismatch the pending state and its linked `AuthorizationRequest` are
+  deleted, and the response is the same `400` as for an unknown state.
+
+The binding is to the user, not the session: ext_proc can create the pending
+state under the MCP client's bearer session, and the browser that completes the
+flow has a different session for the same user.
 
 ### Callback Completion Paths
 
@@ -222,7 +242,9 @@ When the upstream AS redirects back to
 `/.pomerium/mcp/client/oauth/callback`, `ClientOAuthCallback` validates any
 `iss` query parameter against `PendingUpstreamAuth.AuthorizationServerIssuer`
 (the issuer recorded from the upstream AS metadata during discovery). On
-mismatch the pending state is deleted and the callback fails with `400`.
+mismatch the pending state is deleted and the callback fails with `400`. A
+response without `iss` is rejected the same way when the upstream AS advertises
+`authorization_response_iss_parameter_supported`.
 
 In fully-static mode the route supplies the OAuth endpoints directly, so
 discovery never runs and no issuer is recorded. Issuer validation is disregarded.
@@ -817,9 +839,10 @@ All MCP-related HTTP endpoints served by Pomerium:
 | GET | `/.well-known/oauth-protected-resource` | Pomerium's PRM document |
 | GET | `/.well-known/oauth-authorization-server` | Pomerium's AS metadata |
 | POST | `/.pomerium/mcp/register` | RFC 7591 Dynamic Client Registration |
-| GET | `/.pomerium/mcp/authorize` | OAuth 2.1 authorization endpoint |
+| GET | `/.pomerium/mcp/authorize` | OAuth 2.1 authorization endpoint; serves a consent page until the user has approved the client on the route |
+| POST | `/.pomerium/mcp/authorize` | Consent page form: stores the approval, or returns `access_denied` to the client |
 | POST | `/.pomerium/mcp/token` | OAuth 2.1 token endpoint |
-| GET | `/.pomerium/mcp/client/oauth/callback` | Callback for upstream OAuth flow (all modes) |
+| GET | `/.pomerium/mcp/client/oauth/callback` | Callback for upstream OAuth flow (all modes). Requires a session for the user who started the flow |
 | GET | `/.pomerium/mcp/client/metadata.json` | CIMD document for upstream AS |
 | GET | `/.pomerium/mcp/routes` | List MCP server routes for a user |
 | GET | `/.pomerium/mcp/connect` | Proactive upstream token acquisition |

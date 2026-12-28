@@ -10,7 +10,7 @@ import (
 func TestBuilder_buildACMETLSALPNCluster(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
 	cfg := config.New(nil)
 	cfg.ACMETLSALPNPort = "1234"
 	testutil.AssertProtoJSONEqual(t,
@@ -38,7 +38,7 @@ func TestBuilder_buildACMETLSALPNCluster(t *testing.T) {
 func TestBuilder_buildACMETLSALPNFilterChain(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
 	testutil.AssertProtoJSONEqual(t,
 		`{
 			"filterChainMatch": {

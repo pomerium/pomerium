@@ -222,7 +222,7 @@ func (a *Authorize) getMCPSession(
 	if !ok {
 		return nil, fmt.Errorf("authorization header does not use the Bearer scheme: %w", sessions.ErrNoSessionFound)
 	}
-	sessionID, sessionRecordVersion, err := a.state.Load().mcp.GetSessionAndVersionFromAccessToken(accessToken)
+	sessionID, sessionRecordVersion, err := a.state.Load().mcp.GetSessionAndVersionFromAccessToken(accessToken, hreq.Host)
 	if err != nil {
 		return nil, fmt.Errorf("no session found for access token: %w: %w", err, sessions.ErrNoSessionFound)
 	}
@@ -235,6 +235,10 @@ func (a *Authorize) getMCPSession(
 	record, err := storage.GetDataBrokerRecord(ctx, grpcutil.GetTypeURL(new(session.Session)), sessionID, sessionRecordVersion)
 	if storage.IsNotFound(err) {
 		return nil, fmt.Errorf("session databroker record not found: %w", sessions.ErrNoSessionFound)
+	} else if err != nil {
+		// Don't report this as a missing session: a transient databroker error
+		// would tell the client to discard a token that may still be valid.
+		return nil, fmt.Errorf("error getting session databroker record: %w", err)
 	}
 
 	msg, err := record.GetData().UnmarshalNew()
@@ -245,6 +249,13 @@ func (a *Authorize) getMCPSession(
 	s, ok := msg.(*session.Session)
 	if !ok {
 		return nil, fmt.Errorf("unexpected session type: %T: %w", msg, sessions.ErrNoSessionFound)
+	}
+
+	// The access token's own expiry is fixed when it is issued, so the current
+	// session must be checked too. An expired session is treated as missing so
+	// that the client is told to re-authenticate.
+	if err := s.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid session: %w: %w", err, sessions.ErrNoSessionFound)
 	}
 
 	return s, nil
@@ -259,11 +270,9 @@ var (
 	errMCPInvalidRequest = errors.New("invalid MCP request")
 )
 
-// rejectMCPRequest denies an MCP request that authorization cannot be
-// evaluated against: 413 for an oversized body, 415 with Accept-Encoding:
-// identity for a content-coded body, 400 otherwise. The client has
-// not been authenticated, so it is told the cause only if the route shows error
-// details; the cause is always logged with the authorize check.
+// rejectMCPRequest denies an MCP request that cannot be authorized. The client
+// has not been authenticated, so it is told the cause only if the route shows
+// error details; the cause is always logged.
 func (a *Authorize) rejectMCPRequest(
 	ctx context.Context,
 	in *envoy_service_auth_v3.CheckRequest,
@@ -271,6 +280,8 @@ func (a *Authorize) rejectMCPRequest(
 	err error,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
 	headers := make(http.Header)
+	mcp.SetCORSHeaders(headers)
+
 	code := http.StatusBadRequest
 	switch {
 	case errors.Is(err, errMCPRequestBodyTooLarge):
@@ -278,6 +289,9 @@ func (a *Authorize) rejectMCPRequest(
 	case errors.Is(err, evaluator.ErrUnsupportedContentEncoding):
 		code = http.StatusUnsupportedMediaType
 		headers.Set("Accept-Encoding", "identity")
+	case errors.Is(err, evaluator.ErrMCPMethodNotAllowed):
+		code = http.StatusMethodNotAllowed
+		headers.Set("Allow", mcp.AllowedMethods)
 	}
 	reason := http.StatusText(code)
 	if req.Policy.ShowErrorDetails {
@@ -287,7 +301,6 @@ func (a *Authorize) rejectMCPRequest(
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context { return c.Err(err) })
 	a.logAuthorizeCheck(ctx, zerolog.InfoLevel, req, nil, nil)
 
-	mcp.SetCORSHeaders(headers)
 	return a.deniedResponse(ctx, in, int32(code), reason, headers)
 }
 

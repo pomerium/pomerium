@@ -117,6 +117,15 @@ func (srv *clusteredServer) List(ctx context.Context, req *registrypb.ListReques
 	return res, err
 }
 
+func (srv *clusteredServer) ListLeases(ctx context.Context, req *databrokerpb.ListLeasesRequest) (res *databrokerpb.ListLeasesResponse, err error) {
+	err = srv.do(ctx, func(ctx context.Context, current Server) error {
+		var err error
+		res, err = current.ListLeases(ctx, req)
+		return err
+	})
+	return res, err
+}
+
 func (srv *clusteredServer) ListTypes(ctx context.Context, req *emptypb.Empty) (res *databrokerpb.ListTypesResponse, err error) {
 	err = srv.do(ctx, func(ctx context.Context, current Server) error {
 		var err error

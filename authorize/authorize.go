@@ -42,12 +42,14 @@ import (
 type Authorize struct {
 	logDuration metric.Int64Histogram
 
-	state         atomic.Pointer[authorizeState]
-	store         *store.Store
-	currentConfig atomic.Pointer[config.Config]
-	accessTracker *AccessTracker
-	ssh           *ssh.StreamManager
-	policyIndexer ssh.PolicyIndexer
+	state            atomic.Pointer[authorizeState]
+	store            *store.Store
+	currentConfig    atomic.Pointer[config.Config]
+	extAuthzToken    atomic.Pointer[[]byte]
+	accessTracker    *AccessTracker
+	ssh              *ssh.StreamManager
+	policyIndexer    ssh.PolicyIndexer
+	accessRequestMgr *ssh.StreamAccessRequestManager
 
 	tracerProvider oteltrace.TracerProvider
 	tracer         oteltrace.Tracer
@@ -117,6 +119,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 		outboundGrpcConn: grpc.CachedOutboundGRPClientConn{Name: "authorize"},
 	}
 	a.currentConfig.Store(cfg)
+	a.updateExtAuthzToken(cfg)
 	state, err := newAuthorizeStateFromConfig(ctx, nil, tracerProvider, cfg, a.store, &a.outboundGrpcConn)
 	if err != nil {
 		return nil, err
@@ -125,17 +128,18 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 	rls := ratelimit.NewRateLimiter(trace.NewTracerProvider(ctx, "RLS"), o.rls)
 	a.RateLimiter = rls
 	codeIssuer := code.NewIssuer(ctx, a)
-	accessRequestMgr := ssh.NewStreamAccessRequestManager(ctx, a)
+	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a)
 	a.accessTracker = NewAccessTracker(a, accessTrackerMaxSize, accessTrackerDebouncePeriod)
 	a.policyIndexer = o.policyIndexerCtor(a)
 	a.ssh = ssh.NewStreamManager(
 		ctx,
 		ssh.NewAuth(
-			a, &a.currentConfig, a.tracerProvider, codeIssuer, accessRequestMgr,
+			a, &a.currentConfig, a.tracerProvider, codeIssuer, a.accessRequestMgr,
 			ssh.WithMetricMeter(otel.Meter("ssh_auth_code")),
 			ssh.WithTracer(a.tracerProvider.Tracer(trace.PomeriumCoreTracer)),
 		),
 		a.policyIndexer,
+		a.accessRequestMgr,
 		o.cliController,
 		cfg,
 	)
@@ -143,7 +147,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 }
 
 func (a *Authorize) RegisterGRPCServices(server *googlegrpc.Server, cfg *config.Config) {
-	envoy_service_auth_v3.RegisterAuthorizationServer(server, a)
+	envoy_service_auth_v3.RegisterAuthorizationServer(server, extAuthzTokenGate{a})
 	extensions_ssh.RegisterStreamManagementServer(server, a)
 	envoy_eds_v3.RegisterEndpointDiscoveryServiceServer(server, a.ssh)
 	extensions_event_sinks_grpc.RegisterHealthCheckEventSinkServer(server, a.ssh)
@@ -166,6 +170,9 @@ func (a *Authorize) Run(ctx context.Context) error {
 	})
 	eg.Go(func() error {
 		return a.policyIndexer.Run(ctx)
+	})
+	eg.Go(func() error {
+		return a.accessRequestMgr.Run(ctx)
 	})
 	eg.Go(func() error {
 		a.accessTracker.Run(ctx)
@@ -262,6 +269,7 @@ func newPolicyEvaluator(
 func (a *Authorize) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	currentState := a.state.Load()
 	a.currentConfig.Store(cfg)
+	a.updateExtAuthzToken(cfg)
 	if newState, err := newAuthorizeStateFromConfig(ctx, currentState, a.tracerProvider, cfg, a.store, &a.outboundGrpcConn); err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("authorize: error updating state")
 	} else {

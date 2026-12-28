@@ -56,6 +56,7 @@ func TestStreamManager(t *testing.T) {
 		t.Context(),
 		auth,
 		ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient)),
+		ssh.NewStreamAccessRequestManager(auth),
 		ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)),
 		cfg,
 	)
@@ -542,9 +543,18 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		m := ssh.NewStreamManager(t.Context(), auth, indexer, ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)), cfg)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		m := ssh.NewStreamManager(
+			t.Context(),
+			auth,
+			indexer,
+			accessRequestMgr,
+			ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)),
+			cfg,
+		)
 
 		go indexer.Run(t.Context())
+		go accessRequestMgr.Run(t.Context())
 		t.Cleanup(indexer.Shutdown)
 
 		done := make(chan struct{})
@@ -714,9 +724,18 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		m := ssh.NewStreamManager(t.Context(), auth, indexer, ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)), cfg)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		m := ssh.NewStreamManager(
+			t.Context(),
+			auth,
+			indexer,
+			accessRequestMgr,
+			ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)),
+			cfg,
+		)
 
 		go indexer.Run(t.Context())
+		go accessRequestMgr.Run(t.Context())
 		t.Cleanup(indexer.Shutdown)
 
 		done := make(chan struct{})

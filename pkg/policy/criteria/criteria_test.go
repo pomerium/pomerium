@@ -159,6 +159,7 @@ func evaluate(t *testing.T,
 			return nil, nil
 		}),
 		SSHVerifyUserCert,
+		EmailDomainFunction,
 		rego.Input(input),
 		rego.SetRegoVersion(ast.RegoV1),
 	)

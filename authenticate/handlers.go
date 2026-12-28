@@ -118,7 +118,7 @@ func (a *Authenticate) mountDashboard(r *mux.Router) {
 			),
 		).
 		Methods(http.MethodGet, http.MethodPost)
-	sr.Path("/" + endpoints.SubPathSignIn).Handler(httputil.HandlerFunc(a.SignIn))
+	sr.Path("/"+endpoints.SubPathSignIn).Handler(httputil.HandlerFunc(a.SignIn)).Methods(http.MethodGet, http.MethodOptions)
 	sr.Path("/" + endpoints.SubPathDeviceEnrolled).Handler(httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		handlers.DeviceEnrolled(a.getUserInfoData(r)).ServeHTTP(w, r)
 		return nil

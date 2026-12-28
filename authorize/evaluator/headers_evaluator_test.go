@@ -25,6 +25,8 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -382,8 +384,34 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Equal(t, "Bearer TOKEN", output.Headers.Get("Authorization"))
-		assert.Equal(t, "u1@example.com", output.Headers.Get("Impersonate-User"))
-		assert.Equal(t, "g1,g2,g3,GROUP1,GROUP2", output.Headers.Get("Impersonate-Group"))
+		testutil.AssertProtoJSONEqual(t, `{
+			"pomerium_impersonate_user": "u1@example.com",
+			"pomerium_impersonate_groups": ["g1", "g2", "g3", "GROUP1", "GROUP2"]
+		}`, &structpb.Struct{Fields: output.DynamicMetadata})
+	})
+
+	t.Run("kubernetes without email", func(t *testing.T) {
+		t.Parallel()
+
+		output, err := eval(t,
+			[]protoreflect.ProtoMessage{
+				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1"},
+				newDirectoryUserRecord(directory.User{
+					ID:       "u1",
+					GroupIDs: []string{"g1"},
+				}),
+			},
+			&Request{
+				Policy: &config.Policy{
+					KubernetesServiceAccountToken: "TOKEN",
+				},
+				Session: RequestSession{ID: "s1"},
+			})
+		require.NoError(t, err)
+		assert.Empty(t, output.Headers.Values("Authorization"))
+		assert.Empty(t, output.DynamicMetadata)
+		assert.Contains(t, output.HeadersToRemove, "Authorization")
 	})
 
 	t.Run("routing key", func(t *testing.T) {
@@ -407,6 +435,16 @@ func TestHeadersEvaluator(t *testing.T) {
 			})
 		require.NoError(t, err)
 		assert.Equal(t, "e8bc163c82eee18733288c7d4ac636db3a6deb013ef2d37b68322be20edc45cc", output.Headers.Get("X-Pomerium-Routing-Key"))
+
+		output, err = eval(t,
+			[]protoreflect.ProtoMessage{},
+			&Request{
+				Policy: &config.Policy{
+					LoadBalancingPolicy: nullable.FromPtr(configpb.LoadBalancingPolicy_LOAD_BALANCING_POLICY_MAGLEV.Enum()),
+				},
+			})
+		require.NoError(t, err)
+		assert.Empty(t, output.Headers.Get("X-Pomerium-Routing-Key"))
 	})
 
 	t.Run("jwt payload email", func(t *testing.T) {
@@ -890,6 +928,7 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 
 			ctx := storage.WithQuerier(t.Context(), storage.NewStaticQuerier(
 				&session.Session{Id: "s1", UserId: "u1"},
+				&user.User{Id: "u1", Email: "u1@example.com"},
 			))
 			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
 				IsInternal:        tc.internal,
@@ -904,6 +943,135 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 
 			assert.ElementsMatch(t, tc.wantRemove, output.HeadersToRemove)
 			assert.Equal(t, tc.wantAuth, output.Headers.Get("Authorization"))
+		})
+	}
+}
+
+func TestHeadersEvaluator_JWTAssertionFor(t *testing.T) {
+	t.Parallel()
+
+	privateJWK, publicJWK := newJWK(t)
+	otherJWK, _ := newJWK(t)
+
+	now := time.Unix(1686870680, 0)
+	identityA := signTestJWT(t, privateJWK, "identity-a", now.Add(5*time.Minute))
+	identityB := signTestJWT(t, privateJWK, "identity-b", now.Add(5*time.Minute))
+	expired := signTestJWT(t, privateJWK, "identity-a", now.Add(-5*time.Minute))
+	otherIssuer := signTestJWT(t, otherJWK, "identity-a", now.Add(5*time.Minute))
+
+	jwtForKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertionFor)
+	jwtKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion)
+
+	tcs := []struct {
+		name            string
+		policy          config.Policy
+		src             map[string]string
+		jwtAssertionFor string
+		removed         bool
+	}{
+		{
+			name: "none",
+			src:  map[string]string{},
+		},
+		{
+			name: "assertion",
+			src: map[string]string{
+				jwtKey: identityA,
+			},
+			jwtAssertionFor: identityA,
+		},
+		{
+			name: "assertion for",
+			src: map[string]string{
+				jwtForKey: identityA,
+				jwtKey:    identityB,
+			},
+			jwtAssertionFor: identityA,
+		},
+		{
+			name: "spoofed assertion for",
+			src: map[string]string{
+				jwtForKey: "admin@example.com",
+			},
+			removed: true,
+		},
+		{
+			name: "spoofed assertion",
+			src: map[string]string{
+				jwtKey: "admin@example.com",
+			},
+		},
+		{
+			name: "spoofed assertion for, valid assertion",
+			src: map[string]string{
+				jwtForKey: "admin@example.com",
+				jwtKey:    identityB,
+			},
+			removed: true,
+		},
+		{
+			name: "expired assertion for",
+			src: map[string]string{
+				jwtForKey: expired,
+			},
+			removed: true,
+		},
+		{
+			name: "expired assertion",
+			src: map[string]string{
+				jwtKey: expired,
+			},
+		},
+		{
+			name: "assertion for from other key",
+			src: map[string]string{
+				jwtForKey: otherIssuer,
+			},
+			removed: true,
+		},
+		{
+			name: "assertion from other key",
+			src: map[string]string{
+				jwtKey: otherIssuer,
+			},
+		},
+		{
+			name: "set_request_headers wins",
+			policy: config.Policy{
+				SetRequestHeaders: map[string]string{
+					jwtForKey: "route-value",
+				},
+			},
+			src: map[string]string{
+				jwtForKey: identityA,
+			},
+			jwtAssertionFor: "route-value",
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := store.New()
+			s.UpdateSigningKey(privateJWK)
+			s.UpdateJWTAssertionKeys(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{*publicJWK}})
+
+			res, err := NewHeadersEvaluator(s).Evaluate(t.Context(), &Request{
+				Policy: &tc.policy,
+				HTTP: RequestHTTP{
+					Method:  http.MethodGet,
+					URL:     "https://from.example.com",
+					Headers: tc.src,
+				},
+			}, rego.EvalTime(now))
+			require.NoError(t, err)
+			var want []string
+			if tc.jwtAssertionFor != "" {
+				want = []string{tc.jwtAssertionFor}
+			}
+			assert.Equal(t, want, res.Headers.Values(jwtForKey))
+			assert.Equal(t, tc.removed, slices.Contains(res.HeadersToRemove, jwtForKey),
+				"caller's %s header removed", jwtForKey)
 		})
 	}
 }
@@ -1085,9 +1253,25 @@ type mockMCPAccessTokenProvider struct {
 	sessionTokenError error
 }
 
-func (m *mockMCPAccessTokenProvider) GetAccessTokenForSession(_ string, _ time.Time) (string, error) {
+func (m *mockMCPAccessTokenProvider) GetCrossHostAccessToken(_ string, _ time.Time) (string, error) {
 	if m.sessionTokenError != nil {
 		return "", m.sessionTokenError
 	}
 	return m.sessionToken, nil
+}
+
+func signTestJWT(t *testing.T, key *jose.JSONWebKey, sub string, exp time.Time) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.SignatureAlgorithm(key.Algorithm),
+		Key:       key.Key,
+	}, new(jose.SignerOptions).WithType("JWT").WithHeader("kid", key.KeyID))
+	require.NoError(t, err)
+	rawJWT, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Subject:  sub,
+		IssuedAt: jwt.NewNumericDate(exp.Add(-5 * time.Minute)),
+		Expiry:   jwt.NewNumericDate(exp),
+	}).Serialize()
+	require.NoError(t, err)
+	return rawJWT
 }

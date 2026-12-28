@@ -57,7 +57,25 @@
         "typedConfig": {
           "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
           "defaultSourceCode": {
-            "inlineString": "local function starts_with(str, start)\n    return str:sub(1, #start) == start\nend\n\nfunction envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local metadata = request_handle:metadata()\n\n    local remove_impersonate_headers = metadata:get(\"remove_impersonate_headers\")\n    if remove_impersonate_headers then\n        local to_remove = {}\n        for k, v in pairs(headers) do\n            if starts_with(k, \"impersonate-extra-\") or k == \"impersonate-group\" or k == \"impersonate-user\" then\n                table.insert(to_remove, k)\n            end\n        end\n\n        for k, v in pairs(to_remove) do\n            headers:remove(v)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle)\nend\n"
+            "inlineString": "-- This filter rejects requests whose URL path contains a semicolon, either\n-- literally (\";\") or percent-encoded (\"%3B\" or \"%3b\"). Some upstreams (e.g.\n-- Java servlet containers) treat \";\" as the start of a path parameter and\n-- remove it before resolving the path, so the path they serve can differ from\n-- the path used to select the route and evaluate policy.\n\nfunction envoy_on_request(request_handle)\n    local path = request_handle:headers():get(\":path\")\n    if path == nil then\n        return\n    end\n\n    -- the query string may contain semicolons\n    local query_idx = string.find(path, \"?\", 1, true)\n    if query_idx ~= nil then\n        path = string.sub(path, 1, query_idx - 1)\n    end\n\n    if string.find(path, \";\", 1, true) ~= nil or string.find(string.lower(path), \"%3b\", 1, true) ~= nil then\n        request_handle:respond(\n            { [\":status\"] = \"400\", [\"content-type\"] = \"text/plain; charset=UTF-8\" },\n            \"Bad Request: semicolons are not allowed in the path\\n\"\n        )\n    end\nend\n\nfunction envoy_on_response(response_handle)\n    -- unused\nend\n"
+          }
+        }
+      },
+      {
+        "name": "envoy.filters.http.lua",
+        "typedConfig": {
+          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+          "defaultSourceCode": {
+            "inlineString": "-- Pomerium serves its own endpoints (such as /.pomerium/callback/, whose URL\n-- carries session credentials) from the same origin as the upstream. This\n-- filter disables browser features that would let an upstream observe requests\n-- made to those endpoints:\n--\n--   - Service workers can intercept navigations anywhere in their scope.\n--   - Network Error Logging (NEL) can report the URL of every request made to\n--     the origin to a server chosen by the upstream.\n\nfunction envoy_on_request(request_handle)\n    -- Browsers always send this header when fetching a service worker script,\n    -- and page scripts can neither set it to another value nor remove it.\n    if request_handle:headers():get(\"service-worker\") ~= \"script\" then\n        return\n    end\n\n    -- Block by default, including for requests which don't match any route.\n    if request_handle:metadata():get(\"allow_service_workers\") then\n        return\n    end\n\n    request_handle:respond(\n        { [\":status\"] = \"403\", [\"content-type\"] = \"text/plain; charset=UTF-8\" },\n        \"Forbidden: service workers are not allowed for this route\\n\"\n    )\nend\n\nfunction envoy_on_response(response_handle)\n    -- NEL headers from the upstream have been removed by the router, so any\n    -- which remain were set by the Pomerium configuration. Otherwise tell the\n    -- browser to discard any policy it previously stored for this origin.\n    local headers = response_handle:headers()\n    if headers:get(\"nel\") == nil then\n        headers:replace(\"nel\", '{\"max_age\":0}')\n    end\nend\n"
+          }
+        }
+      },
+      {
+        "name": "envoy.filters.http.lua",
+        "typedConfig": {
+          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+          "defaultSourceCode": {
+            "inlineString": "local function starts_with(str, start)\n    return str:sub(1, #start) == start\nend\n\nfunction envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local metadata = request_handle:metadata()\n\n    local remove_impersonate_headers = metadata:get(\"remove_impersonate_headers\")\n    if remove_impersonate_headers then\n        local to_remove = {}\n        for k, v in pairs(headers) do\n            if starts_with(k, \"impersonate-\") then\n                table.insert(to_remove, k)\n            end\n        end\n\n        for k, v in pairs(to_remove) do\n            headers:remove(v)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle) end\n"
           }
         }
       },
@@ -78,6 +96,12 @@
             "envoyGrpc": {
               "clusterName": "pomerium-authorize"
             },
+            "initialMetadata": [
+              {
+                "key": "x-pomerium-ext-authz-token",
+                "value": "UMxJoC6pv5H3lg0GJiCfpoYb2X3xMlxqhqf3HBow/Wc="
+              }
+            ],
             "timeout": "10s"
           },
           "transportApiVersion": "V3",
@@ -281,9 +305,7 @@
                                 "messageTimeout": "10s",
                                 "metadataOptions": {
                                   "forwardingNamespaces": {
-                                    "untyped": [
-                                      "envoy.filters.http.ext_authz"
-                                    ]
+                                    "untyped": ["envoy.filters.http.ext_authz"]
                                   }
                                 }
                               }
@@ -310,7 +332,7 @@
         "typedConfig": {
           "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
           "defaultSourceCode": {
-            "inlineString": "function envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local dynamic_meta = request_handle:streamInfo():dynamicMetadata()\n    if headers:get(\"x-pomerium-set-cookie\") ~= nil then\n        dynamic_meta:set(\"envoy.filters.http.lua\", \"pomerium_set_cookie\",\n                         headers:get(\"x-pomerium-set-cookie\"))\n        headers:remove(\"x-pomerium-set-cookie\")\n    end\nend\n\nfunction envoy_on_response(response_handle)\n    local headers = response_handle:headers()\n    local dynamic_meta = response_handle:streamInfo():dynamicMetadata()\n    local tbl = dynamic_meta:get(\"envoy.filters.http.lua\")\n    if tbl ~= nil and tbl[\"pomerium_set_cookie\"] ~= nil then\n        headers:add(\"set-cookie\", tbl[\"pomerium_set_cookie\"])\n    end\nend\n"
+            "inlineString": "-- Sets the Kubernetes impersonation headers that authorize passes in ext_authz\n-- dynamic metadata. Kubernetes treats each Impersonate-Group header as a single\n-- group name, but ext_authz can only join repeated headers with commas, so each\n-- group is added as a separate header.\nfunction envoy_on_request(request_handle)\n    local ext_authz = request_handle:streamInfo():dynamicMetadata():get(\"envoy.filters.http.ext_authz\")\n    if ext_authz == nil then\n        return\n    end\n\n    local headers = request_handle:headers()\n\n    local user = ext_authz[\"pomerium_impersonate_user\"]\n    if user ~= nil then\n        headers:replace(\"impersonate-user\", user)\n    end\n\n    local groups = ext_authz[\"pomerium_impersonate_groups\"]\n    if groups ~= nil then\n        headers:remove(\"impersonate-group\")\n        for _, group in ipairs(groups) do\n            headers:add(\"impersonate-group\", group)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle) end\n"
           }
         }
       },

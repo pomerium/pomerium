@@ -819,6 +819,9 @@ func (p *Policy) Validate() error {
 	if p.MCP != nil && p.MCP.Server == nil && p.MCP.Client == nil {
 		return fmt.Errorf("config: mcp must have either server or client set")
 	}
+	if p.MCP != nil && strings.Contains(source.Host, "*") {
+		return fmt.Errorf("config: mcp routes cannot use a wildcard from url (%s)", source.String())
+	}
 	if asURL := p.MCP.GetServer().GetAuthorizationServerURL(); asURL != "" {
 		u, err := urlutil.ParseAndValidateURL(asURL)
 		if err != nil {

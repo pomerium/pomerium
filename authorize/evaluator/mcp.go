@@ -31,10 +31,12 @@ type RequestMCPToolCall struct {
 	Arguments map[string]any `json:"arguments"`
 }
 
+// ErrMCPMethodNotAllowed is returned for a method an MCP server route does not accept.
+var ErrMCPMethodNotAllowed = errors.New("method not allowed on an MCP server route")
+
 // RequestMCPFromCheckRequest populates a RequestMCP from an Envoy CheckRequest
-// proto for MCP routes. An error means a POST is not one that authorization
-// can be evaluated against, and must be rejected: its body is not a single
-// well-formed JSON-RPC message.
+// proto for MCP routes. An error means the request cannot be authorized and
+// must be rejected.
 func RequestMCPFromCheckRequest(
 	in *envoy_service_auth_v3.CheckRequest,
 ) (RequestMCP, error) {
@@ -44,11 +46,18 @@ func RequestMCPFromCheckRequest(
 	if upgrade, ok := ht.GetHeaders()["upgrade"]; ok {
 		return mcpReq, fmt.Errorf("MCP request asks to upgrade to %q", upgrade)
 	}
-	if ht.Method != http.MethodPost {
+	body := ht.GetBody()
+	switch ht.Method {
+	case http.MethodPost:
+	case http.MethodGet, http.MethodDelete, http.MethodOptions:
+		if body != "" {
+			return mcpReq, fmt.Errorf("MCP %s request has a body", ht.Method)
+		}
 		return mcpReq, checkMCPHeadersWithoutRequest(ht.GetHeaders())
+	default:
+		return mcpReq, fmt.Errorf("%w: %q", ErrMCPMethodNotAllowed, ht.Method)
 	}
 
-	body := ht.GetBody()
 	if body == "" {
 		return mcpReq, errors.New("MCP request body is empty")
 	}

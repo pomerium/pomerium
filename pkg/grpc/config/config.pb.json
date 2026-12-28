@@ -5780,6 +5780,18 @@
               "defaultValue": ""
             },
             {
+              "name": "allow_service_workers",
+              "description": "Allow the upstream to register service workers.",
+              "label": "optional",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_allow_service_workers",
+              "defaultValue": ""
+            },
+            {
               "name": "created_at",
               "description": "When the route was created.",
               "label": "",
@@ -8157,6 +8169,18 @@
               "ismap": false,
               "isoneof": true,
               "oneofdecl": "_headers_with_underscores_action",
+              "defaultValue": ""
+            },
+            {
+              "name": "reject_path_semicolons",
+              "description": "Reject requests whose URL path contains a semicolon (\";\"), literal or\npercent-encoded (\"%3B\"), with a 400 status. Some upstreams, such as Java\nservlet containers, treat \";\" as the start of a path parameter and remove\nit before resolving the path, so the path they serve can differ from the\npath Pomerium used to select the route and evaluate policy. Defaults to\ntrue.",
+              "label": "optional",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_reject_path_semicolons",
               "defaultValue": ""
             },
             {

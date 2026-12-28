@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package oauth21;
+
+option go_package = "github.com/pomerium/pomerium/internal/oauth21/gen";
+
+// MCPClientConsent records that a user approved an MCP client on a route.
+// Keyed by user_id + route_id + client_id in the databroker.
+message MCPClientConsent {
+  string user_id = 1;
+  string route_id = 2;
+  string client_id = 3;
+}

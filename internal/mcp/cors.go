@@ -2,6 +2,9 @@ package mcp
 
 import "net/http"
 
+// AllowedMethods is the Allow and Access-Control-Allow-Methods value for MCP server routes.
+const AllowedMethods = "GET, POST, DELETE, OPTIONS"
+
 // SetCORSHeaders sets the CORS headers required for browser-based MCP clients
 // (such as MCP Inspector) to interact with Pomerium-protected MCP server routes.
 //
@@ -29,7 +32,7 @@ import "net/http"
 //     browser clients via Access-Control-Expose-Headers.
 func SetCORSHeaders(dst http.Header) {
 	dst.Set("Access-Control-Allow-Origin", "*")
-	dst.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+	dst.Set("Access-Control-Allow-Methods", AllowedMethods)
 	dst.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID")
 	dst.Set("Access-Control-Expose-Headers", "WWW-Authenticate, MCP-Session-Id")
 	// Vary is set for cache-correctness even with wildcard origins, matching

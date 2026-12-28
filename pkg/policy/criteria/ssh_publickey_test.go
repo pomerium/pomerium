@@ -65,24 +65,25 @@ func TestSSHUserCA(t *testing.T) {
 	t.Parallel()
 
 	user1key, _ := base64.StdEncoding.DecodeString(
-		"AAAAC3NzaC1lZDI1NTE5AAAAICRpwMbj13mXdSMzHJBiMLln0Wx0iCepff5N/W8vi0ta")
+		"AAAAC3NzaC1lZDI1NTE5AAAAICsM4MhgP+SBLLofK2r94X5iFB39TBAn4WndkqP8MWp7")
 	user1cert, _ := base64.StdEncoding.DecodeString(
-		"AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAIKNKPd0B1q9Jx7h/" +
-			"tnFFBtbMybwlSmxGoE308BkWuJIrAAAAICRpwMbj13mXdSMzHJBiMLln0Wx0iCepff5N" +
-			"/W8vi0taAAAAAAAAAAAAAAABAAAABXVzZXIxAAAAAAAAAAAAAAAA//////////8AAAAA" +
-			"AAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1pdC1hZ2VudC1m" +
-			"b3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAAAAAAAApwZXJt" +
-			"aXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAMwAAAAtzc2gtZWQy" +
-			"NTUxOQAAACBIntPLN0pEWLpPTktfLuUeKloK97ysMJRvf0f1FigxJQAAAFMAAAALc3No" +
-			"LWVkMjU1MTkAAABABkLudnDsTEw3aPbgqP5NvuAtZrqzknCadFMjIL+hXoFXFitJq+u9" +
-			"cAl9KIE+2ZQTf2ISbrQDh8Vw+5pivxGZBA==")
+		"AAAAIHNzaC1lZDI1NTE5LWNlcnQtdjAxQG9wZW5zc2guY29tAAAAII+SC9WA63DuQkQq" +
+			"niAAuY7HPHKI20Oa8CQexCzxtP+fAAAAICsM4MhgP+SBLLofK2r94X5iFB39TBAn4Wnd" +
+			"kqP8MWp7AAAAAAAAAAAAAAABAAAABXVzZXIxAAAACQAAAAV1c2VyMQAAAAAAAAAA////" +
+			"//////8AAAAAAAAAggAAABVwZXJtaXQtWDExLWZvcndhcmRpbmcAAAAAAAAAF3Blcm1p" +
+			"dC1hZ2VudC1mb3J3YXJkaW5nAAAAAAAAABZwZXJtaXQtcG9ydC1mb3J3YXJkaW5nAAAA" +
+			"AAAAAApwZXJtaXQtcHR5AAAAAAAAAA5wZXJtaXQtdXNlci1yYwAAAAAAAAAAAAAAMwAA" +
+			"AAtzc2gtZWQyNTUxOQAAACDxiZ1fA4uwtedvsy6UVwGOF1YGrYZri+E2Fe/1H/dY2gAA" +
+			"AFMAAAALc3NoLWVkMjU1MTkAAABAnagqsY4yaGjLVlOioK9ndKnDaA9c7L9HcqupbRWZ" +
+			"NsSaiUUwTVexRNc6Z5Bfo2tExA6qiWOcqGiG72eM9txwAA==")
 
 	t.Run("single ok", func(t *testing.T) {
 		res, err := evaluate(t, `
 allow:
   and:
-    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEie08s3SkRYuk9OS18u5R4qWgr3vKwwlG9/R/UWKDEl ca_user_key'
+    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGJnV8Di7C152+zLpRXAY4XVgathmuL4TYV7/Uf91ja ca_user_key'
 `, []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
@@ -95,6 +96,7 @@ allow:
   and:
     - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
 `, []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
@@ -107,6 +109,7 @@ allow:
   and:
     - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
 `, []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1key,
 		}})
 		require.NoError(t, err)
@@ -119,12 +122,38 @@ allow:
   and:
     - ssh_ca:
         - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjxHDM2CpDj4QfY5NxhDPQaOtAebNXzzFsn61kX0LCF other_key'
-        - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEie08s3SkRYuk9OS18u5R4qWgr3vKwwlG9/R/UWKDEl ca_user_key'
+        - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGJnV8Di7C152+zLpRXAY4XVgathmuL4TYV7/Uf91ja ca_user_key'
 `, []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user1",
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
 		assert.Equal(t, A{true, A{ReasonSSHPublickeyOK}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{}}, res["deny"])
+	})
+	t.Run("principal mismatch", func(t *testing.T) {
+		res, err := evaluate(t, `
+allow:
+  and:
+    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGJnV8Di7C152+zLpRXAY4XVgathmuL4TYV7/Uf91ja ca_user_key'
+`, []*databroker.Record{}, Input{SSH: InputSSH{
+			Username:  "user2",
+			PublicKey: user1cert,
+		}})
+		require.NoError(t, err)
+		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{}}, res["deny"])
+	})
+	t.Run("empty username", func(t *testing.T) {
+		res, err := evaluate(t, `
+allow:
+  and:
+    - ssh_ca: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPGJnV8Di7C152+zLpRXAY4XVgathmuL4TYV7/Uf91ja ca_user_key'
+`, []*databroker.Record{}, Input{SSH: InputSSH{
+			PublicKey: user1cert,
+		}})
+		require.NoError(t, err)
+		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }

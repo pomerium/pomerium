@@ -2,6 +2,7 @@ package databrokerutil_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -385,4 +386,28 @@ func TestSyncerOnTransientErrors(t *testing.T) {
 		assert.Equal(t, uint64(1), serverVersionT)
 		assert.Equal(t, makeRecordMap(6), recordMap)
 	})
+}
+
+func TestSyncerBackoffStop(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	mockClient := mock_databroker.NewMockDataBrokerServiceClient(ctrl)
+	mockClient.EXPECT().
+		SyncLatest(gomock.Any(), gomock.Any()).Return(nil, errors.New("test error")).
+		Times(6)
+
+	testHandler := testSyncerHandler{
+		getDataBrokerServiceClient: func() databrokerpb.DataBrokerServiceClient {
+			return mockClient
+		},
+		clearRecords: func(context.Context) {
+			t.Fail()
+		},
+		updateRecords: func(context.Context, uint64, []*databrokerpb.Record) {
+			t.Fail()
+		},
+	}
+	syncer := databrokerutil.NewSyncer(t.Context(), "test", testHandler,
+		databrokerutil.WithBackOff(backoff.WithMaxRetries(backoff.NewConstantBackOff(5*time.Millisecond), 5)))
+	err := syncer.Run(t.Context())
+	assert.ErrorContains(t, err, "test error")
 }

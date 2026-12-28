@@ -1,11 +1,40 @@
 package criteria
 
 import (
+	"net/mail"
+	"strings"
+
 	"github.com/open-policy-agent/opa/ast"
+	"github.com/open-policy-agent/opa/rego"
+	"github.com/open-policy-agent/opa/types"
 
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 	"github.com/pomerium/pomerium/pkg/policy/rules"
 )
+
+var EmailDomainFunction = rego.Function1(&rego.Function{
+	Name: "pomerium.email_domain",
+	Decl: types.NewFunction(types.Args(types.S), types.S),
+}, func(_ rego.BuiltinContext, op *ast.Term) (*ast.Term, error) {
+	s, ok := op.Value.(ast.String)
+	if !ok {
+		return nil, nil // only strings
+	}
+	if strings.Contains(string(s), "<") {
+		return nil, nil // only plain email addresses are supported
+	}
+
+	addr, err := mail.ParseAddress(string(s))
+	if err != nil {
+		return nil, nil // invalid email address
+	}
+
+	i := strings.LastIndexByte(addr.Address, '@')
+	if i < 0 {
+		return nil, nil // invalid email address
+	}
+	return ast.StringTerm(addr.Address[i+1:]), nil
+})
 
 var domainBody = ast.Body{
 	ast.MustParseExpr(`
@@ -18,7 +47,7 @@ var domainBody = ast.Body{
 		directory_user := get_directory_user(session)
 	`),
 	ast.MustParseExpr(`
-		domain := split(get_user_email(session, user, directory_user), "@")[1]
+		domain := pomerium.email_domain(get_user_email(session, user, directory_user))
 	`),
 }
 

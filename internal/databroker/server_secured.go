@@ -67,6 +67,13 @@ func (srv *securedServer) List(ctx context.Context, req *registrypb.ListRequest)
 	return srv.underlying.List(ctx, req)
 }
 
+func (srv *securedServer) ListLeases(ctx context.Context, req *databrokerpb.ListLeasesRequest) (*databrokerpb.ListLeasesResponse, error) {
+	if err := srv.authorize(ctx); err != nil {
+		return nil, err
+	}
+	return srv.underlying.ListLeases(ctx, req)
+}
+
 func (srv *securedServer) ListTypes(ctx context.Context, req *emptypb.Empty) (*databrokerpb.ListTypesResponse, error) {
 	if err := srv.authorize(ctx); err != nil {
 		return nil, err

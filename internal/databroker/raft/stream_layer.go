@@ -192,6 +192,7 @@ func (l *streamLayer) updateLocked(ctx context.Context) {
 		},
 		RootCAs:    x509.NewCertPool(),
 		ServerName: certificateServerName,
+		MinVersion: tls.VersionTLS13,
 	}
 	tlsConfig.RootCAs.AddCert(caTLS.Leaf)
 

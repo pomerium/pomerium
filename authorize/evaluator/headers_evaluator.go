@@ -7,6 +7,7 @@ import (
 
 	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
@@ -18,6 +19,7 @@ import (
 type HeadersResponse struct {
 	Headers             http.Header
 	HeadersToRemove     []string
+	DynamicMetadata     map[string]*structpb.Value
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
 

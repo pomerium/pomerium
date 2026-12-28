@@ -121,6 +121,25 @@ func TestAuthenticate_Handler(t *testing.T) {
 	}
 }
 
+func TestAuthenticate_SignInMethods(t *testing.T) {
+	t.Parallel()
+
+	h := testAuthenticate(t).Handler()
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest(method, "/.pomerium/sign_in", nil))
+			// gorilla/mux reports a method mismatch in a subrouter as 404
+			assert.Equal(t, http.StatusNotFound, rr.Code)
+		})
+	}
+	t.Run("POST with user_code", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/.pomerium/sign_in?user_code=abc", nil))
+		assert.Equal(t, http.StatusFound, rr.Code)
+	})
+}
+
 func uriParseHelper(s string) *url.URL {
 	uri, _ := url.Parse(s)
 	return uri

@@ -32,6 +32,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/protoutil"
 	"github.com/pomerium/pomerium/pkg/ssh/cli"
 	"github.com/pomerium/pomerium/pkg/ssh/portforward"
 )
@@ -97,13 +98,15 @@ type StreamManager struct {
 	// Tracks stream IDs per sessionBindingID for active sessions
 	bindingStreams map[string]map[uint64]struct{}
 
-	bindingSyncer *bindingSyncer
+	sessionSyncer *syncerWrapper
+	bindingSyncer *syncerWrapper
 	// Tracks endpoint stream IDs for clusters
 	clusterEndpoints     map[string]map[uint64]*extensions_ssh.EndpointMetadata
 	endpointsUpdateQueue chan streamEndpointsUpdate
 	edsCache             *cache.LinearCache
 	edsServer            delta.Server
 	indexer              PolicyIndexer
+	accessRequestMgr     *StreamAccessRequestManager
 	cliCtrl              cli.InternalCLIController
 }
 
@@ -161,7 +164,7 @@ func (sm *StreamManager) getPortForwardManagerForStream(streamID uint64) *portfo
 }
 
 // OnDeltaStreamClosed implements delta.Callbacks.
-func (sm *StreamManager) OnDeltaStreamClosed(int64, *corev3.Node) {
+func (sm *StreamManager) OnDeltaStreamClosed(context.Context, int64, *corev3.Node) {
 }
 
 // OnDeltaStreamOpen implements delta.Callbacks.
@@ -170,7 +173,7 @@ func (sm *StreamManager) OnDeltaStreamOpen(context.Context, int64, string) error
 }
 
 // OnStreamDeltaRequest implements delta.Callbacks.
-func (sm *StreamManager) OnStreamDeltaRequest(_ int64, req *discoveryv3.DeltaDiscoveryRequest) error {
+func (sm *StreamManager) OnStreamDeltaRequest(_ context.Context, _ int64, req *discoveryv3.DeltaDiscoveryRequest) error {
 	if len(req.ResourceNamesSubscribe) == 0 {
 		return nil
 	}
@@ -189,7 +192,7 @@ func (sm *StreamManager) OnStreamDeltaRequest(_ int64, req *discoveryv3.DeltaDis
 }
 
 // OnStreamDeltaResponse implements delta.Callbacks.
-func (sm *StreamManager) OnStreamDeltaResponse(int64, *discoveryv3.DeltaDiscoveryRequest, *discoveryv3.DeltaDiscoveryResponse) {
+func (sm *StreamManager) OnStreamDeltaResponse(context.Context, int64, *discoveryv3.DeltaDiscoveryRequest, *discoveryv3.DeltaDiscoveryResponse) {
 }
 
 // DeltaEndpoints implements endpointv3.EndpointDiscoveryServiceServer.
@@ -204,49 +207,62 @@ func (sm *StreamManager) DeltaEndpoints(stream endpointv3.EndpointDiscoveryServi
 	return sm.edsServer.DeltaStreamHandler(stream, resource.EndpointType)
 }
 
-// ClearRecords implements databroker.SyncerHandler.
-func (sm *StreamManager) ClearRecords(ctx context.Context) {
+func (sm *StreamManager) onInitialSyncDoneSession() {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if !sm.initialSessionSyncDone {
-		sm.initialSessionSyncDone = true
-		close(sm.waitForInitialSessionSync)
-		log.Ctx(ctx).Debug().
-			Msg("ssh stream manager: initial sync done")
-		return
-	}
-	for sessionID, streamIDs := range sm.sessionStreams {
-		for streamID := range streamIDs {
-			log.Ctx(ctx).Debug().
-				Str("session-id", sessionID).
-				Uint64("stream-id", streamID).
-				Msg("terminating stream: databroker sync reset")
-			sm.terminateStreamLocked(streamID)
-		}
-	}
-	clear(sm.sessionStreams)
+	sm.initialSessionSyncDone = true
+	close(sm.waitForInitialSessionSync)
 }
 
-func (sm *StreamManager) clearRecordsBinding(ctx context.Context) {
+func (sm *StreamManager) onInitialSyncDoneBinding() {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if !sm.initialSessionBindingSyncDone {
-		sm.initialSessionBindingSyncDone = true
-		close(sm.waitForInitialSessionBindingSync)
-		log.Ctx(ctx).Debug().
-			Msg("ssh stream manager: initial sync done")
-		return
+	sm.initialSessionBindingSyncDone = true
+	close(sm.waitForInitialSessionBindingSync)
+}
+
+func (sm *StreamManager) deleteAllRecordsSession(ctx context.Context) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for sessionID := range sm.sessionStreams {
+		sm.onSessionDeleted(ctx, sessionID, "databroker sync reset")
 	}
-	for sessionID, streamIDs := range sm.bindingStreams {
-		for streamID := range streamIDs {
-			log.Ctx(ctx).Debug().
-				Str("session-binding-id", sessionID).
-				Uint64("stream-id", streamID).
-				Msg("terminating stream: databroker sync reset")
-			sm.terminateStreamLocked(streamID)
+}
+
+func (sm *StreamManager) deleteAllRecordsBinding(ctx context.Context) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	for sessionBindingID := range sm.bindingStreams {
+		sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "databroker sync reset")
+	}
+}
+
+func (sm *StreamManager) processFailoverSession(ctx context.Context, restoredRecordIDs map[string]struct{}) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	log.Ctx(ctx).
+		Debug().
+		Int("restored-records", len(restoredRecordIDs)).
+		Msg("ssh stream manager: processing syncer failover for session records")
+	for sessionID := range sm.sessionStreams {
+		if _, ok := restoredRecordIDs[sessionID]; !ok {
+			sm.onSessionDeleted(ctx, sessionID, "session record gone after databroker sync reset")
 		}
 	}
-	clear(sm.sessionStreams)
+}
+
+func (sm *StreamManager) processFailoverBinding(ctx context.Context, restoredRecordIDs map[string]struct{}) {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	log.Ctx(ctx).
+		Debug().
+		Int("restored-records", len(restoredRecordIDs)).
+		Msg("ssh stream manager: processing syncer failover for session binding records")
+	for sessionBindingID := range sm.bindingStreams {
+		if _, ok := restoredRecordIDs[sessionBindingID]; !ok {
+			sm.onSessionBindingDeleted(ctx, sessionBindingID, "", "session binding record gone after databroker sync reset")
+		}
+	}
 }
 
 // GetDataBrokerServiceClient implements databroker.SyncerHandler.
@@ -254,8 +270,7 @@ func (sm *StreamManager) GetDataBrokerServiceClient() databroker.DataBrokerServi
 	return sm.auth.GetDataBrokerServiceClient()
 }
 
-// UpdateRecords implements databroker.SyncerHandler.
-func (sm *StreamManager) UpdateRecords(ctx context.Context, _ uint64, records []*databroker.Record) {
+func (sm *StreamManager) updateRecordsSession(ctx context.Context, _ uint64, records []*databroker.Record) {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
 	for _, record := range records {
@@ -271,15 +286,7 @@ func (sm *StreamManager) UpdateRecords(ctx context.Context, _ uint64, records []
 			continue
 		}
 		// Session was deleted; terminate all of its associated streams
-		sm.indexer.OnSessionDeleted(record.Id)
-		for streamID := range sm.sessionStreams[record.Id] {
-			log.Ctx(ctx).Debug().
-				Str("session-id", record.Id).
-				Uint64("stream-id", streamID).
-				Msg("terminating stream: session revoked")
-			sm.terminateStreamLocked(streamID)
-		}
-		delete(sm.sessionStreams, record.Id)
+		sm.onSessionDeleted(ctx, record.Id, "session revoked")
 	}
 }
 
@@ -290,15 +297,43 @@ func (sm *StreamManager) updateRecordsBinding(ctx context.Context, _ uint64, rec
 		if record.DeletedAt == nil {
 			continue
 		}
-		// Session binding was deleted; terminate all of its associated streams
-		for streamID := range sm.bindingStreams[record.Id] {
-			log.Ctx(ctx).Debug().
-				Str("session-id", record.Id).
-				Uint64("stream-id", streamID).
-				Msg("terminating stream: session binding revoked")
-			sm.terminateStreamLocked(streamID)
+		var sb session.SessionBinding
+		if err := record.Data.UnmarshalTo(&sb); err != nil {
+			log.Ctx(ctx).Err(err).Msg("invalid session binding object, ignoring")
+			continue
 		}
-		delete(sm.bindingStreams, record.Id)
+		// Session binding was deleted; terminate all of its associated streams
+		sm.onSessionBindingDeleted(ctx, record.Id, sb.SessionId, "session binding revoked")
+	}
+}
+
+func (sm *StreamManager) onSessionDeleted(ctx context.Context, sessionID string, reason string) {
+	sm.indexer.OnSessionDeleted(sessionID)
+	sm.accessRequestMgr.OnSessionRevoked(ctx, sessionID)
+	for streamID := range sm.sessionStreams[sessionID] {
+		log.Ctx(ctx).Debug().
+			Str("session-id", sessionID).
+			Uint64("stream-id", streamID).
+			Msgf("terminating stream: %s", reason)
+		sm.terminateStreamLocked(streamID)
+	}
+}
+
+func (sm *StreamManager) onSessionBindingDeleted(ctx context.Context, sessionBindingID string, sessionID string, reason string) {
+	// If the session binding was for a stream that is still in the auth flow and
+	// waiting on an access request approval, it will have a session binding but
+	// will not be authorized yet. Streams are not tracked in sessionStreams and
+	// bindingStreams until they are fully authorized.
+	if sessionID != "" {
+		sm.accessRequestMgr.OnSessionRevoked(ctx, sessionID)
+	}
+
+	for streamID := range sm.bindingStreams[sessionBindingID] {
+		log.Ctx(ctx).Debug().
+			Str("session-binding-id", sessionBindingID).
+			Uint64("stream-id", streamID).
+			Msgf("terminating stream: %s", reason)
+		sm.terminateStreamLocked(streamID)
 	}
 }
 
@@ -338,29 +373,14 @@ func (sm *StreamManager) OnStreamAuthenticated(ctx context.Context, streamID uin
 	return nil
 }
 
-type bindingSyncer struct {
-	clientHandler func() databroker.DataBrokerServiceClient
-	clearHandler  func(context.Context)
-	updateHandler func(context.Context, uint64, []*databroker.Record)
-}
-
-var _ databrokerutil.SyncerHandler = (*bindingSyncer)(nil)
-
-func (sbr *bindingSyncer) ClearRecords(ctx context.Context) {
-	sbr.clearHandler(ctx)
-}
-
-// GetDataBrokerServiceClient implements databroker.SyncerHandler.
-func (sbr *bindingSyncer) GetDataBrokerServiceClient() databroker.DataBrokerServiceClient {
-	return sbr.clientHandler()
-}
-
-// UpdateRecords implements databroker.SyncerHandler.
-func (sbr *bindingSyncer) UpdateRecords(ctx context.Context, serverVersion uint64, records []*databroker.Record) {
-	sbr.updateHandler(ctx, serverVersion, records)
-}
-
-func NewStreamManager(ctx context.Context, auth AuthInterface, indexer PolicyIndexer, cliCtrl cli.InternalCLIController, cfg *config.Config) *StreamManager {
+func NewStreamManager(
+	ctx context.Context,
+	auth AuthInterface,
+	indexer PolicyIndexer,
+	accessRequestMgr *StreamAccessRequestManager,
+	cliCtrl cli.InternalCLIController,
+	cfg *config.Config,
+) *StreamManager {
 	sm := &StreamManager{
 		logger:                           log.Ctx(ctx),
 		auth:                             auth,
@@ -376,15 +396,27 @@ func NewStreamManager(ctx context.Context, auth AuthInterface, indexer PolicyInd
 		endpointsUpdateQueue:             make(chan streamEndpointsUpdate, 128),
 		bindingStreams:                   map[string]map[uint64]struct{}{},
 		indexer:                          indexer,
+		accessRequestMgr:                 accessRequestMgr,
 		cliCtrl:                          cliCtrl,
 	}
 
-	bindingSyncer := &bindingSyncer{
-		clientHandler: sm.GetDataBrokerServiceClient,
-		clearHandler:  sm.clearRecordsBinding,
-		updateHandler: sm.updateRecordsBinding,
+	sessionSyncer := &syncerWrapper{
+		clientHandler:            sm.GetDataBrokerServiceClient,
+		deleteAllRecordsHandler:  sm.deleteAllRecordsSession,
+		onInitialSyncDoneHandler: sm.onInitialSyncDoneSession,
+		processFailoverHandler:   sm.processFailoverSession,
+		updateHandler:            sm.updateRecordsSession,
 	}
 
+	bindingSyncer := &syncerWrapper{
+		clientHandler:            sm.GetDataBrokerServiceClient,
+		deleteAllRecordsHandler:  sm.deleteAllRecordsBinding,
+		onInitialSyncDoneHandler: sm.onInitialSyncDoneBinding,
+		processFailoverHandler:   sm.processFailoverBinding,
+		updateHandler:            sm.updateRecordsBinding,
+	}
+
+	sm.sessionSyncer = sessionSyncer
 	sm.bindingSyncer = bindingSyncer
 
 	sm.indexer.ProcessConfigUpdate(cfg)
@@ -413,21 +445,21 @@ func (sm *StreamManager) Run(ctx context.Context) error {
 	sm.edsServer = delta.NewServer(ctx, sm.edsCache, sm)
 	eg, eCtx := errgroup.WithContext(ctx)
 	eg.Go(func() error {
-		syncer := databrokerutil.NewSyncer(
+		syncer := NewFailoverTolerantSyncer(
 			eCtx,
 			"ssh-auth-session-sync",
-			sm,
-			databrokerutil.WithTypeURL("type.googleapis.com/session.Session"),
+			sm.sessionSyncer,
+			databrokerutil.WithTypeURL(protoutil.GetTypeURLFor[session.Session]()),
 		)
 		return syncer.Run(eCtx)
 	})
 
 	eg.Go(func() error {
-		syncer := databrokerutil.NewSyncer(
+		syncer := NewFailoverTolerantSyncer(
 			eCtx,
 			"ssh-auth-session-binding-sync",
 			sm.bindingSyncer,
-			databrokerutil.WithTypeURL("type.googleapis.com/session.SessionBinding"),
+			databrokerutil.WithTypeURL(protoutil.GetTypeURLFor[session.SessionBinding]()),
 		)
 		return syncer.Run(eCtx)
 	})

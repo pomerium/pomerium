@@ -52,7 +52,7 @@ func TestBuildListeners(t *testing.T) {
 	cfg.OutboundPort = "10003"
 	cfg.MetricsPort = "10004"
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	t.Run("enable grpc by default", func(t *testing.T) {
 		cfg := cfg.Clone()
 		lis, err := b.BuildListeners(ctx, cfg, false)
@@ -104,7 +104,7 @@ func TestBuildListeners(t *testing.T) {
 							}]
 						}
 					}
-				}`, httpConfig.Get("httpFilters.8").String(),
+				}`, httpConfig.Get("httpFilters.10").String(),
 					"should add alt-svc header")
 			case "quic-ingress":
 				hasQUIC = true
@@ -139,7 +139,7 @@ func Test_buildMetricsHTTPConnectionManagerFilter(t *testing.T) {
 	certFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-crt-5a353247453159375849565a.pem")
 	keyFileName := filepath.Join(cacheDir, "pomerium", "envoy", "files", "tls-key-3159554e32473758435257364b.pem")
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", filemgr.NewManager(), true)
 	li, err := b.buildMetricsListener(config.New(&config.Options{
 		MetricsAddr:           "127.0.0.1:9902",
 		MetricsCertificate:    aExampleComCert,
@@ -157,12 +157,13 @@ func Test_buildMetricsHTTPConnectionManagerFilter(t *testing.T) {
 func Test_buildMainHTTPConnectionManagerFilter(t *testing.T) {
 	t.Parallel()
 
-	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, nil, true)
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
 
 	options := config.NewDefaultOptions()
 	options.SkipXffAppend = true
 	options.XffNumTrustedHops = 1
 	options.AuthenticateURLString = "https://authenticate.example.com"
+	options.SharedKey = "2p/Wi2Q6bYDfzmoSEbKqYKtg+DUoLWTEHHs7vOhvL7w="
 	otlp := "otlp"
 	options.Tracing.OtelTracesExporter = &otlp
 	one := 1.0
@@ -177,4 +178,29 @@ func Test_buildMainHTTPConnectionManagerFilter(t *testing.T) {
 	require.NoError(t, err)
 
 	testutil.AssertProtoJSONEqual(t, testData(t, "main_http_connection_manager_filter.json", nil), filter)
+}
+
+func Test_buildMainHTTPConnectionManagerFilter_RejectPathSemicolons(t *testing.T) {
+	t.Parallel()
+
+	b := New("local-connect", "local-grpc", "local-http", "local-debug", "local-metrics", nil, true)
+
+	hasRejectPathSemicolonsFilter := func(t *testing.T, rejectPathSemicolons nullable.Value[bool]) bool {
+		t.Helper()
+
+		options := config.NewDefaultOptions()
+		options.SharedKey = "2p/Wi2Q6bYDfzmoSEbKqYKtg+DUoLWTEHHs7vOhvL7w="
+		options.RejectPathSemicolons = rejectPathSemicolons
+		filter, err := b.buildMainHTTPConnectionManagerFilter(t.Context(), config.New(options), false, false)
+		require.NoError(t, err)
+
+		bs, err := protojson.Marshal(filter)
+		require.NoError(t, err)
+		return gjson.GetBytes(bs, "typedConfig.httpFilters.0.typedConfig.defaultSourceCode.inlineString").String() ==
+			luascripts.RejectPathSemicolons
+	}
+
+	assert.True(t, hasRejectPathSemicolonsFilter(t, nullable.Value[bool]{}), "should reject path semicolons by default")
+	assert.True(t, hasRejectPathSemicolonsFilter(t, nullable.From(true)))
+	assert.False(t, hasRejectPathSemicolonsFilter(t, nullable.From(false)))
 }

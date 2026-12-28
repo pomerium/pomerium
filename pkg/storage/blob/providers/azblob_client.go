@@ -14,7 +14,7 @@ package providers
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// https://github.com/google/go-cloud/blob/7eadd65be3cf297188f2781d99823bb135fec385/blob/azureblob/azureblob.go#L324-L401
+// https://github.com/google/go-cloud/blob/3c713fa14805ef4c57d68b3e8323d4821e0cbf3e/blob/azureblob/azureblob.go#L450-L533 (v0.51.0)
 // differences from upstream are labelled with !!
 
 import (
@@ -48,6 +48,10 @@ type credInfoT struct {
 
 	// For credTypeConnectionString
 	ConnectionString string
+
+	// Transport, if non-nil, sends the container client's HTTP requests
+	// instead of the Azure SDK default.
+	Transport policy.Transporter
 }
 
 func newCredInfoFromEnv() *credInfoT {
@@ -82,8 +86,16 @@ func (i *credInfoT) NewClient(svcURL azureblob.ServiceURL, containerName azurebl
 	azClientOpts.Telemetry = policy.TelemetryOptions{
 		ApplicationID: "", // !! pomerium sets user agent headers in middleware
 	}
+	if i.Transport != nil {
+		azClientOpts.Transport = i.Transport
+	}
 
-	containerURL, err := url.JoinPath(string(svcURL), string(containerName))
+	// !! escape the container name so it is always exactly one path segment
+	switch containerName {
+	case "", ".", "..":
+		return nil, fmt.Errorf("invalid container name: %q", containerName)
+	}
+	containerURL, err := url.JoinPath(string(svcURL), url.PathEscape(string(containerName)))
 	if err != nil {
 		return nil, err
 	}

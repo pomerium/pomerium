@@ -3,6 +3,8 @@ package e2e
 import (
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -10,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"hegel.dev/go/hegel"
 
+	mcphandler "github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
 )
 
@@ -67,6 +70,66 @@ func TestMCPToolCallMemberNamesAreCaseSensitive(t *testing.T) {
 	_, reached := srv.recorder.get("case-variant")
 	assert.False(t, reached, "forbidden tool call must not reach the upstream")
 	assert.Zero(t, srv.helloCalls.Load(), "forbidden tool must not run")
+}
+
+func TestMCPMethodFailsClosed(t *testing.T) {
+	for _, tc := range downstreamProtocols {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := startMCPEchoOnlyServer(t, tc.proto)
+			forbidden := mustMarshal(t, toolCall("forbidden", "hello"))
+
+			exchange, resp, err := srv.send(t, http.MethodPost, mustMarshal(t, toolCall("permitted", "echo")))
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, resp.StatusCode, "permitted tool call should be accepted")
+			_, reached := srv.recorder.get(exchange)
+			require.True(t, reached, "permitted tool call should reach the upstream")
+
+			sendOtherMethod := func(t testing.TB, method string) {
+				t.Helper()
+				exchange, resp, err := srv.send(t, method, forbidden)
+				_, reached := srv.recorder.get(exchange)
+				assert.False(t, reached, "%q request must not reach the upstream", method)
+				if !assert.NoError(t, err) {
+					return
+				}
+				if tc.proto == upstreams.DialHTTP1 && resp.StatusCode == http.StatusBadRequest {
+					return // Envoy's HTTP/1.1 codec rejects some method tokens itself.
+				}
+				assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode, method)
+				assert.Equal(t, mcphandler.AllowedMethods, resp.Header.Get("Allow"),
+					"a 405 response must list the allowed methods")
+			}
+
+			t.Run("other method", func(t *testing.T) {
+				// case variants of POST, then any token
+				for _, method := range []string{"post", "Post", "PoSt"} {
+					sendOtherMethod(t, method)
+				}
+				hegel.Test(t, func(ht *hegel.T) {
+					method := drawOtherMethod(ht)
+					ht.Logf("method: %q", method)
+					sendOtherMethod(ht, method)
+				})
+			})
+
+			t.Run("body without POST", func(t *testing.T) {
+				hegel.Test(t, func(ht *hegel.T) {
+					method := hegel.Draw(ht, hegel.SampledFrom([]string{http.MethodGet, http.MethodDelete, http.MethodOptions}))
+					body := hegel.Draw(ht, hegel.OneOf(hegel.Just(string(forbidden)), hegel.Text().MinSize(1)))
+					ht.Logf("method: %q, body: %q", method, body)
+
+					exchange, resp, err := srv.send(ht, method, []byte(body))
+					_, reached := srv.recorder.get(exchange)
+					assert.False(ht, reached, "%s request with a body must not reach the upstream", method)
+					if assert.NoError(ht, err) {
+						assert.Equal(ht, http.StatusBadRequest, resp.StatusCode)
+					}
+				})
+			})
+
+			assert.Zero(t, srv.helloCalls.Load(), "forbidden tool must never run")
+		})
+	}
 }
 
 // drawMalformedRequest draws a body that is not a single well-formed JSON-RPC
@@ -161,4 +224,26 @@ func jsonObjects() hegel.Generator[any] {
 
 func jsonValues() hegel.Generator[any] {
 	return hegel.OneOf(jsonScalars(), jsonArrays(), jsonObjects())
+}
+
+// drawOtherMethod draws a case variant of an allowed method, or any other token.
+func drawOtherMethod(ht *hegel.T) string {
+	allowed := strings.Split(mcphandler.AllowedMethods, ", ")
+	var method string
+	if hegel.Draw(ht, hegel.Booleans()) {
+		b := []byte(hegel.Draw(ht, hegel.SampledFrom(allowed)))
+		for i := range b {
+			if hegel.Draw(ht, hegel.Booleans()) {
+				b[i] += 'a' - 'A'
+			}
+		}
+		method = string(b)
+	} else {
+		// RFC 9110 tchar
+		method = hegel.Draw(ht, hegel.Text().
+			Alphabet("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz").
+			MinSize(1))
+	}
+	ht.Assume(!slices.Contains(allowed, method))
+	return method
 }

@@ -4,7 +4,7 @@ A container-based acceptance suite that exercises Pomerium's **MCP (Model Contex
 Protocol)** support end to end, the way a real client would:
 
 - a genuine **MCP client** built on the official [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) TypeScript SDK,
-- talking to an upstream **MCP server** that is **fronted by the official `pomerium/pomerium` container** acting as an OAuth 2.1 authorization server,
+- talking to an upstream **MCP server** that is **fronted by a `pomerium` container built from the current source** acting as an OAuth 2.1 authorization server,
 - with a **real Keycloak IdP** and a **browser-driven sign-in** performed by **Playwright**.
 
 Everything (Keycloak, the upstream MCP server, and Pomerium itself) is launched
@@ -57,6 +57,10 @@ make test         # headless
 make test-headed  # watch the Keycloak sign-in in a real browser
 ```
 
+`make test` builds the Pomerium image from the current source first. A direct
+`npx playwright test` does not: run `make image` before it, and again after
+changing Pomerium's source, or it tests a missing or stale image.
+
 `make test` generates the mkcert leaf, exports `NODE_EXTRA_CA_CERTS` so the MCP
 client trusts Pomerium's TLS, then runs Playwright. The container stack is booted
 in global setup and stopped in global teardown.
@@ -88,6 +92,7 @@ upstreams* project (ENG-3638 test plan).
 | `spec-dcr.spec.ts` | Dynamic Client Registration returns an opaque `client_id`; malformed metadata → 400 `invalid_client_metadata` | RFC 7591 |
 | `spec-security.spec.ts` | **PKCE cannot be bypassed with empty challenge/verifier** (hard-fail); auth codes single-use; loopback redirect port ignored | **ENG-3976**, ENG-3857 |
 | `spec-tools.spec.ts` | `tools/list`, structured (`outputSchema`) output, invalid-input → tool error (SEP-1303), tool-level policy denial (`mcp_tool`) | MCP 2025-11-25 tools |
+| `spec-token-host-binding.spec.ts` | an access token issued through one MCP server host is answered 401 on another, also after a refresh and when the code or refresh token is redeemed at the other host's token endpoint; it signs the user in only at its own host's authorization endpoint | MCP 2025-11-25 §Token Audience Binding |
 
 Quarantined (`test.fixme` / `test.skip`, documented in-file): `%2F` path preservation
 (Envoy normalizes before the route — ENG-4094), invalid-`Origin` 403 (the MCP *server's*
@@ -128,5 +133,5 @@ tests/        Playwright specs
   Pomerium logs, e.g. `MCP_E2E_LOGS=1 make test`.
 - **Port conflicts on 8443/8080**: stop the `internal/acceptance` docker-compose
   stack (`make -C ../.. down`) or anything else bound to those ports.
-- **Different Pomerium image**: override with `POMERIUM_IMAGE=pomerium/pomerium:vX.Y.Z make test`.
+- **Different Pomerium image**: `make test` builds the image from the current source; override with `POMERIUM_IMAGE=pomerium/pomerium:vX.Y.Z make test`.
 ```

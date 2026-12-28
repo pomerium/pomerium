@@ -137,12 +137,11 @@ func (p *Provider) authCodeURL(ctx context.Context, state string) (string, error
 // signRequestJWT returns a signed auth request object.
 func (p *Provider) signRequestJWT(ctx context.Context, c *oauth2.Config, state string) (string, error) {
 	claims := map[string]any{
-		"response_type":    "code",
-		"client_id":        c.ClientID,
-		"redirect_uri":     c.RedirectURL,
-		"scope":            strings.Join(c.Scopes, " "),
-		"state":            state,
-		"pomerium_version": p.pomeriumVersion,
+		"response_type": "code",
+		"client_id":     c.ClientID,
+		"redirect_uri":  c.RedirectURL,
+		"scope":         strings.Join(c.Scopes, " "),
+		"state":         state,
 	}
 	for k, v := range p.AuthCodeOptions {
 		claims[k] = v

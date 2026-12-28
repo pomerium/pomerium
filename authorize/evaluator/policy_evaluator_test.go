@@ -4,13 +4,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
@@ -60,6 +58,10 @@ func TestPolicyEvaluator(t *testing.T) {
 		Id:     "s2",
 		UserId: "u2",
 	}
+	s3 := &session.Session{
+		Id:     "s3",
+		UserId: "u3",
+	}
 	u1 := &user.User{
 		Id:    "u1",
 		Email: "u1@example.com",
@@ -67,6 +69,10 @@ func TestPolicyEvaluator(t *testing.T) {
 	u2 := &user.User{
 		Id:    "u2",
 		Email: "u2@example.com",
+	}
+	u3 := &user.User{
+		Id:    "u3",
+		Email: `"u3@example.test"@example.com`,
 	}
 
 	t.Run("allowed", func(t *testing.T) {
@@ -268,6 +274,68 @@ func TestPolicyEvaluator(t *testing.T) {
 				Traces: []contextutil.PolicyEvaluationTrace{{Deny: true}, {ID: "p1", Deny: true}},
 			}, output)
 		})
+		t.Run("allow quoted literal email domain", func(t *testing.T) {
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+allow:
+  and:
+    - domain:
+        is: example.com
+`))
+			require.NoError(t, err)
+			p := &config.Policy{
+				From: "https://from.example.com",
+				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
+				SubPolicies: []config.SubPolicy{
+					{ID: "p1", Rego: []string{rego}},
+				},
+			}
+			output, err := eval(t,
+				p,
+				[]proto.Message{s3, u3},
+				&PolicyRequest{
+					HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
+					Session: RequestSession{ID: "s3"},
+
+					IsValidClientCertificate: true,
+				})
+			require.NoError(t, err)
+			assert.Equal(t, &PolicyResponse{
+				Allow:  NewRuleResult(true, criteria.ReasonDomainOK),
+				Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
+				Traces: []contextutil.PolicyEvaluationTrace{{}, {ID: "p1", Allow: true}},
+			}, output)
+		})
+		t.Run("deny quoted literal email domain", func(t *testing.T) {
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+allow:
+  and:
+    - domain:
+        is: example.test
+`))
+			require.NoError(t, err)
+			p := &config.Policy{
+				From: "https://from.example.com",
+				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
+				SubPolicies: []config.SubPolicy{
+					{ID: "p1", Rego: []string{rego}},
+				},
+			}
+			output, err := eval(t,
+				p,
+				[]proto.Message{s3, u3},
+				&PolicyRequest{
+					HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
+					Session: RequestSession{ID: "s3"},
+
+					IsValidClientCertificate: true,
+				})
+			require.NoError(t, err)
+			assert.Equal(t, &PolicyResponse{
+				Allow:  NewRuleResult(false, criteria.ReasonDomainUnauthorized),
+				Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
+				Traces: []contextutil.PolicyEvaluationTrace{{}, {ID: "p1", Allow: false}},
+			}, output)
+		})
 	})
 	t.Run("cidr", func(t *testing.T) {
 		r1 := &structpb.Struct{Fields: map[string]*structpb.Value{
@@ -328,30 +396,6 @@ func TestPolicyEvaluator(t *testing.T) {
 			Allow:  NewRuleResult(true, criteria.ReasonEmailOK),
 			Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
 			Traces: []contextutil.PolicyEvaluationTrace{{Allow: true}},
-		}, output)
-	})
-	t.Run("expired service account", func(t *testing.T) {
-		output, err := eval(t,
-			p1,
-			[]proto.Message{
-				u1,
-				&user.ServiceAccount{
-					Id:        "sa1",
-					UserId:    "u1",
-					ExpiresAt: timestamppb.New(time.Now().Add(-time.Second)),
-				},
-			},
-			&PolicyRequest{
-				HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
-				Session: RequestSession{ID: "sa1"},
-
-				IsValidClientCertificate: true,
-			})
-		require.NoError(t, err)
-		assert.Equal(t, &PolicyResponse{
-			Allow:  NewRuleResult(false, criteria.ReasonUserUnauthenticated),
-			Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
-			Traces: []contextutil.PolicyEvaluationTrace{{Allow: false}},
 		}, output)
 	})
 

@@ -149,16 +149,31 @@ func (b *Builder) buildMainHTTPConnectionManagerFilter(
 	fullyStatic bool,
 	useQUIC bool,
 ) (*envoy_config_listener_v3.Filter, error) {
-	filters := []*envoy_extensions_filters_network_http_connection_manager.HttpFilter{
+	sharedKey, err := cfg.Options.GetSharedKey()
+	if err != nil {
+		return nil, err
+	}
+	token, err := ExtAuthzToken(sharedKey)
+	if err != nil {
+		return nil, err
+	}
+
+	var filters []*envoy_extensions_filters_network_http_connection_manager.HttpFilter
+	// reject path semicolons first, so the request is never routed or authorized
+	if cfg.Options.RejectPathSemicolons.Or(true) {
+		filters = append(filters, LuaFilter(luascripts.RejectPathSemicolons))
+	}
+	filters = append(filters,
+		LuaFilter(luascripts.ProtectOrigin),
 		LuaFilter(luascripts.RemoveImpersonateHeaders),
 		LuaFilter(luascripts.SetClientCertificateMetadata),
-		ExtAuthzFilter(getGrpcClientTimeout(cfg)),
+		ExtAuthzFilter(getGrpcClientTimeout(cfg), token),
 		CompositeFilter(cfg),
-		LuaFilter(luascripts.ExtAuthzSetCookie),
+		LuaFilter(luascripts.SetImpersonateHeaders),
 		LuaFilter(luascripts.CleanUpstream),
 		LuaFilter(luascripts.RewriteHeaders),
 		LuaFilter(luascripts.LocalReplyType),
-	}
+	)
 	// if we support http3 and this is the non-quic listener, add an alt-svc header indicating h3 is available
 	if !useQUIC && cfg.Options.CodecType.Value == configpb.CodecType_CODEC_TYPE_HTTP3 {
 		filters = append(filters, newQUICAltSvcHeaderFilter(cfg))
