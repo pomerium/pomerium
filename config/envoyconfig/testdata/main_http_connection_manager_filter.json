@@ -57,6 +57,15 @@
         "typedConfig": {
           "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
           "defaultSourceCode": {
+            "inlineString": "-- Pomerium serves its own endpoints (such as /.pomerium/callback/, whose URL\n-- carries session credentials) from the same origin as the upstream. This\n-- filter disables browser features that would let an upstream observe requests\n-- made to those endpoints:\n--\n--   - Service workers can intercept navigations anywhere in their scope.\n--   - Network Error Logging (NEL) can report the URL of every request made to\n--     the origin to a server chosen by the upstream.\n\nfunction envoy_on_request(request_handle)\n    -- Browsers always send this header when fetching a service worker script,\n    -- and page scripts can neither set it to another value nor remove it.\n    if request_handle:headers():get(\"service-worker\") ~= \"script\" then\n        return\n    end\n\n    -- Block by default, including for requests which don't match any route.\n    if request_handle:metadata():get(\"allow_service_workers\") then\n        return\n    end\n\n    request_handle:respond(\n        { [\":status\"] = \"403\", [\"content-type\"] = \"text/plain; charset=UTF-8\" },\n        \"Forbidden: service workers are not allowed for this route\\n\"\n    )\nend\n\nfunction envoy_on_response(response_handle)\n    -- NEL headers from the upstream have been removed by the router, so any\n    -- which remain were set by the Pomerium configuration. Otherwise tell the\n    -- browser to discard any policy it previously stored for this origin.\n    local headers = response_handle:headers()\n    if headers:get(\"nel\") == nil then\n        headers:replace(\"nel\", '{\"max_age\":0}')\n    end\nend\n"
+          }
+        }
+      },
+      {
+        "name": "envoy.filters.http.lua",
+        "typedConfig": {
+          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+          "defaultSourceCode": {
             "inlineString": "local function starts_with(str, start)\n    return str:sub(1, #start) == start\nend\n\nfunction envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local metadata = request_handle:metadata()\n\n    local remove_impersonate_headers = metadata:get(\"remove_impersonate_headers\")\n    if remove_impersonate_headers then\n        local to_remove = {}\n        for k, v in pairs(headers) do\n            if starts_with(k, \"impersonate-\") then\n                table.insert(to_remove, k)\n            end\n        end\n\n        for k, v in pairs(to_remove) do\n            headers:remove(v)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle) end\n"
           }
         }

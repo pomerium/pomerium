@@ -498,6 +498,8 @@ message Route {
   optional SessionRecording session_recording = 94;
   // Configure OIDC bridge support for this route.
   optional OIDCBridge oidc_bridge = 96;
+  // Allow the upstream to register service workers.
+  optional bool allow_service_workers = 97;
 
   // computed properties
 

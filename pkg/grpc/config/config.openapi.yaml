@@ -4488,6 +4488,12 @@ components:
             - type: "null"
           title: oidc_bridge
           description: Configure OIDC bridge support for this route.
+        allowServiceWorkers:
+          type:
+            - boolean
+            - "null"
+          title: allow_service_workers
+          description: Allow the upstream to register service workers.
         createdAt:
           title: created_at
           description: When the route was created.

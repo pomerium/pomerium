@@ -27,6 +27,13 @@ const (
 	httpCluster = "pomerium-control-plane-http"
 )
 
+// reportingResponseHeaders are removed from upstream responses. They configure
+// the browser to send reports about requests to an arbitrary server. A Network
+// Error Logging policy applies to the whole origin, so those reports would
+// include the URLs of Pomerium's own endpoints. They can still be set using
+// set_response_headers, which is applied after they are removed.
+var reportingResponseHeaders = []string{"NEL", "Report-To", "Reporting-Endpoints"}
+
 func (b *Builder) buildPomeriumHTTPRoutes(
 	options *config.Options,
 	host string,
@@ -277,9 +284,10 @@ func (b *Builder) buildRouteForPolicyAndMatch(
 			Operation: "ingress: ${method} ${host}${path}",
 			Propagate: wrapperspb.Bool(false),
 		},
-		Metadata:               &envoy_config_core_v3.Metadata{},
-		RequestHeadersToRemove: getRequestHeadersToRemove(cfg.Options, policy),
-		ResponseHeadersToAdd:   toEnvoyHeaders(cfg.Options.GetSetResponseHeadersForPolicy(policy)),
+		Metadata:                &envoy_config_core_v3.Metadata{},
+		RequestHeadersToRemove:  getRequestHeadersToRemove(cfg.Options, policy),
+		ResponseHeadersToAdd:    toEnvoyHeaders(cfg.Options.GetSetResponseHeadersForPolicy(policy)),
+		ResponseHeadersToRemove: reportingResponseHeaders,
 	}
 	if policy.Redirect != nil {
 		action, err := b.buildPolicyRouteRedirectAction(policy.Redirect)
@@ -300,6 +308,9 @@ func (b *Builder) buildRouteForPolicyAndMatch(
 
 	luaMetadata := map[string]*structpb.Value{
 		"rewrite_response_headers": getRewriteHeadersMetadata(policy.RewriteResponseHeaders),
+	}
+	if policy.AllowServiceWorkers.Or(false) {
+		luaMetadata["allow_service_workers"] = structpb.NewBoolValue(true)
 	}
 
 	// disable authentication entirely when the proxy is fronting authenticate

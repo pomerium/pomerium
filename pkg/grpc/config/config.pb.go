@@ -1888,6 +1888,8 @@ type Route struct {
 	SessionRecording *SessionRecording `protobuf:"bytes,94,opt,name=session_recording,json=sessionRecording,proto3,oneof" json:"session_recording,omitempty"`
 	// Configure OIDC bridge support for this route.
 	OidcBridge *OIDCBridge `protobuf:"bytes,96,opt,name=oidc_bridge,json=oidcBridge,proto3,oneof" json:"oidc_bridge,omitempty"`
+	// Allow the upstream to register service workers.
+	AllowServiceWorkers *bool `protobuf:"varint,97,opt,name=allow_service_workers,json=allowServiceWorkers,proto3,oneof" json:"allow_service_workers,omitempty"`
 	// When the route was created.
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,87,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	// When the route was last modified.
@@ -2513,6 +2515,13 @@ func (x *Route) GetOidcBridge() *OIDCBridge {
 		return x.OidcBridge
 	}
 	return nil
+}
+
+func (x *Route) GetAllowServiceWorkers() bool {
+	if x != nil && x.AllowServiceWorkers != nil {
+		return *x.AllowServiceWorkers
+	}
+	return false
 }
 
 func (x *Route) GetCreatedAt() *timestamppb.Timestamp {
@@ -10594,7 +10603,7 @@ const file_config_proto_rawDesc = "" +
 	"\x0esupported_algs\x18\x03 \x03(\tR\rsupportedAlgs\x12\x1c\n" +
 	"\taudiences\x18\x04 \x03(\tR\taudiences\",\n" +
 	"\x10SessionRecording\x12\x18\n" +
-	"\aenabled\x18\x01 \x01(\bR\aenabled\"\xb50\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\"\x881\n" +
 	"\x05Route\x12\x13\n" +
 	"\x02id\x18\x1c \x01(\tH\x00R\x02id\x88\x01\x01\x12&\n" +
 	"\fnamespace_id\x18P \x01(\tH\x01R\vnamespaceId\x88\x01\x01\x12(\n" +
@@ -10683,14 +10692,15 @@ const file_config_proto_rawDesc = "" +
 	"\x0eallow_upgrades\x18] \x01(\v2!.pomerium.config.Route.StringListH\x1dR\rallowUpgrades\x88\x01\x01\x12S\n" +
 	"\x11session_recording\x18^ \x01(\v2!.pomerium.config.SessionRecordingH\x1eR\x10sessionRecording\x88\x01\x01\x12A\n" +
 	"\voidc_bridge\x18` \x01(\v2\x1b.pomerium.config.OIDCBridgeH\x1fR\n" +
-	"oidcBridge\x88\x01\x01\x12@\n" +
+	"oidcBridge\x88\x01\x01\x127\n" +
+	"\x15allow_service_workers\x18a \x01(\bH R\x13allowServiceWorkers\x88\x01\x01\x12@\n" +
 	"\n" +
 	"created_at\x18W \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\tcreatedAt\x12B\n" +
 	"\vmodified_at\x18X \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\n" +
 	"modifiedAt\x12O\n" +
 	"\x11enforced_policies\x18Z \x03(\v2\x1b.pomerium.config.EntityInfoB\x05\xbaG\x02\x18\x01R\x10enforcedPolicies\x12O\n" +
 	"\x11assigned_policies\x18[ \x03(\v2\x1b.pomerium.config.EntityInfoB\x05\xbaG\x02\x18\x01R\x10assignedPolicies\x121\n" +
-	"\x0enamespace_name\x18\\ \x01(\tB\x05\xbaG\x02\x18\x01H R\rnamespaceName\x88\x01\x01\x1a$\n" +
+	"\x0enamespace_name\x18\\ \x01(\tB\x05\xbaG\x02\x18\x01H!R\rnamespaceName\x88\x01\x01\x1a$\n" +
 	"\n" +
 	"StringList\x12\x16\n" +
 	"\x06values\x18\x01 \x03(\tR\x06values\x1a_\n" +
@@ -10735,7 +10745,8 @@ const file_config_proto_rawDesc = "" +
 	"\x18_healthy_panic_thresholdB\x11\n" +
 	"\x0f_allow_upgradesB\x14\n" +
 	"\x12_session_recordingB\x0e\n" +
-	"\f_oidc_bridgeB\x11\n" +
+	"\f_oidc_bridgeB\x18\n" +
+	"\x16_allow_service_workersB\x11\n" +
 	"\x0f_namespace_nameJ\x04\b\x05\x10\x06J\x04\b6\x107J\x04\b$\x10%\"\xc2\x01\n" +
 	"\x0eUpstreamTunnel\x12>\n" +
 	"\n" +

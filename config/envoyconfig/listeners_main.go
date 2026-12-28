@@ -164,6 +164,7 @@ func (b *Builder) buildMainHTTPConnectionManagerFilter(
 		filters = append(filters, LuaFilter(luascripts.RejectPathSemicolons))
 	}
 	filters = append(filters,
+		LuaFilter(luascripts.ProtectOrigin),
 		LuaFilter(luascripts.RemoveImpersonateHeaders),
 		LuaFilter(luascripts.SetClientCertificateMetadata),
 		ExtAuthzFilter(getGrpcClientTimeout(cfg), token),
