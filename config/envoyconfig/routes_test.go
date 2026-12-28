@@ -2616,8 +2616,9 @@ func Test_buildPolicyRoutesAllowServiceWorkers(t *testing.T) {
 			policy := config.Policy{
 				From: "https://example.com",
 				To:   mustParseWeightedURLs(t, "https://to.example.com"),
+
+				AllowServiceWorkers: tc.value,
 			}
-			policy.AllowServiceWorkers = tc.value
 			routes, err := b.buildRoutesForPoliciesWithHost(config.New(&config.Options{
 				SharedKey: cryptutil.NewBase64Key(),
 				Policies:  []config.Policy{policy},
