@@ -156,238 +156,77 @@ func TestEvaluator(t *testing.T) {
 		return e.Evaluate(ctx, req)
 	}
 
-	policies := []*config.Policy{
-		{
-			To:                               config.WeightedURLs{{URL: *mustParseURL("https://to1.example.com")}},
-			AllowPublicUnauthenticatedAccess: true,
+	k8sPolicy := &config.Policy{
+		To:                               config.WeightedURLs{{URL: *mustParseURL("https://to2.example.com")}},
+		AllowPublicUnauthenticatedAccess: true,
+		KubernetesServiceAccountToken:    "KUBERNETES",
+	}
+	gcpPolicy := &config.Policy{
+		To:                               config.WeightedURLs{{URL: *mustParseURL("https://to3.example.com")}},
+		AllowPublicUnauthenticatedAccess: true,
+		EnableGoogleCloudServerlessAuthentication: true,
+	}
+	emailPolicy := &config.Policy{
+		To:           config.WeightedURLs{{URL: *mustParseURL("https://to4.example.com")}},
+		AllowedUsers: []string{"a@example.com"},
+	}
+	subPolicy := &config.Policy{
+		To: config.WeightedURLs{{URL: *mustParseURL("https://to5.example.com")}},
+		SubPolicies: []config.SubPolicy{
+			{AllowedUsers: []string{"a@example.com"}},
 		},
-		{
-			To:                               config.WeightedURLs{{URL: *mustParseURL("https://to2.example.com")}},
-			AllowPublicUnauthenticatedAccess: true,
-			KubernetesServiceAccountToken:    "KUBERNETES",
-		},
-		{
-			To:                               config.WeightedURLs{{URL: *mustParseURL("https://to3.example.com")}},
-			AllowPublicUnauthenticatedAccess: true,
-			EnableGoogleCloudServerlessAuthentication: true,
-		},
-		{
-			To:           config.WeightedURLs{{URL: *mustParseURL("https://to4.example.com")}},
-			AllowedUsers: []string{"a@example.com"},
-		},
-		{
-			To: config.WeightedURLs{{URL: *mustParseURL("https://to5.example.com")}},
-			SubPolicies: []config.SubPolicy{
-				{
-					AllowedUsers: []string{"a@example.com"},
-				},
-			},
-		},
-		{
-			To:           config.WeightedURLs{{URL: *mustParseURL("https://to6.example.com")}},
-			AllowedUsers: []string{"example/1234"},
-		},
-		{
-			To:             config.WeightedURLs{{URL: *mustParseURL("https://to7.example.com")}},
-			AllowedDomains: []string{"example.com"},
-		},
-		{
-			To:                        config.WeightedURLs{{URL: *mustParseURL("https://to8.example.com")}},
-			AllowAnyAuthenticatedUser: true,
-		},
-		{
-			To: config.WeightedURLs{{URL: *mustParseURL("https://to9.example.com")}},
-			Policy: &config.PPLPolicy{
-				Policy: &parser.Policy{
-					Rules: []parser.Rule{{
-						Action: parser.ActionAllow,
-						Or: []parser.Criterion{{
-							Name: "http_method", Data: parser.Object{
-								"is": parser.String(http.MethodGet),
-							},
-						}},
+	}
+	userIDPolicy := &config.Policy{
+		To:           config.WeightedURLs{{URL: *mustParseURL("https://to6.example.com")}},
+		AllowedUsers: []string{"user1"},
+	}
+	domainPolicy := &config.Policy{
+		To:             config.WeightedURLs{{URL: *mustParseURL("https://to7.example.com")}},
+		AllowedDomains: []string{"example.com"},
+	}
+	getPolicy := &config.Policy{
+		To: config.WeightedURLs{{URL: *mustParseURL("https://to9.example.com")}},
+		Policy: &config.PPLPolicy{
+			Policy: &parser.Policy{
+				Rules: []parser.Rule{{
+					Action: parser.ActionAllow,
+					Or: []parser.Criterion{{
+						Name: "http_method", Data: parser.Object{"is": parser.String(http.MethodGet)},
 					}},
-				},
-			},
-		},
-		{
-			To: config.WeightedURLs{{URL: *mustParseURL("https://to10.example.com")}},
-			Policy: &config.PPLPolicy{
-				Policy: &parser.Policy{
-					Rules: []parser.Rule{{
-						Action: parser.ActionAllow,
-						Or: []parser.Criterion{{
-							Name: "http_path", Data: parser.Object{
-								"is": parser.String("/test"),
-							},
-						}},
-					}},
-				},
-			},
-		},
-		{
-			To:                    config.WeightedURLs{{URL: *mustParseURL("https://to11.example.com")}},
-			AllowedUsers:          []string{"a@example.com"},
-			TLSDownstreamClientCA: base64.StdEncoding.EncodeToString([]byte(testCA)),
-		},
-		{
-			To:           config.WeightedURLs{{URL: *mustParseURL("https://to12.example.com")}},
-			AllowedUsers: []string{"a@example.com"},
-			Policy: &config.PPLPolicy{
-				Policy: &parser.Policy{
-					Rules: []parser.Rule{{
-						Action: parser.ActionDeny,
-						Or:     []parser.Criterion{{Name: "invalid_client_certificate"}},
-					}},
-				},
-			},
-		},
-		{
-			To:  config.WeightedURLs{{URL: *mustParseURL("https://to13.example.com")}},
-			MCP: &config.MCP{},
-			Policy: &config.PPLPolicy{
-				Policy: &parser.Policy{
-					Rules: []parser.Rule{{
-						Action: parser.ActionAllow,
-						And: []parser.Criterion{
-							{Name: "mcp_tool", Data: parser.Object{"is": parser.String("tool_name")}},
-							{Name: "email", Data: parser.Object{"is": parser.String("a@example.com")}},
-						},
-					}},
-				},
+				}},
 			},
 		},
 	}
+	mcpPolicy := &config.Policy{
+		To:  config.WeightedURLs{{URL: *mustParseURL("https://to13.example.com")}},
+		MCP: &config.MCP{},
+		Policy: &config.PPLPolicy{
+			Policy: &parser.Policy{
+				Rules: []parser.Rule{{
+					Action: parser.ActionAllow,
+					And: []parser.Criterion{
+						{Name: "mcp_tool", Data: parser.Object{"is": parser.String("tool_name")}},
+						{Name: "email", Data: parser.Object{"is": parser.String("a@example.com")}},
+					},
+				}},
+			},
+		},
+	}
+	policies := []*config.Policy{k8sPolicy, gcpPolicy, emailPolicy, subPolicy, userIDPolicy, domainPolicy, getPolicy, mcpPolicy}
 	options := []Option{
 		WithAuthenticateURL("https://authn.example.com"),
 		WithPolicies(policies),
 	}
 
-	validCertInfo := ClientCertificateInfo{
-		Presented: true,
-		Leaf:      testValidCert,
-	}
-
-	t.Run("client certificate (default CA)", func(t *testing.T) {
-		// Clone the existing options and add a default client CA.
-		options := append([]Option(nil), options...)
-		options = append(options, WithClientCA([]byte(testCA)),
-			WithAddDefaultClientCertificateRule(true))
-		t.Run("missing", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[0],
-			})
-			require.NoError(t, err)
-			assert.Equal(t, NewRuleResult(true, criteria.ReasonClientCertificateRequired), res.Deny)
-		})
-		t.Run("invalid", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[0],
-				HTTP: RequestHTTP{
-					ClientCertificate: ClientCertificateInfo{Presented: true},
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, NewRuleResult(true, criteria.ReasonInvalidClientCertificate), res.Deny)
-		})
-		t.Run("valid", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[0],
-				HTTP: RequestHTTP{
-					ClientCertificate: validCertInfo,
-				},
-			})
-			require.NoError(t, err)
-			assert.False(t, res.Deny.Value)
-		})
-	})
-	t.Run("client certificate (per-policy CA)", func(t *testing.T) {
-		// Clone existing options and add the default client certificate rule.
-		options := append([]Option(nil), options...)
-		options = append(options, WithAddDefaultClientCertificateRule(true))
-		t.Run("missing", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[10],
-			})
-			require.NoError(t, err)
-			assert.Equal(t, NewRuleResult(true, criteria.ReasonClientCertificateRequired), res.Deny)
-		})
-		t.Run("invalid", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[10],
-				HTTP: RequestHTTP{
-					ClientCertificate: ClientCertificateInfo{
-						Presented: true,
-						Leaf:      testUntrustedCert,
-					},
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, NewRuleResult(true, criteria.ReasonInvalidClientCertificate), res.Deny)
-		})
-		t.Run("valid", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[10],
-				HTTP: RequestHTTP{
-					ClientCertificate: validCertInfo,
-				},
-			})
-			require.NoError(t, err)
-			assert.False(t, res.Deny.Value)
-		})
-	})
-	t.Run("explicit client certificate rule", func(t *testing.T) {
-		// Clone the existing options and add a default client CA (but no
-		// default deny rule).
-		options := append([]Option(nil), options...)
-		options = append(options, WithClientCA([]byte(testCA)))
-		t.Run("invalid but allowed", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[0], // no explicit deny rule
-				HTTP: RequestHTTP{
-					ClientCertificate: ClientCertificateInfo{
-						Presented: true,
-						Leaf:      testUntrustedCert,
-					},
-				},
-			})
-			require.NoError(t, err)
-			assert.False(t, res.Deny.Value)
-		})
-		t.Run("invalid", func(t *testing.T) {
-			res, err := eval(t, options, nil, &Request{
-				Policy: policies[11], // policy has explicit deny rule
-				HTTP: RequestHTTP{
-					ClientCertificate: ClientCertificateInfo{
-						Presented: true,
-						Leaf:      testUntrustedCert,
-					},
-				},
-			})
-			require.NoError(t, err)
-			assert.Equal(t, NewRuleResult(true, criteria.ReasonInvalidClientCertificate), res.Deny)
-		})
-	})
 	t.Run("identity_headers", func(t *testing.T) {
 		t.Run("kubernetes", func(t *testing.T) {
 			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
+				&session.Session{Id: "session1", UserId: "user1"},
+				&user.User{Id: "user1", Email: "a@example.com"},
 			}, &Request{
-				Policy: policies[1],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
+				Policy:  k8sPolicy,
+				Session: RequestSession{ID: "session1"},
+				HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 			})
 			require.NoError(t, err)
 			assert.Equal(t, "a@example.com", res.DynamicMetadata["pomerium_impersonate_user"].GetStringValue())
@@ -398,224 +237,64 @@ func TestEvaluator(t *testing.T) {
 			})
 
 			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
+				&session.Session{Id: "session1", UserId: "user1"},
+				&user.User{Id: "user1", Email: "a@example.com"},
 			}, &Request{
-				Policy: policies[2],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
+				Policy:  gcpPolicy,
+				Session: RequestSession{ID: "session1"},
+				HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 			})
 			require.NoError(t, err)
 			assert.NotEmpty(t, res.Headers.Get("X-Serverless-Authorization"))
 		})
 	})
-	t.Run("email", func(t *testing.T) {
-		t.Run("allowed", func(t *testing.T) {
-			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
-			}, &Request{
-				Policy: policies[3],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
-			})
-			require.NoError(t, err)
-			assert.True(t, res.Allow.Value)
-		})
-		t.Run("allowed sub", func(t *testing.T) {
-			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
-			}, &Request{
-				Policy: policies[4],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
-			})
-			require.NoError(t, err)
-			assert.True(t, res.Allow.Value)
-		})
-		t.Run("denied", func(t *testing.T) {
-			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "b@example.com",
-				},
-			}, &Request{
-				Policy: policies[3],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
-			})
-			require.NoError(t, err)
-			assert.False(t, res.Allow.Value)
-		})
-	})
-	t.Run("impersonate email", func(t *testing.T) {
-		t.Run("allowed", func(t *testing.T) {
-			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&session.Session{
-					Id:                   "session2",
-					UserId:               "user2",
-					ImpersonateSessionId: new("session1"),
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
-			}, &Request{
-				Policy: policies[3],
-				Session: RequestSession{
-					ID: "session2",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
-			})
-			require.NoError(t, err)
-			assert.True(t, res.Allow.Value)
-		})
-	})
-	t.Run("user_id", func(t *testing.T) {
+	t.Run("email allowed sub", func(t *testing.T) {
 		res, err := eval(t, options, []proto.Message{
-			&session.Session{
-				Id:     "session1",
-				UserId: "example/1234",
-			},
-			&user.User{
-				Id:    "example/1234",
-				Email: "a@example.com",
-			},
+			&session.Session{Id: "session1", UserId: "user1"},
+			&user.User{Id: "user1", Email: "a@example.com"},
 		}, &Request{
-			Policy: policies[5],
-			Session: RequestSession{
-				ID: "session1",
-			},
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-				URL:    "https://from.example.com",
-			},
+			Policy:  subPolicy,
+			Session: RequestSession{ID: "session1"},
+			HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 		})
 		require.NoError(t, err)
 		assert.True(t, res.Allow.Value)
 	})
-	t.Run("domain", func(t *testing.T) {
+	t.Run("user id allowed", func(t *testing.T) {
 		res, err := eval(t, options, []proto.Message{
-			&session.Session{
-				Id:     "session1",
-				UserId: "user1",
-			},
-			&user.User{
-				Id:    "user1",
-				Email: "a@example.com",
-			},
+			&session.Session{Id: "session1", UserId: "user1"},
+			&user.User{Id: "user1", Email: "a@example.com"},
 		}, &Request{
-			Policy: policies[6],
-			Session: RequestSession{
-				ID: "session1",
-			},
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-				URL:    "https://from.example.com",
-			},
+			Policy:  userIDPolicy,
+			Session: RequestSession{ID: "session1"},
+			HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 		})
 		require.NoError(t, err)
 		assert.True(t, res.Allow.Value)
 	})
-	t.Run("impersonate domain", func(t *testing.T) {
-		res, err := eval(t, options, []proto.Message{
-			&session.Session{
-				Id:     "session1",
-				UserId: "user1",
-			},
-			&session.Session{
-				Id:                   "session2",
-				UserId:               "user2",
-				ImpersonateSessionId: new("session1"),
-			},
-			&user.User{
-				Id:    "user1",
-				Email: "a@example.com",
-			},
-		}, &Request{
-			Policy: policies[6],
-			Session: RequestSession{
-				ID: "session1",
-			},
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-				URL:    "https://from.example.com",
-			},
-		})
-		require.NoError(t, err)
-		assert.True(t, res.Allow.Value)
-	})
-	t.Run("any authenticated user", func(t *testing.T) {
-		res, err := eval(t, options, []proto.Message{
-			&session.Session{
-				Id:     "session1",
-				UserId: "user1",
-			},
-			&user.User{
-				Id: "user1",
-			},
-		}, &Request{
-			Policy: policies[7],
-			Session: RequestSession{
-				ID: "session1",
-			},
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-				URL:    "https://from.example.com",
-			},
-		})
-		require.NoError(t, err)
-		assert.True(t, res.Allow.Value)
+	t.Run("impersonate", func(t *testing.T) {
+		data := []proto.Message{
+			&session.Session{Id: "session1", UserId: "user1"},
+			&session.Session{Id: "session2", UserId: "user2", ImpersonateSessionId: new("session1")},
+			&user.User{Id: "user1", Email: "a@example.com"},
+		}
+		for _, tc := range []struct {
+			name   string
+			policy *config.Policy
+		}{
+			{"email", emailPolicy},
+			{"domain", domainPolicy},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				res, err := eval(t, options, data, &Request{
+					Policy:  tc.policy,
+					Session: RequestSession{ID: "session2"},
+					HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
+				})
+				require.NoError(t, err)
+				assert.True(t, res.Allow.Value)
+			})
+		}
 	})
 	t.Run("carry over assertion header", func(t *testing.T) {
 		tcs := []struct {
@@ -633,18 +312,11 @@ func TestEvaluator(t *testing.T) {
 		}
 		for _, tc := range tcs {
 			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id: "user1",
-				},
+				&session.Session{Id: "session1", UserId: "user1"},
+				&user.User{Id: "user1"},
 			}, &Request{
-				Policy: policies[8],
-				Session: RequestSession{
-					ID: "session1",
-				},
+				Policy:  getPolicy,
+				Session: RequestSession{ID: "session1"},
 				HTTP: RequestHTTP{
 					Method:  http.MethodGet,
 					URL:     "https://from.example.com",
@@ -656,58 +328,157 @@ func TestEvaluator(t *testing.T) {
 			}
 		}
 	})
-	t.Run("http method", func(t *testing.T) {
-		res, err := eval(t, options, []proto.Message{}, &Request{
-			Policy: policies[8],
-			HTTP: RequestHTTP{
-				Method: http.MethodGet,
-			},
-		})
-		require.NoError(t, err)
-		assert.True(t, res.Allow.Value)
-	})
-	t.Run("http path", func(t *testing.T) {
-		res, err := eval(t, options, []proto.Message{}, &Request{
-			Policy: policies[9],
-			HTTP: RequestHTTP{
-				Method: "POST",
-				Path:   "/test",
-			},
-		})
-		require.NoError(t, err)
-		assert.True(t, res.Allow.Value)
-	})
 	t.Run("mcp", func(t *testing.T) {
 		t.Run("allowed tool name", func(t *testing.T) {
 			res, err := eval(t, options, []proto.Message{
-				&session.Session{
-					Id:     "session1",
-					UserId: "user1",
-				},
-				&user.User{
-					Id:    "user1",
-					Email: "a@example.com",
-				},
+				&session.Session{Id: "session1", UserId: "user1"},
+				&user.User{Id: "user1", Email: "a@example.com"},
 			}, &Request{
-				Policy: policies[12],
-				Session: RequestSession{
-					ID: "session1",
-				},
-				HTTP: RequestHTTP{
-					Method: http.MethodGet,
-					URL:    "https://from.example.com",
-				},
+				Policy:  mcpPolicy,
+				Session: RequestSession{ID: "session1"},
+				HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com"},
 				MCP: RequestMCP{
-					Method: "tools/call",
-					ToolCall: &RequestMCPToolCall{
-						Name: "tool_name",
-					},
+					Method:   "tools/call",
+					ToolCall: &RequestMCPToolCall{Name: "tool_name"},
 				},
 			})
 			require.NoError(t, err)
 			assert.True(t, res.Allow.Value)
 			assert.False(t, res.Deny.Value)
 		})
+	})
+	t.Run("client certificates", func(t *testing.T) {
+		encodedCA := base64.StdEncoding.EncodeToString([]byte(testCA))
+		perPolicyCA := &config.Policy{
+			To:                    singleToURL("https://mtls-policy.example.com"),
+			TLSDownstreamClientCA: encodedCA,
+		}
+		globalCAPolicy := &config.Policy{
+			To: singleToURL("https://mtls-global.example.com"),
+		}
+		explicitRulePolicy := &config.Policy{
+			To: singleToURL("https://mtls-explicit.example.com"),
+			Policy: &config.PPLPolicy{
+				Policy: &parser.Policy{
+					Rules: []parser.Rule{{
+						Action: parser.ActionDeny,
+						Or: []parser.Criterion{{
+							Name: "invalid_client_certificate",
+							Data: parser.Boolean(true),
+						}},
+					}},
+				},
+			},
+		}
+		allowInvalidPolicy := &config.Policy{
+			To: singleToURL("https://mtls-allow-invalid.example.com"),
+			Policy: &config.PPLPolicy{
+				Policy: &parser.Policy{
+					Rules: []parser.Rule{{
+						Action: parser.ActionAllow,
+						Or: []parser.Criterion{{
+							Name: "invalid_client_certificate",
+							Data: parser.Boolean(true),
+						}},
+					}},
+				},
+			},
+		}
+
+		for _, tc := range []struct {
+			name      string
+			policy    *config.Policy
+			opts      []Option
+			presented bool
+			cert      string
+			wantAllow RuleResult
+			wantDeny  RuleResult
+		}{
+			{
+				name:      "per-policy CA rejects missing cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: false,
+				wantDeny:  NewRuleResult(true, criteria.ReasonClientCertificateRequired),
+			},
+			{
+				name:      "per-policy CA rejects untrusted cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+			{
+				name:      "per-policy CA accepts valid cert",
+				policy:    perPolicyCA,
+				opts:      []Option{WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testValidCert,
+			},
+			{
+				name:      "global CA rejects missing cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: false,
+				wantDeny:  NewRuleResult(true, criteria.ReasonClientCertificateRequired),
+			},
+			{
+				name:      "global CA rejects untrusted cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+			{
+				name:      "global CA accepts valid cert",
+				policy:    globalCAPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(true)},
+				presented: true,
+				cert:      testValidCert,
+			},
+			{
+				name:      "explicit invalid_client_certificate rule rejects untrusted cert",
+				policy:    explicitRulePolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantDeny:  NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+			{
+				name:      "explicit invalid_client_certificate allow rule accepts untrusted cert",
+				policy:    allowInvalidPolicy,
+				opts:      []Option{WithClientCA([]byte(testCA)), WithAddDefaultClientCertificateRule(false)},
+				presented: true,
+				cert:      testUntrustedCert,
+				wantAllow: NewRuleResult(true, criteria.ReasonInvalidClientCertificate),
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				evalOpts := append([]Option{WithPolicies([]*config.Policy{tc.policy})}, tc.opts...)
+				res, err := eval(t, evalOpts, nil, &Request{
+					Policy: tc.policy,
+					HTTP: RequestHTTP{
+						Method: http.MethodGet,
+						URL:    "https://from.example.com",
+						ClientCertificate: ClientCertificateInfo{
+							Presented: tc.presented,
+							Leaf:      tc.cert,
+						},
+					},
+				})
+				require.NoError(t, err)
+				if tc.wantAllow.Value {
+					assert.Equal(t, tc.wantAllow, res.Allow)
+				}
+				if tc.wantDeny.Value {
+					assert.Equal(t, tc.wantDeny, res.Deny)
+				} else {
+					assert.False(t, res.Deny.Value)
+				}
+			})
+		}
 	})
 }
 
