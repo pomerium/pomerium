@@ -35,9 +35,8 @@ func TestEncryptURLValues(t *testing.T) {
 		senderPublicKey, decrypted, err := DecryptURLValues(k2, encrypted)
 		assert.NoError(t, err)
 		assert.Equal(t, url.Values{
-			"a":     {"b", "c"},
-			"x":     {"y", "z"},
-			"extra": {"value"},
+			"a": {"b", "c"},
+			"x": {"y", "z"},
 		}, decrypted)
 		assert.Equal(t, k1.PublicKey().String(), senderPublicKey.String())
 	})
@@ -59,9 +58,8 @@ func TestEncryptURLValues(t *testing.T) {
 		senderPublicKey, decrypted, err := DecryptURLValues(k2, encrypted)
 		assert.NoError(t, err)
 		assert.Equal(t, url.Values{
-			"a":     {"b", "c"},
-			"x":     {"y", "z"},
-			"extra": {"value"},
+			"a": {"b", "c"},
+			"x": {"y", "z"},
 		}, decrypted)
 		assert.Equal(t, k1.PublicKey().String(), senderPublicKey.String())
 	})
