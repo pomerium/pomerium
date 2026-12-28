@@ -2,6 +2,7 @@ package manager
 
 import (
 	"context"
+	"math/rand/v2"
 	"sync/atomic"
 	"time"
 
@@ -51,7 +52,9 @@ func (uuis *updateUserInfoScheduler) Stop() {
 }
 
 func (uuis *updateUserInfoScheduler) run(ctx context.Context) {
-	ticker := time.NewTicker(uuis.updateUserInfoInterval)
+	// All existing users are loaded at once when the identity manager starts, so the first update
+	// happens at a random point of the interval to avoid calling the IdP for every user together.
+	ticker := time.NewTicker(1 + rand.N(uuis.updateUserInfoInterval)) //nolint:gosec
 	defer ticker.Stop()
 
 	for {
@@ -61,6 +64,7 @@ func (uuis *updateUserInfoScheduler) run(ctx context.Context) {
 		case <-uuis.reset:
 			ticker.Reset(uuis.updateUserInfoInterval)
 		case <-ticker.C:
+			ticker.Reset(uuis.updateUserInfoInterval)
 			uuis.updateUserInfo(uuis.baseCtx, uuis.userID)
 		}
 	}

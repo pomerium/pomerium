@@ -3,6 +3,7 @@ package manager
 import (
 	"context"
 	"fmt"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -258,6 +259,7 @@ func TestUpdateUserInfoScheduler(t *testing.T) {
 
 	synctest.Test(t, func(t *testing.T) {
 		var calls []time.Time
+		start := time.Now()
 
 		uuis := newUpdateUserInfoScheduler(
 			t.Context(),
@@ -280,7 +282,7 @@ func TestUpdateUserInfoScheduler(t *testing.T) {
 		synctest.Wait()
 		require.Len(t, calls, 2, "should trigger just once after multiple resets")
 
-		assert.Equal(t, defaultUpdateUserInfoInterval, calls[1].Sub(calls[0]))
+		assert.Equal(t, 2*defaultUpdateUserInfoInterval, calls[1].Sub(start), "should reset the interval")
 
 		uuis.Reset()
 		uuis.Stop()
@@ -288,6 +290,41 @@ func TestUpdateUserInfoScheduler(t *testing.T) {
 		synctest.Wait()
 
 		assert.Len(t, calls, 2, "should not trigger again after stopping")
+	})
+}
+
+func TestUpdateUserInfoSchedulerSpread(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		const users = 6000 // 10 per second when spread evenly over 10 minutes
+		start := time.Now()
+
+		var mu sync.Mutex
+		perSecond := map[int]int{}
+		for range users {
+			uuis := newUpdateUserInfoScheduler(
+				t.Context(),
+				defaultUpdateUserInfoInterval,
+				func(_ context.Context, _ string) {
+					mu.Lock()
+					perSecond[int(time.Since(start)/time.Second)]++
+					mu.Unlock()
+				},
+				"U")
+			defer uuis.Stop()
+		}
+
+		time.Sleep(3 * defaultUpdateUserInfoInterval)
+		synctest.Wait()
+
+		total, peak := 0, 0
+		for _, n := range perSecond {
+			total += n
+			peak = max(peak, n)
+		}
+		assert.Equal(t, 3*users, total, "each user should be updated once per interval")
+		assert.Less(t, peak, 50, "users loaded together should not be updated together")
 	})
 }
 

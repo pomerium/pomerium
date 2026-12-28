@@ -72,14 +72,8 @@ func TestManager_LongLivedTokenUserInfoInterval(t *testing.T) {
 		_, db, stop := seedManager(t, u, s, auth, WithNow(time.Now))
 		defer stop()
 
-		// Just before main's 10-minute UserInfo interval: neither UserInfo nor token refresh ran.
-		time.Sleep(defaultUpdateUserInfoInterval - time.Nanosecond)
-		synctest.Wait()
-		assert.Equal(t, int32(0), auth.userInfoCalls.Load())
-		assert.Equal(t, int32(0), auth.refreshCalls.Load())
-
-		// At exactly 10 minutes: UserInfo runs independently of the 2-hour token renewal.
-		time.Sleep(time.Nanosecond)
+		// Within the first 10 minutes: UserInfo runs once, independently of the 2-hour token renewal.
+		time.Sleep(defaultUpdateUserInfoInterval)
 		synctest.Wait()
 		assert.Equal(t, int32(1), auth.userInfoCalls.Load())
 		assert.Equal(t, int32(0), auth.refreshCalls.Load(), "token must not renew yet")
