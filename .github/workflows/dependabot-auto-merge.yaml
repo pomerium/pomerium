@@ -7,6 +7,7 @@ jobs:
   auto-merge:
     if: >-
       github.event.pull_request.user.login == 'dependabot[bot]' &&
+      startsWith(github.head_ref, 'dependabot/npm_and_yarn/ui/') &&
       (github.actor == 'dependabot[bot]' || github.event.action == 'synchronize')
     concurrency:
       group: dependabot-auto-merge-${{ github.event.pull_request.number }}
@@ -29,7 +30,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
 
-      - name: Approve and enable auto-merge, or disarm and dismiss bot approval
+      - name: Approve and enable auto-merge, or dismiss bot approval and disarm
         env:
           DEPS_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -37,20 +38,18 @@ jobs:
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          if jq -e 'all(.[];
-            .directory == "/ui" and
-            (.updateType | IN("version-update:semver-patch", "version-update:semver-minor"))
-          )' <<<"$DEPS_JSON" >/dev/null; then
+          if jq -e 'length > 0 and all(.[]; .updateType | IN("version-update:semver-patch", "version-update:semver-minor"))' <<<"$DEPS_JSON" >/dev/null; then
             # Arm auto-merge with head SHA check before approving so a stale re-run aborts first.
             gh pr merge --auto --squash --match-head-commit "$HEAD_SHA" "$PR_URL"
             gh pr review --approve "$PR_URL"
           else
-            if [[ "$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')" == "true" ]]; then
-              gh pr merge --disable-auto "$PR_URL"
-            fi
             ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews" --jq '.[] | select(.user.login == "pomerium-ci-bot[bot]" and .state == "APPROVED") | .id')
             for id in $ids; do
               gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/reviews/$id/dismissals" \
                 -f message="Dismissed automated approval."
             done
+            armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+            if [[ "$armed" == "true" ]]; then
+              gh pr merge --disable-auto "$PR_URL"
+            fi
           fi
