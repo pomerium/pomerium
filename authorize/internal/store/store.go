@@ -37,6 +37,7 @@ type Store struct {
 	jwtGroupsFilter                                   atomic.Pointer[config.JWTGroupsFilter]
 	defaultJWTIssuerFormat                            atomic.Pointer[nullable.Value[configpb.IssuerFormat]]
 	signingKey                                        atomic.Pointer[jose.JSONWebKey]
+	jwtAssertionKeys                                  atomic.Pointer[jose.JSONWebKeySet]
 	mcpAccessTokenProvider                            atomic.Pointer[MCPAccessTokenProvider]
 }
 
@@ -87,6 +88,15 @@ func (s *Store) GetSigningKey() *jose.JSONWebKey {
 	return s.signingKey.Load()
 }
 
+// GetJWTAssertionKeys returns the public keys JWT assertions issued by
+// Pomerium are signed with.
+func (s *Store) GetJWTAssertionKeys() jose.JSONWebKeySet {
+	if keys := s.jwtAssertionKeys.Load(); keys != nil {
+		return *keys
+	}
+	return jose.JSONWebKeySet{}
+}
+
 func (s *Store) GetMCPAccessTokenProvider() MCPAccessTokenProvider {
 	p := s.mcpAccessTokenProvider.Load()
 	if p == nil {
@@ -130,6 +140,12 @@ func (s *Store) UpdateRoutePolicies(routePolicies []*config.Policy) {
 func (s *Store) UpdateSigningKey(signingKey *jose.JSONWebKey) {
 	s.write("/signing_key", signingKey)
 	s.signingKey.Store(signingKey)
+}
+
+// UpdateJWTAssertionKeys updates the public keys JWT assertions issued by
+// Pomerium are signed with.
+func (s *Store) UpdateJWTAssertionKeys(keys jose.JSONWebKeySet) {
+	s.jwtAssertionKeys.Store(&keys)
 }
 
 func (s *Store) UpdateMCPAccessTokenProvider(mcpAccessTokenProvider MCPAccessTokenProvider) {

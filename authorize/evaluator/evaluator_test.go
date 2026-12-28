@@ -6,7 +6,9 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -296,37 +298,35 @@ func TestEvaluator(t *testing.T) {
 			})
 		}
 	})
-	t.Run("carry over assertion header", func(t *testing.T) {
-		tcs := []struct {
-			src             map[string]string
-			jwtAssertionFor string
-		}{
-			{map[string]string{}, ""},
-			{map[string]string{
-				httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion): "identity-a",
-			}, "identity-a"},
-			{map[string]string{
-				httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertionFor): "identity-a",
-				httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion):    "identity-b",
-			}, "identity-a"},
-		}
-		for _, tc := range tcs {
-			res, err := eval(t, options, []proto.Message{
-				&session.Session{Id: "session1", UserId: "user1"},
-				&user.User{Id: "user1"},
-			}, &Request{
+	t.Run("carry over assertion header issued by pomerium", func(t *testing.T) {
+		options := append([]Option(nil), options...)
+		options = append(options, WithSigningKey(encodedSigningKey))
+
+		req := func(headers map[string]string) *Request {
+			return &Request{
 				Policy:  getPolicy,
 				Session: RequestSession{ID: "session1"},
 				HTTP: RequestHTTP{
 					Method:  http.MethodGet,
 					URL:     "https://from.example.com",
-					Headers: tc.src,
+					Headers: headers,
 				},
-			})
-			if assert.NoError(t, err) {
-				assert.Equal(t, tc.jwtAssertionFor, res.Headers.Get(httputil.HeaderPomeriumJWTAssertionFor))
 			}
 		}
+		data := []proto.Message{
+			&session.Session{Id: "session1", UserId: "user1"},
+			&user.User{Id: "user1"},
+		}
+		res, err := eval(t, options, data, req(nil))
+		require.NoError(t, err)
+		issued := res.Headers.Get(httputil.HeaderPomeriumJWTAssertion)
+		require.NotEmpty(t, issued)
+
+		res, err = eval(t, options, data, req(map[string]string{
+			httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion): issued,
+		}))
+		require.NoError(t, err)
+		assert.Equal(t, issued, res.Headers.Get(httputil.HeaderPomeriumJWTAssertionFor))
 	})
 	t.Run("mcp", func(t *testing.T) {
 		t.Run("allowed tool name", func(t *testing.T) {
@@ -688,4 +688,43 @@ func mustParseURL(str string) *url.URL {
 		panic(err)
 	}
 	return u
+}
+
+func TestGetJWTAssertionKeys(t *testing.T) {
+	t.Parallel()
+
+	// A JWT signed with any key of a signing key bundle (e.g. during key
+	// rotation) is accepted, as it is by verifiers using the JWKS endpoint.
+	var bundle []byte
+	var jwks []*jose.JSONWebKey
+	for range 2 {
+		k, err := cryptutil.NewSigningKey()
+		require.NoError(t, err)
+		encoded, err := cryptutil.EncodePrivateKey(k)
+		require.NoError(t, err)
+		jwk, err := cryptutil.PrivateJWKFromBytes(encoded)
+		require.NoError(t, err)
+		bundle = append(bundle, encoded...)
+		jwks = append(jwks, jwk)
+	}
+
+	keys := getJWTAssertionKeys(t.Context(), getConfig(WithSigningKey(bundle)))
+	require.Len(t, keys.Keys, 2)
+
+	now := time.Now()
+	for _, jwk := range jwks {
+		rawJWT := signTestJWT(t, jwk, "user1", now.Add(time.Minute))
+		assert.NoError(t, verifyJWTAssertion(rawJWT, keys, now))
+	}
+
+	// Without a signing key nothing verifies.
+	keys = getJWTAssertionKeys(t.Context(), getConfig())
+	assert.Empty(t, keys.Keys)
+	assert.Error(t, verifyJWTAssertion(signTestJWT(t, jwks[0], "user1", now.Add(time.Minute)), keys, now))
+
+	// With an invalid signing key nothing verifies.
+	invalid := append(append([]byte(nil), bundle...), "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n"...)
+	keys = getJWTAssertionKeys(t.Context(), getConfig(WithSigningKey(invalid)))
+	assert.Empty(t, keys.Keys)
+	assert.Error(t, verifyJWTAssertion(signTestJWT(t, jwks[0], "user1", now.Add(time.Minute)), keys, now))
 }

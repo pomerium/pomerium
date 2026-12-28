@@ -25,6 +25,7 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
@@ -936,6 +937,135 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 	}
 }
 
+func TestHeadersEvaluator_JWTAssertionFor(t *testing.T) {
+	t.Parallel()
+
+	privateJWK, publicJWK := newJWK(t)
+	otherJWK, _ := newJWK(t)
+
+	now := time.Unix(1686870680, 0)
+	identityA := signTestJWT(t, privateJWK, "identity-a", now.Add(5*time.Minute))
+	identityB := signTestJWT(t, privateJWK, "identity-b", now.Add(5*time.Minute))
+	expired := signTestJWT(t, privateJWK, "identity-a", now.Add(-5*time.Minute))
+	otherIssuer := signTestJWT(t, otherJWK, "identity-a", now.Add(5*time.Minute))
+
+	jwtForKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertionFor)
+	jwtKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion)
+
+	tcs := []struct {
+		name            string
+		policy          config.Policy
+		src             map[string]string
+		jwtAssertionFor string
+		removed         bool
+	}{
+		{
+			name: "none",
+			src:  map[string]string{},
+		},
+		{
+			name: "assertion",
+			src: map[string]string{
+				jwtKey: identityA,
+			},
+			jwtAssertionFor: identityA,
+		},
+		{
+			name: "assertion for",
+			src: map[string]string{
+				jwtForKey: identityA,
+				jwtKey:    identityB,
+			},
+			jwtAssertionFor: identityA,
+		},
+		{
+			name: "spoofed assertion for",
+			src: map[string]string{
+				jwtForKey: "admin@example.com",
+			},
+			removed: true,
+		},
+		{
+			name: "spoofed assertion",
+			src: map[string]string{
+				jwtKey: "admin@example.com",
+			},
+		},
+		{
+			name: "spoofed assertion for, valid assertion",
+			src: map[string]string{
+				jwtForKey: "admin@example.com",
+				jwtKey:    identityB,
+			},
+			removed: true,
+		},
+		{
+			name: "expired assertion for",
+			src: map[string]string{
+				jwtForKey: expired,
+			},
+			removed: true,
+		},
+		{
+			name: "expired assertion",
+			src: map[string]string{
+				jwtKey: expired,
+			},
+		},
+		{
+			name: "assertion for from other key",
+			src: map[string]string{
+				jwtForKey: otherIssuer,
+			},
+			removed: true,
+		},
+		{
+			name: "assertion from other key",
+			src: map[string]string{
+				jwtKey: otherIssuer,
+			},
+		},
+		{
+			name: "set_request_headers wins",
+			policy: config.Policy{
+				SetRequestHeaders: map[string]string{
+					jwtForKey: "route-value",
+				},
+			},
+			src: map[string]string{
+				jwtForKey: identityA,
+			},
+			jwtAssertionFor: "route-value",
+		},
+	}
+	for _, tc := range tcs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := store.New()
+			s.UpdateSigningKey(privateJWK)
+			s.UpdateJWTAssertionKeys(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{*publicJWK}})
+
+			res, err := NewHeadersEvaluator(s).Evaluate(t.Context(), &Request{
+				Policy: &tc.policy,
+				HTTP: RequestHTTP{
+					Method:  http.MethodGet,
+					URL:     "https://from.example.com",
+					Headers: tc.src,
+				},
+			}, rego.EvalTime(now))
+			require.NoError(t, err)
+			var want []string
+			if tc.jwtAssertionFor != "" {
+				want = []string{tc.jwtAssertionFor}
+			}
+			assert.Equal(t, want, res.Headers.Values(jwtForKey))
+			assert.Equal(t, tc.removed, slices.Contains(res.HeadersToRemove, jwtForKey),
+				"caller's %s header removed", jwtForKey)
+		})
+	}
+}
+
 func TestHeadersEvaluator_JWTGroupsFilter(t *testing.T) {
 	t.Parallel()
 
@@ -1118,4 +1248,20 @@ func (m *mockMCPAccessTokenProvider) GetCrossHostAccessToken(_ string, _ time.Ti
 		return "", m.sessionTokenError
 	}
 	return m.sessionToken, nil
+}
+
+func signTestJWT(t *testing.T, key *jose.JSONWebKey, sub string, exp time.Time) string {
+	t.Helper()
+	signer, err := jose.NewSigner(jose.SigningKey{
+		Algorithm: jose.SignatureAlgorithm(key.Algorithm),
+		Key:       key.Key,
+	}, new(jose.SignerOptions).WithType("JWT").WithHeader("kid", key.KeyID))
+	require.NoError(t, err)
+	rawJWT, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Subject:  sub,
+		IssuedAt: jwt.NewNumericDate(exp.Add(-5 * time.Minute)),
+		Expiry:   jwt.NewNumericDate(exp),
+	}).Serialize()
+	require.NoError(t, err)
+	return rawJWT
 }
