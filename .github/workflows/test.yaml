@@ -19,6 +19,9 @@ jobs:
         deployment: [multi, single]
         authenticate-flow: [stateful, stateless]
     runs-on: ${{ matrix.platform }}
+    env:
+      # port 443 is intermittently already in use on the runners
+      POMERIUM_HTTPS_PORT: "8443"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
 

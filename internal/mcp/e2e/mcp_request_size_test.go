@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -63,7 +64,11 @@ func testMCPOversizedToolCallFailsClosed(t *testing.T, proto upstreams.Protocol)
 	assert.Equal(t, http.StatusOK, status, "permitted tool call at max_request_bytes should be accepted")
 	atUpstream, reached := srv.recorder.get("at-limit")
 	assert.True(t, reached, "permitted tool call at max_request_bytes should reach the upstream")
-	assert.Equal(t, atClient, atUpstream, "permitted tool call should pass through intact")
+	// the response size is recorded after the response is sent
+	assert.Eventually(t, func() bool {
+		atUpstream, _ = srv.recorder.get("at-limit")
+		return atUpstream == atClient
+	}, 5*time.Second, 10*time.Millisecond, "permitted tool call should pass through intact")
 
 	// A well-formed tools/call padded one byte past the limit.
 	status, atClient = postToolCall("oversized", maxRequestBytes+1, "hello", nil)
