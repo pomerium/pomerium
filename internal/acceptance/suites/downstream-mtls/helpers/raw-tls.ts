@@ -2,8 +2,7 @@
 //
 // Under `enforcement: reject_connection` Pomerium requires a trusted client
 // certificate during the TLS handshake itself. With TLS 1.3 the client sees
-// the server's rejection only on the first read/write after the handshake, so
-// the probe always attempts a minimal HTTP exchange and classifies the result.
+// the server's rejection only after its own side of the handshake completes.
 
 import * as fs from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -19,6 +18,12 @@ export interface RawTLSOptions {
   certPath?: string;
   keyPath?: string;
   timeoutMs?: number;
+  /**
+   * Send GET /healthz after the handshake (default true). Pass false to observe
+   * a rejection: a request that reaches the closed connection can reset it
+   * before the client reads the TLS alert.
+   */
+  sendRequest?: boolean;
 }
 
 export interface RawTLSResult {
@@ -30,31 +35,17 @@ export interface RawTLSResult {
   error?: string;
 }
 
-// Certificates are stable for the lifetime of the process; the readiness poll
-// probes repeatedly, so avoid re-reading the same PEMs on every attempt.
-const pemCache = new Map<string, Buffer>();
-function readPem(file: string): Buffer {
-  let pem = pemCache.get(file);
-  if (!pem) {
-    pem = fs.readFileSync(file);
-    pemCache.set(file, pem);
-  }
-  return pem;
-}
-
 /**
  * Perform a TLS handshake (optionally presenting a client certificate) and a
  * minimal HTTP/1.1 request. The server certificate is verified against the
  * suite's per-run CA (SERVER_CA_FILE); only the client-cert side varies.
  */
 export function rawTLSProbe(opts: RawTLSOptions): Promise<RawTLSResult> {
-  const { servername, certPath, keyPath, timeoutMs = 10_000 } = opts;
+  const { servername, certPath, keyPath, timeoutMs = 10_000, sendRequest = true } = opts;
 
   return new Promise((resolve) => {
-    let settled = false;
+    // Only the first result counts; later calls are no-ops.
     const done = (result: RawTLSResult) => {
-      if (settled) return;
-      settled = true;
       socket.destroy();
       resolve(result);
     };
@@ -66,17 +57,17 @@ export function rawTLSProbe(opts: RawTLSOptions): Promise<RawTLSResult> {
       // Verify Pomerium's server cert against the suite CA. servername is the
       // FQDN (a SAN on the leaf), so hostname verification holds even though we
       // dial 127.0.0.1.
-      ca: readPem(SERVER_CA_FILE),
-      cert: certPath ? readPem(certPath) : undefined,
-      key: keyPath ? readPem(keyPath) : undefined,
+      ca: fs.readFileSync(SERVER_CA_FILE),
+      cert: certPath && fs.readFileSync(certPath),
+      key: keyPath && fs.readFileSync(keyPath),
     });
 
     socket.setTimeout(timeoutMs, () => done({ ok: false, error: "timeout" }));
     socket.on("error", (err) => done({ ok: false, error: String(err) }));
     socket.on("secureConnect", () => {
-      // TLS 1.3: the server's certificate_required alert may only surface on
-      // the first read/write, so always follow up with a real request.
-      socket.write(`GET /healthz HTTP/1.1\r\nHost: ${servername}\r\nConnection: close\r\n\r\n`);
+      if (sendRequest) {
+        socket.write(`GET /healthz HTTP/1.1\r\nHost: ${servername}\r\nConnection: close\r\n\r\n`);
+      }
     });
     socket.on("data", (data) => {
       done({ ok: true, statusLine: data.toString().split("\r\n")[0] });

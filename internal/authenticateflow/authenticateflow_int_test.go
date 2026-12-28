@@ -49,6 +49,7 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 
 	upstreamA, routeA := newHTTPUpstream(env, "aud-a")
 	upstreamB, routeB := newHTTPUpstream(env, "aud-b")
+	upstreamC, routeC := newHTTPUpstream(env, "aud-c")
 
 	// Set different audiences on each route.
 	routeA.Policy(func(p *config.Policy) {
@@ -92,66 +93,12 @@ func TestDifferentAudiencesShareSession(t *testing.T) {
 		"route with different audiences but same IdP should not require re-login")
 	io.ReadAll(resp.Body)
 	resp.Body.Close()
-}
 
-func TestMultiDomainLogin(t *testing.T) {
-	env := testenv.New(t)
-
-	env.Add(scenarios.NewIDP([]*scenarios.User{{Email: "test@example.com"}}))
-
-	// Create three routes to be linked via multi-domain login...
-	upstreamA, routeA := newHTTPUpstream(env, "a")
-	upstreamB, routeB := newHTTPUpstream(env, "b")
-	upstreamC, routeC := newHTTPUpstream(env, "c")
-	// ...and one route that will not be involved.
-	upstreamD, routeD := newHTTPUpstream(env, "d")
-
-	// Configure route A to redirect through routes B and C on login.
-	routeA.Policy(func(p *config.Policy) {
-		p.DependsOn = []string{
-			strings.TrimPrefix(routeB.URL().Value(), "https://"),
-			strings.TrimPrefix(routeC.URL().Value(), "https://"),
-		}
-	})
-
-	env.Start()
-	snippets.WaitStartupComplete(env)
-
-	// By default the testenv code will use a separate http.Client for each
-	// separate route. Instead we specifically want to test the cross-route
-	// behavior for a single client.
-	cj, err := cookiejar.New(nil)
+	// Route C is outside depends_on, so the session must not carry over to it.
+	resp, err = upstreamC.Get(routeC, withSharedClient)
 	require.NoError(t, err)
-	sharedClient := http.Client{Jar: cj}
-	withSharedClient := upstreams.ClientHook(
-		func(_ *http.Client) *http.Client { return &sharedClient })
-
-	assertResponseOK := func(resp *http.Response, err error) {
-		t.Helper()
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusOK, resp.StatusCode)
-		io.ReadAll(resp.Body)
-		resp.Body.Close()
-	}
-	assertRedirect := func(resp *http.Response, err error) {
-		t.Helper()
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusFound, resp.StatusCode)
-		io.ReadAll(resp.Body)
-		resp.Body.Close()
-	}
-
-	// Log in to the first route.
-	assertResponseOK(upstreamA.Get(routeA, withSharedClient, upstreams.AuthenticateAs("test@example.com")))
-
-	// The client should also be authenticated for routes B and C without any
-	// additional login redirects.
-	sharedClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
-		return http.ErrUseLastResponse
-	}
-	assertResponseOK(upstreamB.Get(routeB, withSharedClient))
-	assertResponseOK(upstreamC.Get(routeC, withSharedClient))
-
-	// The client should not be authenticated for route D.
-	assertRedirect(upstreamD.Get(routeD, withSharedClient))
+	assert.Equal(t, http.StatusFound, resp.StatusCode,
+		"route outside depends_on must still redirect to sign in")
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
 }

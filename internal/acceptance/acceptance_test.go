@@ -21,7 +21,7 @@
 //
 // Prerequisites:
 // - Docker and Docker Compose
-// - Node.js 18+
+// - Node.js 22+
 package acceptance
 
 import (
@@ -87,86 +87,6 @@ func TestAcceptance(t *testing.T) {
 	}
 
 	t.Log("All acceptance tests passed!")
-}
-
-// TestAcceptanceAuth runs only the authentication tests.
-func TestAcceptanceAuth(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping acceptance tests in short mode")
-	}
-	if os.Getenv("ACCEPTANCE_SPLIT_SUITES") == "" {
-		t.Skip("set ACCEPTANCE_SPLIT_SUITES=1 to run split acceptance suites")
-	}
-
-	runPlaywrightTests(t, "tests/auth/")
-}
-
-// TestAcceptanceAuthz runs only the authorization tests.
-func TestAcceptanceAuthz(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping acceptance tests in short mode")
-	}
-	if os.Getenv("ACCEPTANCE_SPLIT_SUITES") == "" {
-		t.Skip("set ACCEPTANCE_SPLIT_SUITES=1 to run split acceptance suites")
-	}
-
-	runPlaywrightTests(t, "tests/authz/")
-}
-
-// TestAcceptanceLifecycle runs only the lifecycle tests.
-func TestAcceptanceLifecycle(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping acceptance tests in short mode")
-	}
-	if os.Getenv("ACCEPTANCE_SPLIT_SUITES") == "" {
-		t.Skip("set ACCEPTANCE_SPLIT_SUITES=1 to run split acceptance suites")
-	}
-
-	runPlaywrightTests(t, "tests/lifecycle/")
-}
-
-// TestAcceptanceCookies runs only the cookie tests.
-func TestAcceptanceCookies(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping acceptance tests in short mode")
-	}
-	if os.Getenv("ACCEPTANCE_SPLIT_SUITES") == "" {
-		t.Skip("set ACCEPTANCE_SPLIT_SUITES=1 to run split acceptance suites")
-	}
-
-	runPlaywrightTests(t, "tests/cookies/")
-}
-
-// TestAcceptanceHeaders runs only the header tests.
-func TestAcceptanceHeaders(t *testing.T) {
-	if testing.Short() {
-		t.Skip("skipping acceptance tests in short mode")
-	}
-	if os.Getenv("ACCEPTANCE_SPLIT_SUITES") == "" {
-		t.Skip("set ACCEPTANCE_SPLIT_SUITES=1 to run split acceptance suites")
-	}
-
-	runPlaywrightTests(t, "tests/headers/")
-}
-
-// runPlaywrightTests runs Playwright tests for a specific test directory.
-func runPlaywrightTests(t *testing.T, testPath string) {
-	t.Helper()
-
-	ctx, cancel := context.WithTimeout(context.Background(), defaultTimeout)
-	defer cancel()
-
-	testDir, err := os.Getwd()
-	if err != nil {
-		t.Fatalf("failed to get working directory: %v", err)
-	}
-
-	browserPath := filepath.Join(testDir, browserDir)
-
-	// Run specific test directory
-	if err := runCommand(ctx, t, browserPath, "npx", "playwright", "test", testPath); err != nil {
-		t.Fatalf("Playwright tests failed for %s: %v", testPath, err)
-	}
 }
 
 // runCommand executes a command and streams output to the test log.

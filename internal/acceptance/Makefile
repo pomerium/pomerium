@@ -1,6 +1,6 @@
 # E2E Acceptance Testing Makefile
 
-.PHONY: help deps up down test test-mode-headed test-mode-debug test-suite-authn test-suite-authz test-suite-headers test-headed test-debug test-authn test-authz test-headers test-go logs status report artifacts clean deps-mcp test-mcp test-mcp-headed deps-downstream-mtls test-downstream-mtls test-downstream-mtls-headed deps-upstream-tls test-upstream-tls test-upstream-tls-headed
+.PHONY: help deps up down test test-mode-headed test-mode-debug test-suite-authn test-suite-authz test-suite-headers test-suite-routing test-headed test-debug test-authn test-authz test-headers test-go logs status report artifacts clean deps-mcp test-mcp test-mcp-headed deps-downstream-mtls test-downstream-mtls test-downstream-mtls-headed deps-upstream-tls test-upstream-tls test-upstream-tls-headed
 
 COMPOSE_PROJECT ?= acceptance
 COMPOSE_FILE ?= docker-compose.yml
@@ -24,6 +24,7 @@ help:
 	@echo "  make test-suite-authn  - Run authn tests"
 	@echo "  make test-suite-authz  - Run authz tests"
 	@echo "  make test-suite-headers  - Run headers tests"
+	@echo "  make test-suite-routing  - Run routing, portal, and error page tests"
 	@echo "  make down         - Stop the stack"
 	@echo "  make logs         - Tail container logs"
 	@echo "  make status       - Show container and health status"
@@ -82,6 +83,9 @@ test-suite-authz: up
 
 test-suite-headers: up
 	cd $(BROWSER_DIR) && npm run test:headers
+
+test-suite-routing: up
+	cd $(BROWSER_DIR) && npm run test:routing
 
 # Backward-compatible aliases
 test-headed: test-mode-headed
@@ -144,14 +148,7 @@ clean: down
 
 # Check stack status
 status:
-	@echo "=== Container Status ==="
 	$(COMPOSE) ps
-	@echo ""
-	@echo "=== Health Checks ==="
-	@curl -sf http://keycloak.localhost.pomerium.io:8080/health/ready && echo "Keycloak: healthy" || echo "Keycloak: unhealthy"
-	@curl -sfk https://authenticate.localhost.pomerium.io:8443/healthz && echo "Pomerium: healthy" || echo "Pomerium: unhealthy"
-	@curl -sf http://localhost:8000/ > /dev/null && echo "Upstream: healthy" || echo "Upstream: unhealthy"
-	@curl -sf http://localhost:8081/health > /dev/null && echo "WebSocket: healthy" || echo "WebSocket: unhealthy"
 
 # ---------------------------------------------------------------------------
 # MCP e2e suite (internal/acceptance/mcp): testcontainers-based and entirely

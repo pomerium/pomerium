@@ -1,133 +1,62 @@
-/**
- * WebSocket Upgrade Tests
- *
- * Priority: P1
- * Validates: WebSocket upgrade through Pomerium proxy
- *
- * GitHub Issues:
- * - #5431: HTTP/2 extended connect broke WebSocket upgrade
- *
- * Test Matrix Reference:
- * | Feature | Test Case | Config | Expected |
- * |---------|-----------|--------|----------|
- * | WebSocket | WS upgrade succeeds | allow_websockets: true | 101 Upgrade |
- * | WebSocket | WS with preserve_host | preserve_host_header: true | Host header preserved |
- * | WebSocket | WS echo message | - | Message echoed back |
- */
-
-import { test, expect } from "@playwright/test";
-import { login, clearAuthState } from "../../helpers/authn-flow.js";
-import {
-  connectWebSocket,
-  sendWebSocketEcho,
-  sendWebSocketBinaryEcho,
-  toWebSocketUrl,
-} from "../../helpers/websocket.js";
+import { randomUUID } from "crypto";
+import { Page } from "@playwright/test";
+import { test, expect } from "../../fixtures/test.js";
+import { expectForbiddenByPomerium, requestsSeenByApps } from "../../helpers/upstream.js";
 import { testUsers } from "../../fixtures/users.js";
-import { urls, timeouts } from "../../fixtures/test-data.js";
+import { urls } from "../../fixtures/test-data.js";
 
-/**
- * WebSocket test routes.
- */
-const wsRoutes = {
-  /** WebSocket echo endpoint */
-  echo: "/ws",
-  /** WebSocket with preserve_host */
-  preserveHost: "/ws-preserve-host",
-};
+const bytes = [0, 1, 2, 255, 128];
 
-test.describe("WebSocket Upgrade", () => {
-  test.beforeEach(async ({ page }) => {
-    await clearAuthState(page);
-  });
+/** Send a text and a binary message over a new WebSocket and return both answers, or null if it is refused. */
+function exchange(page: Page, url: string): Promise<unknown[] | null> {
+  return page.evaluate(
+    ({ url, bytes }) =>
+      new Promise<unknown[] | null>((resolve) => {
+        const ws = new WebSocket(url.replace("https:", "wss:"));
+        ws.binaryType = "arraybuffer";
+        const answers: unknown[] = [];
+        ws.onopen = () => {
+          ws.send("hello");
+          ws.send(new Uint8Array(bytes));
+        };
+        ws.onmessage = ({ data }) => {
+          answers.push(typeof data === "string" ? data : [...new Uint8Array(data)]);
+          if (answers.length === 2) resolve(answers);
+        };
+        ws.onerror = () => resolve(null);
+      }),
+    { url, bytes }
+  );
+}
 
-  test("should upgrade authenticated connection to WebSocket", async ({ page }) => {
-    const user = testUsers.alice;
+test("WebSocket: the application sees its own host unless the route preserves the browser's", async ({
+  signIn,
+}) => {
+  const page = await signIn(testUsers.alice);
 
-    // First authenticate
-    await login(page, { user });
+  expect(await exchange(page, `${urls.app}/ws`)).toEqual(["websocket-server:8080 got hello", bytes]);
+  expect(await exchange(page, `${urls.app}/ws-preserve-host`)).toEqual([
+    "app.localhost.pomerium.io:8443 got hello",
+    bytes,
+  ]);
+});
 
-    // Build WebSocket URL from authenticated app URL
-    const wsUrl = toWebSocketUrl(urls.app, wsRoutes.echo);
+test("WebSocket: only a signed-in person with access can connect", async ({
+  page,
+  signIn,
+  request,
+}) => {
+  const id = randomUUID();
 
-    // Attempt WebSocket connection
-    const result = await connectWebSocket(page, wsUrl, timeouts.medium);
+  await page.goto(`${urls.app}/echo`);
+  expect(await exchange(page, `${urls.finance}/signed-out/${id}`)).toBeNull();
 
-    expect(result.success, `WebSocket connection should succeed: ${result.error}`).toBe(true);
-    expect(result.welcomeMessage).toBeDefined();
-    expect(result.welcomeMessage?.type).toBe("connected");
-  });
+  const charlie = await signIn(testUsers.charlie, urls.reports);
+  expectForbiddenByPomerium(await charlie.goto(urls.finance));
+  expect(await exchange(charlie, `${urls.finance}/denied/${id}`)).toBeNull();
 
-  test("should send and receive WebSocket messages", async ({ page }) => {
-    const user = testUsers.alice;
+  const alice = await signIn(testUsers.alice, urls.finance);
+  expect(await exchange(alice, `${urls.finance}/allowed/${id}`)).toEqual(["finance:9002 got hello", bytes]);
 
-    // Authenticate
-    await login(page, { user });
-
-    const wsUrl = toWebSocketUrl(urls.app, wsRoutes.echo);
-
-    // Send a test message and verify echo
-    const testMessage = { action: "test", value: 42, timestamp: Date.now() };
-    const result = await sendWebSocketEcho(page, wsUrl, testMessage, timeouts.medium);
-
-    expect(result.success, `WebSocket send/receive should succeed: ${result.error}`).toBe(true);
-    expect(result.response).toBeDefined();
-    expect(result.response?.type).toBe("echo");
-    expect(result.response?.data).toMatchObject(testMessage);
-  });
-
-  test("should reject WebSocket connection for unauthenticated user", async ({ page }) => {
-    // Don't authenticate - just try to connect
-    const wsUrl = toWebSocketUrl(urls.app, wsRoutes.echo);
-
-    // WebSocket connection should fail or redirect
-    const result = await connectWebSocket(page, wsUrl, timeouts.short);
-
-    // Unauthenticated request should be rejected
-    // Either the connection fails outright, or it gets a non-WS response
-    expect(result.success).toBe(false);
-  });
-
-  test("should work with preserve_host_header option", async ({ page }) => {
-    const user = testUsers.alice;
-
-    // Authenticate
-    await login(page, { user });
-
-    const wsUrl = toWebSocketUrl(urls.app, wsRoutes.preserveHost);
-
-    // Connect with preserve_host
-    const result = await connectWebSocket(page, wsUrl, timeouts.medium);
-
-    expect(result.success, `WebSocket with preserve_host should succeed: ${result.error}`).toBe(
-      true
-    );
-
-    // Verify the connection worked and we got a welcome message
-    expect(result.welcomeMessage, "Should receive welcome message").toBeDefined();
-    expect(result.welcomeMessage?.type).toBe("connected");
-
-    // When preserve_host_header is true, the upstream should see the original host
-    // The ws-server returns the host header it receives in the welcome message
-    // Note: The actual host value depends on Pomerium's preserve_host_header behavior
-    if (result.welcomeMessage?.host) {
-      // If host is present, it should be a valid host string
-      expect(result.welcomeMessage.host.length).toBeGreaterThan(0);
-    }
-  });
-
-  test("should handle binary WebSocket messages", async ({ page }) => {
-    const user = testUsers.alice;
-
-    // Authenticate
-    await login(page, { user });
-
-    const wsUrl = toWebSocketUrl(urls.app, wsRoutes.echo);
-
-    const binaryPayload = [0, 1, 2, 255, 128];
-    const result = await sendWebSocketBinaryEcho(page, wsUrl, binaryPayload, timeouts.short);
-
-    expect(result.success, `Binary WebSocket should succeed: ${result.error}`).toBe(true);
-    expect(result.responseBytes).toEqual(binaryPayload);
-  });
+  expect(await requestsSeenByApps(request, id)).toEqual([`GET finance/allowed/${id}`]);
 });

@@ -1,0 +1,67 @@
+# Configuration of the pomerium-session service: short sessions, a shared cookie,
+# and few enough routes to check the portal exactly.
+
+address: :8443
+authenticate_service_url: https://session-authenticate.localhost.pomerium.io:8445
+
+idp_provider: oidc
+idp_provider_url: http://keycloak.localhost.pomerium.io:8080/realms/pomerium-e2e
+idp_client_id: pomerium
+idp_client_secret: pomerium-e2e-secret
+idp_scopes: [openid, profile, email, groups, offline_access]
+
+certificate_file: /certs/pomerium.crt
+certificate_key_file: /certs/pomerium.key
+
+# Test-only values - NEVER use in production
+cookie_secret: dj5y7E03ULP9YebCgHNIXmxWnWfYlVXCgwbm9IEdysI=
+shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
+
+# tests/authn/session-lifetime.spec.ts depends on these values
+cookie_expire: 20s
+cookie_name: _short_session
+cookie_domain: localhost.pomerium.io
+
+routes:
+  - name: Home
+    from: https://session-home.localhost.pomerium.io:8445
+    to: http://websocket-server:8080
+    allow_any_authenticated_user: true
+
+  - name: News
+    from: https://session-news.localhost.pomerium.io:8445
+    to: http://websocket-server:8080
+    policy:
+      - allow:
+          or:
+            - domain:
+                is: company.com
+
+  - name: Payroll
+    from: https://session-payroll.localhost.pomerium.io:8445
+    to: http://websocket-server:8080
+    policy:
+      - allow:
+          or:
+            - email:
+                is: alice@company.com
+
+  - name: Team
+    from: https://session-team.localhost.pomerium.io:8445
+    to: http://websocket-server:8080
+    policy:
+      - allow:
+          or:
+            - claim/groups: engineering
+
+  - name: Archive
+    from: https://session-archive.localhost.pomerium.io:8445
+    to: http://websocket-server:8080
+    policy:
+      - deny:
+          or:
+            - email:
+                is: charlie@company.com
+      - allow:
+          or:
+            - authenticated_user: true

@@ -15,7 +15,10 @@
  * harness dir and upload its results.json as another e2e-results-* artifact.
  *
  * Usage:
- *   node generate-summary.mjs [--results-dir <dir>] [--feature-maps-dir <dir>] [--output <file>]
+ *   node generate-summary.mjs [--results-dir <dir>] [--feature-maps-dir <dir>] [--expected-results <n>] [--output <file>]
+ *
+ * --expected-results marks a full run: it fails unless there are n results files
+ * and every mapped spec ran at least one test. Omit it for a filtered local run.
  *
  * Defaults keep a single-harness local run working (e.g. after `make test`):
  *   --results-dir       internal/acceptance   (recurses for results.json)
@@ -235,34 +238,20 @@ function formatDuration(ms) {
  */
 function aggregateByCategory(suites, featureMap) {
   const categories = {};
+  const fileToCategory = {};
   const unmappedFiles = new Set();
   const allTests = [];
 
-  // Initialize categories from feature map
   for (const [categoryName, categoryData] of Object.entries(featureMap.categories)) {
     categories[categoryName] = {
-      files: {},
       tests: [],
       passed: 0,
       failed: 0,
       skipped: 0,
       flaky: 0,
       features: new Set(),
+      unexecutedFiles: new Set(Object.keys(categoryData.files)),
     };
-
-    // Pre-populate files from feature map
-    for (const [filePath, features] of Object.entries(categoryData.files)) {
-      categories[categoryName].files[filePath] = {
-        features,
-        tests: [],
-      };
-      features.forEach((f) => categories[categoryName].features.add(f));
-    }
-  }
-
-  // Build reverse lookup: file path -> category
-  const fileToCategory = {};
-  for (const [categoryName, categoryData] of Object.entries(featureMap.categories)) {
     for (const filePath of Object.keys(categoryData.files)) {
       fileToCategory[filePath] = categoryName;
     }
@@ -291,10 +280,11 @@ function aggregateByCategory(suites, featureMap) {
           allTests.push(test);
 
           const categoryName = fileToCategory[filePath];
-          if (categoryName && categories[categoryName]) {
+          if (categoryName) {
             categories[categoryName].tests.push(test);
-            if (categories[categoryName].files[filePath]) {
-              categories[categoryName].files[filePath].tests.push(test);
+            if (test.status !== 'skipped') {
+              categories[categoryName].unexecutedFiles.delete(filePath);
+              featureMap.categories[categoryName].files[filePath].forEach((f) => categories[categoryName].features.add(f));
             }
 
             // Update counts
@@ -360,9 +350,9 @@ function findSlowestTests(allTests, count = 3) {
 }
 
 /**
- * Generate the markdown summary.
+ * Generate the markdown summary. A full run fails if a mapped spec did not execute.
  */
-function generateSummary(results, featureMap) {
+function generateSummary(results, featureMap, fullRun = false) {
   const lines = [];
 
   if (!results || !Array.isArray(results.suites) || results.suites.length === 0) {
@@ -427,8 +417,12 @@ function generateSummary(results, featureMap) {
   const flaky = allTests.filter((test) => categorizeStatus(test.status) === 'flaky').length;
   const duration = results.stats?.duration || allTests.reduce((sum, test) => sum + test.duration, 0);
 
+  const missingFiles = fullRun
+    ? Object.values(categories).flatMap(({ unexecutedFiles }) => [...unexecutedFiles])
+    : [];
+
   // Header with overall status
-  const overallStatus = failed > 0 ? '❌' : flaky > 0 ? '⚠️' : '✅';
+  const overallStatus = failed > 0 || missingFiles.length > 0 ? '❌' : flaky > 0 ? '⚠️' : '✅';
   lines.push(`## ${overallStatus} Acceptance Test Summary\n`);
 
   // Summary table
@@ -443,6 +437,12 @@ function generateSummary(results, featureMap) {
   lines.push(`| ⏱️ Duration | ${formatDuration(duration)} |`);
   lines.push('');
 
+  if (missingFiles.length > 0) {
+    lines.push('### ❌ Mapped Specs Not Executed\n');
+    missingFiles.forEach((f) => lines.push(`- \`${f}\``));
+    lines.push('');
+  }
+
   // Feature coverage table
   lines.push('### Feature Coverage\n');
   lines.push('| Category | Tests | Status | Features |');
@@ -450,8 +450,9 @@ function generateSummary(results, featureMap) {
 
   for (const [categoryName, data] of Object.entries(categories)) {
     const total = data.passed + data.failed + data.skipped + data.flaky;
-    const status = data.failed > 0 ? '❌' : data.flaky > 0 ? '⚠️' : data.passed > 0 ? '✅' : '⊘';
-    const features = Array.from(data.features).slice(0, 6).join(', ');
+    const incomplete = fullRun && data.unexecutedFiles.size > 0;
+    const status = data.failed > 0 || incomplete ? '❌' : data.flaky > 0 ? '⚠️' : data.passed > 0 ? '✅' : '⊘';
+    const features = Array.from(data.features).join(', ');
     lines.push(`| ${categoryName} | ${total} | ${status} | ${features} |`);
   }
   lines.push('');
@@ -492,7 +493,7 @@ function generateSummary(results, featureMap) {
 
   lines.push('</details>');
 
-  return { markdown: lines.join('\n'), failed: failed > 0 };
+  return { markdown: lines.join('\n'), failed: failed > 0 || missingFiles.length > 0 };
 }
 
 /**
@@ -568,7 +569,7 @@ function main() {
   const featureMap = mergeFeatureMaps(featureMapPaths);
   const results = combineResults(resultsPaths);
 
-  emit(generateSummary(results, featureMap));
+  emit(generateSummary(results, featureMap, args.expectedResults !== null));
 }
 
 export { generateSummary };

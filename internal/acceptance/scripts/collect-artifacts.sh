@@ -18,9 +18,7 @@ mkdir -p "$ARTIFACTS_DIR/docker-logs" \
   "$ARTIFACTS_DIR/diagnostics" \
   "$ARTIFACTS_DIR/playwright"
 
-services=(keycloak pomerium upstream websocket-server)
-
-for svc in "${services[@]}"; do
+for svc in $("${COMPOSE[@]}" config --services); do
   "${COMPOSE[@]}" logs --no-color "$svc" > "$ARTIFACTS_DIR/docker-logs/${svc}.log" 2>&1 || true
 done
 "${COMPOSE[@]}" logs --no-color > "$ARTIFACTS_DIR/docker-logs/all-services.log" 2>&1 || true
@@ -30,12 +28,12 @@ done
   "${COMPOSE[@]}" ps -a 2>&1 || echo "Could not get compose status"
   echo ""
   echo "=== Container Inspection ==="
-  "${COMPOSE[@]}" ps -q 2>/dev/null | xargs -I{} docker inspect {} 2>&1 || echo "Could not inspect containers"
+  "${COMPOSE[@]}" ps -q 2>/dev/null | xargs docker inspect --format '{{.Name}} {{json .State}}' 2>&1 || echo "Could not inspect containers"
 } > "$ARTIFACTS_DIR/diagnostics/containers.txt"
 
 {
   echo "=== Network Configuration ==="
-  docker network inspect "${COMPOSE_PROJECT}_acceptance" 2>&1 || echo "Could not inspect network"
+  docker network inspect "${COMPOSE_PROJECT}_default" 2>&1 || echo "Could not inspect network"
 } > "$ARTIFACTS_DIR/diagnostics/network.txt"
 
 {

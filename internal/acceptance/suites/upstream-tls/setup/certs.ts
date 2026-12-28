@@ -7,14 +7,13 @@
 // the generated CAs: the browser talks to Pomerium with ignoreHTTPSErrors, and
 // each route tells Pomerium which upstream CA to trust via tls_custom_ca.
 
-import { execFileSync } from "node:child_process";
 import { createPrivateKey, X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import * as path from "node:path";
+import { runCertGenContainer } from "../../shared/stack.js";
 import { CERTS_DIR, SUITE_DIR, UPSTREAM_CERTS_DIR } from "./constants.js";
 
 const ACCEPTANCE_DIR = path.resolve(SUITE_DIR, "..", "..");
-const CERTGEN_IMAGE = "alpine:3.21";
 const LOGS = !!process.env.UPSTREAM_TLS_E2E_LOGS;
 
 export interface CertPaths {
@@ -100,25 +99,12 @@ export function ensureCerts(): CertPaths {
   // stale one would defeat the regeneration we are about to trigger.
   rmSync(GEN_MARKER, { force: true });
 
-  try {
-    execFileSync(
-      "docker",
-      [
-        "run",
-        "--rm",
-        "-v", `${path.join(SUITE_DIR, "scripts")}:/scripts:ro`,
-        "-v", `${path.join(ACCEPTANCE_DIR, "scripts")}:/parent-scripts:ro`,
-        "-v", `${CERTS_DIR}:/certs`,
-        CERTGEN_IMAGE,
-        "/bin/sh",
-        "/scripts/gen-certs.sh",
-      ],
-      { encoding: "utf8", stdio: LOGS ? "inherit" : "pipe" },
-    );
-  } catch (err) {
-    const stderr = (err as { stderr?: string }).stderr ?? "";
-    throw new Error(`certificate generation container failed: ${(err as Error).message}\n${stderr}`);
-  }
+  runCertGenContainer({
+    scriptsDir: path.join(SUITE_DIR, "scripts"),
+    parentScriptsDir: path.join(ACCEPTANCE_DIR, "scripts"),
+    certsDir: CERTS_DIR,
+    logs: LOGS,
+  });
 
   for (const f of [PATHS.certFile, PATHS.keyFile, up("server-tls.crt"), up("pomerium-client.crt")]) {
     if (!existsSync(f)) throw new Error(`expected generated certificate ${f} is missing`);

@@ -23,45 +23,6 @@ local Merge(items) =
   else
     items[std.length(items) - 1];
 
-local KubernetesDeployment(name, container) =
-  {
-    apiVersion: 'apps/v1',
-    kind: 'Deployment',
-    metadata: {
-      namespace: 'default',
-      name: name,
-    },
-    spec: {
-      replicas: 1,
-      selector: { matchLabels: { app: name } },
-      template: {
-        metadata: {
-          labels: { app: name },
-        },
-        spec: {
-          containers: [
-            { name: name } + container,
-          ],
-        },
-      },
-    },
-  };
-
-local KubernetesService(name, ports) =
-  {
-    apiVersion: 'v1',
-    kind: 'Service',
-    metadata: {
-      namespace: 'default',
-      name: name,
-      labels: { app: name },
-    },
-    spec: {
-      selector: { app: name },
-      ports: ports,
-    },
-  };
-
 local ParseURL(rawURL) =
   {
     local splitLeft(str, pat) =
@@ -107,7 +68,5 @@ local ComposeService(name, definition, additionalAliases=[]) =
 {
   ComposeService: ComposeService,
   Merge: Merge,
-  KubernetesDeployment: KubernetesDeployment,
-  KubernetesService: KubernetesService,
   ParseURL: ParseURL,
 }

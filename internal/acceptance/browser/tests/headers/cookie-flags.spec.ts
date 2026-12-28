@@ -1,68 +1,28 @@
-/**
- * Cookie Security Flags Tests
- *
- * Priority: P0
- * Validates: HttpOnly, Secure, SameSite cookie attributes
- *
- * Test Matrix Reference:
- * | Cookies | Cookie flags | default | allow authenticated_user | Cookie present | HttpOnly, Secure, SameSite=Lax |
- */
-
-import { test, expect } from "@playwright/test";
-import { login, clearAuthState } from "../../helpers/authn-flow.js";
-import {
-  getSessionCookie,
-  getCSRFCookie,
-  verifySessionCookieSecurity,
-  verifyCSRFCookieSecurity,
-} from "../../helpers/cookies.js";
+import { test, expect } from "../../fixtures/test.js";
+import { receivedByApp } from "../../helpers/upstream.js";
 import { testUsers } from "../../fixtures/users.js";
+import { urls } from "../../fixtures/test-data.js";
 
-test.describe("Cookie Security Flags", () => {
-  test.beforeEach(async ({ page }) => {
-    await clearAuthState(page);
-  });
+test("Pomerium cookies are host-only, protected, and hidden from applications", async ({
+  signIn,
+}) => {
+  const page = await signIn(testUsers.charlie, urls.reports);
+  const cookies = (await page.context().cookies([urls.reports, urls.authenticate]))
+    .map(({ value, expires, ...cookie }) => cookie)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const protectedCookie = { path: "/", httpOnly: true, secure: true, sameSite: "Lax" };
 
-  test("session cookie should have all required security properties", async ({ page }) => {
-    const user = testUsers.alice;
+  expect(cookies).toEqual([
+    { name: "_pomerium", domain: "reports.localhost.pomerium.io", ...protectedCookie },
+    {
+      name: "_pomerium_authenticate",
+      domain: "authenticate.localhost.pomerium.io",
+      ...protectedCookie,
+    },
+    { name: "_pomerium_csrf", domain: "authenticate.localhost.pomerium.io", ...protectedCookie },
+  ]);
 
-    // Login to get session cookie
-    await login(page, { user });
-
-    // Comprehensive security check - HttpOnly, Secure, SameSite, path
-    await verifySessionCookieSecurity(page);
-  });
-
-  test("CSRF cookie should have required security properties", async ({ page }) => {
-    const user = testUsers.alice;
-
-    // Login to get cookies
-    await login(page, { user });
-
-    // Check CSRF cookie exists and has security properties
-    const csrfCookie = await getCSRFCookie(page);
-    expect(csrfCookie, "CSRF cookie should be set after login").toBeDefined();
-    await verifyCSRFCookieSecurity(page);
-  });
-
-  test("should set fresh cookies on new login", async ({ page }) => {
-    const user = testUsers.alice;
-
-    // First login
-    await login(page, { user });
-    const firstCookie = await getSessionCookie(page);
-    expect(firstCookie).toBeDefined();
-    const firstValue = firstCookie!.value;
-
-    // Clear and login again
-    await clearAuthState(page);
-    await login(page, { user });
-
-    const secondCookie = await getSessionCookie(page);
-    expect(secondCookie).toBeDefined();
-    const secondValue = secondCookie!.value;
-
-    // Should be a different session
-    expect(secondValue, "New login should create new session").not.toBe(firstValue);
-  });
+  await page.context().addCookies([{ name: "theme", value: "dark", url: urls.reports }]);
+  await page.reload();
+  expect((await receivedByApp(page)).cookies).toEqual(["theme"]);
 });

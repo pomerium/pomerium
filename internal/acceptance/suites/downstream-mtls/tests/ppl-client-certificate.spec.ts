@@ -18,31 +18,34 @@ import { buildRoute, generateConfig, CONTAINER_CERTS } from "../setup/pomerium-c
 import { MTLS_URL } from "../setup/constants.js";
 
 /** Sign in through Keycloak with the given client certificate, then return
- * the status of a fresh navigation to the mTLS route. */
-async function loginAndGetStatus(browser: Browser, cert: ClientCertType): Promise<number> {
+ * the status of a fresh navigation to the given path on the mTLS route. */
+async function loginAndGetStatus(
+  browser: Browser,
+  cert: ClientCertType,
+  path = "/",
+): Promise<number> {
   const context = await newContextWithCert(browser, cert, MTLS_URL);
   try {
     const page = await context.newPage();
     await signInOnMtlsRoute(page);
-    const response = await gotoStable(page, MTLS_URL, { waitUntil: "domcontentloaded" });
+    const response = await gotoStable(page, MTLS_URL + path, { waitUntil: "domcontentloaded" });
     return response!.status();
   } finally {
     await context.close();
   }
 }
 
-function policyRoute(clientCertificate: Record<string, unknown>): unknown[] {
-  return [
-    buildRoute({
-      policy: [
-        {
-          allow: {
-            and: [{ authenticated_user: true }, { client_certificate: clientCertificate }],
-          },
+function policyRoute(clientCertificate: Record<string, unknown>, prefix?: string) {
+  return buildRoute({
+    prefix,
+    policy: [
+      {
+        allow: {
+          and: [{ authenticated_user: true }, { client_certificate: clientCertificate }],
         },
-      ],
-    }),
-  ];
+      },
+    ],
+  });
 }
 
 test.describe("Group H: PPL client_certificate criterion", () => {
@@ -51,9 +54,7 @@ test.describe("Group H: PPL client_certificate criterion", () => {
       configFile: generateConfig({
         name: "ppl-fingerprint-list",
         downstreamMtls: { ca_file: CONTAINER_CERTS.rootCA },
-        routes: policyRoute({
-          fingerprint: [fingerprint("valid"), fingerprint("san-dns")],
-        }),
+        routes: [policyRoute({ fingerprint: [fingerprint("valid"), fingerprint("san-dns")] })],
       }),
     });
     try {
@@ -67,22 +68,29 @@ test.describe("Group H: PPL client_certificate criterion", () => {
     }
   });
 
-  test("TC-CC-20: allow by fingerprint + SPKI hash", async ({ browser }) => {
+  test("TC-CC-20: fingerprint and SPKI hash must both match", async ({ browser }) => {
     const pomerium: StartedPomerium = await startPomerium({
       configFile: generateConfig({
         name: "ppl-fingerprint-spki",
         downstreamMtls: { ca_file: CONTAINER_CERTS.rootCA },
-        routes: policyRoute({
-          fingerprint: fingerprint("valid"),
-          spki_hash: spkiHash("valid"),
-        }),
+        routes: [
+          policyRoute(
+            { fingerprint: fingerprint("san-dns"), spki_hash: spkiHash("valid") },
+            "/wrong-fingerprint",
+          ),
+          policyRoute(
+            { fingerprint: fingerprint("valid"), spki_hash: spkiHash("san-dns") },
+            "/wrong-spki",
+          ),
+          policyRoute({ fingerprint: fingerprint("valid"), spki_hash: spkiHash("valid") }),
+        ],
       }),
     });
     try {
-      // The certificate matching both the fingerprint and the SPKI hash.
+      // Each denied route differs from the allowed one in exactly one field.
       expect(await loginAndGetStatus(browser, "valid")).toBe(200);
-      // A trusted certificate with a different key/fingerprint is denied.
-      expect(await loginAndGetStatus(browser, "san-dns")).toBe(403);
+      expect(await loginAndGetStatus(browser, "valid", "/wrong-fingerprint")).toBe(403);
+      expect(await loginAndGetStatus(browser, "valid", "/wrong-spki")).toBe(403);
     } finally {
       await pomerium.stop();
     }

@@ -26,25 +26,18 @@ certificate_key_file: /certs/pomerium.key
 cookie_secret: dj5y7E03ULP9YebCgHNIXmxWnWfYlVXCgwbm9IEdysI=
 shared_secret: 0CdEkgO02jgxmgSC2AdkqIbFELAN4CGw0v0RY85xNr4=
 
-# Logging
-log_level: debug
-
 # Pass claims as HTTP headers to upstream
 # Format: HeaderName: claim_name
 jwt_claims_headers:
   X-Pomerium-Claim-Groups: groups
   X-Pomerium-Claim-Email: email
   X-Pomerium-Claim-Department: department
+  X-Pomerium-Claim-Title: title
 
 # Cookie settings
 cookie_expire: 14h
 cookie_http_only: true
 cookie_same_site: lax
-
-# Session settings for testing
-# Allow directory endpoints
-programmatic_redirect_domain_whitelist:
-  - localhost.pomerium.io
 
 # Routes with policies for E2E acceptance tests
 # NOTE: Routes are evaluated in order - specific prefixes must come before catch-all
@@ -53,18 +46,6 @@ routes:
   # WebSocket routes
   # ===========================================================================
 
-  # WebSocket echo route
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /ws
-    allow_websockets: true
-    timeout: 0s
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
   # WebSocket with preserve_host_header
   - from: https://app.localhost.pomerium.io:8443
     to: http://websocket-server:8080
@@ -72,112 +53,78 @@ routes:
     allow_websockets: true
     preserve_host_header: true
     timeout: 0s
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
+    allow_any_authenticated_user: true
 
-  # ===========================================================================
-  # CORS routes - routed to websocket-server which handles CORS headers
-  # ===========================================================================
-
-  # Route with cors_allow_preflight enabled
+  # WebSocket echo route
   - from: https://app.localhost.pomerium.io:8443
     to: http://websocket-server:8080
-    prefix: /cors-enabled
-    cors_allow_preflight: true
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
+    prefix: /ws
+    allow_websockets: true
+    timeout: 0s
+    allow_any_authenticated_user: true
 
-  # Route without cors_allow_preflight (for negative tests)
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /cors-disabled
-    # No cors_allow_preflight - should redirect OPTIONS to auth
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Public route with CORS enabled
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /cors-public
-    cors_allow_preflight: true
-    allow_public_unauthenticated_access: true
-    pass_identity_headers: true
-
-  # Public echo route used by path/header normalization tests. The upstream
-  # echoes back the path/headers it received so the test can assert that
-  # Pomerium (Envoy) merged adjacent slashes before forwarding.
+  # Public application
   - from: https://app.localhost.pomerium.io:8443
     to: http://websocket-server:8080
     prefix: /echo
     allow_public_unauthenticated_access: true
 
-  # ===========================================================================
-  # mTLS routes - two domains: basic mTLS and mTLS with CRL
-  # ===========================================================================
-
-  # Basic mTLS - accepts certs from root CA and intermediate CA chain
-  # mTLS validation happens at TLS layer via tls_downstream_client_ca_file
-  # If no valid client cert, TLS handshake fails before policy evaluation
-  # Using public access to simplify testing - mTLS itself is the authentication
+  # Public to everyone with a client certificate from this CA. Without one,
+  # Pomerium answers 495. suites/downstream-mtls covers the other mTLS settings.
   - from: https://mtls.localhost.pomerium.io:8443
     to: http://upstream:8000
     tls_downstream_client_ca_file: /certs/mtls/ca-chain.crt
-    pass_identity_headers: true
     allow_public_unauthenticated_access: true
 
   # ===========================================================================
-  # Authorization policy routes (existing)
+  # Authorization policy routes
   # ===========================================================================
 
-  # Route for email domain policy test
   - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /by-domain
+    to: http://websocket-server:8080
+    prefix: /open
     pass_identity_headers: true
+    allow_any_authenticated_user: true
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /by-domain
     policy:
       - allow:
           or:
             - domain:
                 is: company.com
 
-  # Route for group + claim compound policy test
-  # Require BOTH admins group AND engineering department
-  # NOTE: Must come before /by-group since /by-group-claim starts with /by-group
   - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /by-group-claim
-    pass_identity_headers: true
+    to: http://websocket-server:8080
+    prefix: /by-email
+    policy:
+      - allow:
+          or:
+            - email:
+                is: charlie@company.com
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /by-user
+    policy:
+      - allow:
+          or:
+            - user:
+                is: e229bec7-edbf-4698-8b38-9b66f33e6071
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /by-department-and-group
     policy:
       - allow:
           and:
             - claim/groups: admins
             - claim/department: engineering
 
-  # Route for group policy test
-  # Use claim/groups to check against OIDC groups claim (not directory sync)
   - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /by-group
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - claim/groups: admins
-
-  # Route for explicit deny policy test
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
+    to: http://websocket-server:8080
     prefix: /deny-bob
-    pass_identity_headers: true
     policy:
       - deny:
           or:
@@ -187,98 +134,256 @@ routes:
           or:
             - authenticated_user: true
 
-  # Route for negative group test (contractors cannot access)
   - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /admins-only
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - claim/groups: admins
-
-  # Route for JWT assertion test
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /jwt-test
-    pass_identity_headers: true
-    set_request_headers:
-      x-pomerium-jwt-assertion: ${pomerium.jwt}
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Route for multiple groups test
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    prefix: /engineering-admins
-    pass_identity_headers: true
+    to: http://websocket-server:8080
+    prefix: /closed
     policy:
       - allow:
           and:
-            - claim/groups: admins
+            - authenticated_user: true
+            - reject: true
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /no-delete
+    policy:
+      - deny:
+          or:
+            - http_method:
+                is: DELETE
+      - allow:
+          or:
+            - authenticated_user: true
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /handbook
+    policy:
+      - allow:
+          and:
+            - authenticated_user: true
+            - http_path:
+                starts_with: /handbook/public/
+
+  - from: https://app.localhost.pomerium.io:8443
+    to: http://upstream:8000
+    pass_identity_headers: true
+    allow_any_authenticated_user: true
+
+  - from: https://reports.localhost.pomerium.io:8443
+    to: http://reports:9001
+    prefix: /anonymous
+    pass_identity_headers: false
+    allow_any_authenticated_user: true
+
+  - from: https://reports.localhost.pomerium.io:8443
+    to: http://reports:9001
+    pass_identity_headers: true
+    policy:
+      - allow:
+          or:
             - claim/groups: engineering
 
-  # Route that preserves the original host header for comparison
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /host-rewrite-preserve
-    preserve_host_header: true
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Route that uses the default auto host rewrite path
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /auto-host-rewrite
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Route that rewrites host but strips X-Forwarded-Host before the upstream
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /host-rewrite-no-xfh
-    host_rewrite: rewritten.example.internal
-    remove_request_headers:
-      - x-forwarded-host
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Route with explicit host rewrite to verify X-Forwarded-Host behavior
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://websocket-server:8080
-    prefix: /host-rewrite
-    host_rewrite: rewritten.example.internal
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Default route - allows any authenticated user (MUST BE LAST)
-  - from: https://app.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    pass_identity_headers: true
-    policy:
-      - allow:
-          or:
-            - authenticated_user: true
-
-  # Admin route for additional testing (different from domain)
-  - from: https://admin.localhost.pomerium.io:8443
-    to: http://upstream:8000
-    pass_identity_headers: true
-    policy:
+  - from: https://finance.localhost.pomerium.io:8443
+    to: http://finance:9002
+    prefix: /explained
+    show_error_details: true
+    policy: &finance-policy
       - allow:
           or:
             - claim/groups: admins
+    sub_policies: &finance-explanation
+      - id: finance-team
+        name: Finance team
+        explanation: Finance is limited to administrators.
+        remediation: Ask the finance team for access.
+        rego:
+          - |
+            package pomerium.policy
+            default allow = false
+
+  - from: https://finance.localhost.pomerium.io:8443
+    to: http://finance:9002
+    allow_websockets: true
+    pass_identity_headers: true
+    policy: *finance-policy
+    sub_policies: *finance-explanation
+
+  - from: https://grafana.localhost.pomerium.io:8443
+    to: http://grafana:3000
+    allow_websockets: true
+    pass_identity_headers: true
+    allow_any_authenticated_user: true
+
+  # Signs in through a second Keycloak client that asks the person for consent
+  - from: https://partner.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    idp_client_id: partner
+    idp_client_secret: partner-e2e-secret
+    pass_identity_headers: true
+    allow_any_authenticated_user: true
+
+  # ===========================================================================
+  # Route selection: overlapping routes lead to different applications
+  # ===========================================================================
+
+  - from: https://*.wild.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    allow_public_unauthenticated_access: true
+
+  - from: https://pinned.wild.localhost.pomerium.io:8443
+    to: http://reports:9001
+    prefix: /pinned
+    allow_public_unauthenticated_access: true
+
+  - from: https://anyport.localhost.pomerium.io
+    to: http://reports:9001
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://reports:9001
+    path: /exact
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://reports:9001
+    prefix: /team
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://finance:9002
+    prefix: /team/private
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://finance:9002
+    regex: ^/orders/[0-9]+$
+    allow_public_unauthenticated_access: true
+
+  # ===========================================================================
+  # Redirects, rewrites, headers, and direct responses
+  # ===========================================================================
+
+  - from: https://routes.localhost.pomerium.io:8443
+    prefix: /moved
+    redirect:
+      host_redirect: anyport.localhost.pomerium.io
+      port_redirect: 8443
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    prefix: /old
+    redirect:
+      prefix_rewrite: /new
+      strip_query: true
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    prefix: /retired-page
+    redirect:
+      path_redirect: /replacement
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /legacy
+    prefix_rewrite: /v2
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /mounted/
+    prefix_rewrite: /
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /service
+    regex_rewrite_pattern: ^/service/([^/]+)/([^/]+)$
+    regex_rewrite_substitution: /\2/instance/\1
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /host/preserved
+    preserve_host_header: true
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /host/fixed
+    host_rewrite: rewritten.example.internal
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /host/unannounced
+    host_rewrite: rewritten.example.internal
+    remove_request_headers: [x-forwarded-host]
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /host/tenant/
+    host_path_regex_rewrite_pattern: ^/host/tenant/([^/]+)/.*$
+    host_path_regex_rewrite_substitution: \1.example.internal
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /headers
+    set_request_headers:
+      X-Test-Set: from-pomerium
+    remove_request_headers: [x-test-removed]
+    set_response_headers:
+      X-Frame-Options: DENY
+    rewrite_response_headers:
+      - header: x-test-location
+        prefix: http://internal.example/
+        value: https://public.example/
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    prefix: /notice
+    response:
+      status: 410
+      body: This application was retired.
+    allow_any_authenticated_user: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://outage:9003
+    prefix: /outage
+    allow_public_unauthenticated_access: true
+
+  - from: https://routes.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    allow_public_unauthenticated_access: true
+
+  # ===========================================================================
+  # A dashboard that calls an API on another host
+  # ===========================================================================
+
+  - from: https://dashboard.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    depends_on: [api.localhost.pomerium.io:8443]
+    allow_any_authenticated_user: true
+
+  - from: https://api.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    prefix: /no-preflight
+    allow_any_authenticated_user: true
+
+  - from: https://api.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    cors_allow_preflight: true
+    allow_any_authenticated_user: true
+
+  # Opens only from a browser with an enrolled device
+  - from: https://device.localhost.pomerium.io:8443
+    to: http://websocket-server:8080
+    policy:
+      - allow:
+          and:
+            - authenticated_user: true
+            - device:
+                type: any

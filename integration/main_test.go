@@ -24,6 +24,7 @@ import (
 	"github.com/quic-go/quic-go/http3"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"github.com/stretchr/testify/assert"
 	"golang.org/x/net/publicsuffix"
 )
 
@@ -303,6 +304,31 @@ func loadCertificate(t *testing.T, certName string) tls.Certificate {
 
 func testHTTPClient(t *testing.T, f func(t *testing.T, client *http.Client)) {
 	t.Helper()
-	t.Run("http2", func(t *testing.T) { f(t, getClient(t, false)) })
-	t.Run("http3", func(t *testing.T) { f(t, getClient(t, true)) })
+	t.Run("http2", func(t *testing.T) {
+		client, transport := getClientWithTransport(t)
+		// A custom TLSClientConfig disables HTTP/2 by default.
+		transport.ForceAttemptHTTP2 = true
+		client.Transport = protocolRoundTripper{client.Transport, t, 2}
+		f(t, client)
+	})
+	t.Run("http3", func(t *testing.T) {
+		client := getClient(t, true)
+		client.Transport = protocolRoundTripper{client.Transport, t, 3}
+		f(t, client)
+	})
+}
+
+// protocolRoundTripper asserts the major HTTP version of every response.
+type protocolRoundTripper struct {
+	http.RoundTripper
+	t     *testing.T
+	major int
+}
+
+func (p protocolRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := p.RoundTripper.RoundTrip(req)
+	if err == nil {
+		assert.Equal(p.t, p.major, res.ProtoMajor, "unexpected protocol for %s", req.URL)
+	}
+	return res, err
 }

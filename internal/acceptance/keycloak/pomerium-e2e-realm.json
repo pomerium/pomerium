@@ -546,7 +546,7 @@
     "alwaysDisplayInConsole" : false,
     "clientAuthenticatorType" : "client-secret",
     "secret" : "pomerium-e2e-secret",
-    "redirectUris" : [ "https://authenticate.localhost.pomerium.io/oauth2/callback", "https://authenticate.localhost.pomerium.io:8443/oauth2/callback" ],
+    "redirectUris" : [ "https://authenticate.localhost.pomerium.io/oauth2/callback", "https://authenticate.localhost.pomerium.io:8443/oauth2/callback", "https://reload-authenticate.localhost.pomerium.io:8444/oauth2/callback", "https://session-authenticate.localhost.pomerium.io:8445/oauth2/callback" ],
     "webOrigins" : [ "https://app.localhost.pomerium.io:8443", "https://authenticate.localhost.pomerium.io", "https://app.localhost.pomerium.io", "https://authenticate.localhost.pomerium.io:8443" ],
     "notBefore" : 0,
     "bearerOnly" : false,
@@ -591,6 +591,68 @@
       "consentRequired" : false,
       "config" : {
         "included.client.audience" : "pomerium",
+        "id.token.claim" : "true",
+        "access.token.claim" : "true",
+        "userinfo.token.claim" : "true"
+      }
+    } ],
+    "defaultClientScopes" : [ "openid", "profile", "groups", "email" ],
+    "optionalClientScopes" : [ "offline_access" ]
+  }, {
+    "id" : "4bdf79d8-46ea-5322-8540-29edba9d6466",
+    "clientId" : "partner",
+    "name" : "Partner Portal",
+    "description" : "OIDC client that asks for consent",
+    "surrogateAuthRequired" : false,
+    "enabled" : true,
+    "alwaysDisplayInConsole" : false,
+    "clientAuthenticatorType" : "client-secret",
+    "secret" : "partner-e2e-secret",
+    "redirectUris" : [ "https://authenticate.localhost.pomerium.io/oauth2/callback", "https://authenticate.localhost.pomerium.io:8443/oauth2/callback" ],
+    "webOrigins" : [ "https://app.localhost.pomerium.io:8443", "https://authenticate.localhost.pomerium.io", "https://app.localhost.pomerium.io", "https://authenticate.localhost.pomerium.io:8443" ],
+    "notBefore" : 0,
+    "bearerOnly" : false,
+    "consentRequired" : true,
+    "standardFlowEnabled" : true,
+    "implicitFlowEnabled" : false,
+    "directAccessGrantsEnabled" : false,
+    "serviceAccountsEnabled" : false,
+    "publicClient" : false,
+    "frontchannelLogout" : true,
+    "protocol" : "openid-connect",
+    "attributes" : {
+      "realm_client" : "false",
+      "oidc.ciba.grant.enabled" : "false",
+      "backchannel.logout.session.required" : "true",
+      "post.logout.redirect.uris" : "https://authenticate.localhost.pomerium.io:8443/.pomerium/signed_out##https://authenticate.localhost.pomerium.io/.pomerium/signed_out##https://app.localhost.pomerium.io:8443/.pomerium/signed_out##https://app.localhost.pomerium.io/.pomerium/signed_out",
+      "oauth2.device.authorization.grant.enabled" : "false",
+      "backchannel.logout.revoke.offline.tokens" : "false"
+    },
+    "authenticationFlowBindingOverrides" : { },
+    "fullScopeAllowed" : true,
+    "nodeReRegistrationTimeout" : -1,
+    "protocolMappers" : [ {
+      "id" : "928299cb-4b65-52f8-88e4-7104475ff755",
+      "name" : "department",
+      "protocol" : "openid-connect",
+      "protocolMapper" : "oidc-usermodel-attribute-mapper",
+      "consentRequired" : false,
+      "config" : {
+        "user.attribute" : "department",
+        "id.token.claim" : "true",
+        "access.token.claim" : "true",
+        "claim.name" : "department",
+        "jsonType.label" : "String",
+        "userinfo.token.claim" : "true"
+      }
+    }, {
+      "id" : "5c1e49c3-9607-579c-9381-184e2a80234b",
+      "name" : "audience-mapper",
+      "protocol" : "openid-connect",
+      "protocolMapper" : "oidc-audience-mapper",
+      "consentRequired" : false,
+      "config" : {
+        "included.client.audience" : "partner",
         "id.token.claim" : "true",
         "access.token.claim" : "true",
         "userinfo.token.claim" : "true"
