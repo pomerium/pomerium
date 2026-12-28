@@ -246,6 +246,14 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		return
 	}
 
+	if authReq.GetHost() == "" {
+		log.Ctx(ctx).Info().
+			Str("auth-req-id", code.Id).
+			Msg("mcp/token/auth-code: authorization request is not bound to a host")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
+		return
+	}
+
 	log.Ctx(ctx).Debug().
 		Str("session-id", authReq.SessionId).
 		Str("user-id", authReq.UserId).
@@ -298,6 +306,7 @@ func (srv *Handler) handleAuthorizationCodeToken(w http.ResponseWriter, r *http.
 		IssuedAt:             timestamppb.Now(),
 		ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 		Scopes:               authReq.GetScopes(),
+		Host:                 authReq.GetHost(),
 	}
 
 	log.Ctx(ctx).Debug().
@@ -550,6 +559,14 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	if refreshTokenRecord.Host == "" {
+		log.Ctx(ctx).Info().
+			Str("refresh-token-id", refreshTokenRecord.Id).
+			Msg("mcp/token/refresh: refresh token is not bound to a host")
+		oauth21.ErrorResponse(w, http.StatusBadRequest, oauth21.InvalidGrant)
+		return
+	}
+
 	log.Ctx(ctx).Debug().
 		Str("refresh-token-id", refreshTokenRecord.Id).
 		Str("user-id", refreshTokenRecord.UserId).
@@ -588,6 +605,7 @@ func (srv *Handler) handleRefreshTokenGrant(w http.ResponseWriter, r *http.Reque
 		IssuedAt:             timestamppb.Now(),
 		ExpiresAt:            timestamppb.New(time.Now().Add(RefreshTokenTTL)),
 		Scopes:               refreshTokenRecord.Scopes,
+		Host:                 refreshTokenRecord.Host,
 	}
 
 	log.Ctx(ctx).Debug().
@@ -757,7 +775,7 @@ func (srv *Handler) createTokenResponse(
 	refreshTokenRecord *oauth21proto.MCPRefreshToken,
 	scopes []string,
 ) (*oauth21proto.TokenResponse, error) {
-	accessToken, err := srv.GetAccessTokenForSessionWithVersion(sessionID, sessionRecordVersion, sessionExpiresAt)
+	accessToken, err := srv.GetHostBoundAccessToken(sessionID, sessionRecordVersion, sessionExpiresAt, refreshTokenRecord.GetHost())
 	if err != nil {
 		return nil, fmt.Errorf("create access token: %w", err)
 	}

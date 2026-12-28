@@ -2059,6 +2059,10 @@ func (m *Route) validate(all bool) error {
 
 	}
 
+	if m.AllowServiceWorkers != nil {
+		// no validation rules for AllowServiceWorkers
+	}
+
 	if m.NamespaceName != nil {
 		// no validation rules for NamespaceName
 	}

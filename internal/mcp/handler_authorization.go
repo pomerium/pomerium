@@ -81,6 +81,7 @@ func (srv *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	v.UserId = userID
 	v.SessionId = sessionID
+	v.Host = r.Host
 
 	log.Ctx(ctx).Debug().
 		Str("session-id", sessionID).

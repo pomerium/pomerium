@@ -222,7 +222,7 @@ func (a *Authorize) getMCPSession(
 	if !ok {
 		return nil, fmt.Errorf("authorization header does not use the Bearer scheme: %w", sessions.ErrNoSessionFound)
 	}
-	sessionID, sessionRecordVersion, err := a.state.Load().mcp.GetSessionAndVersionFromAccessToken(accessToken)
+	sessionID, sessionRecordVersion, err := a.state.Load().mcp.GetSessionAndVersionFromAccessToken(accessToken, hreq.Host)
 	if err != nil {
 		return nil, fmt.Errorf("no session found for access token: %w: %w", err, sessions.ErrNoSessionFound)
 	}
@@ -235,6 +235,10 @@ func (a *Authorize) getMCPSession(
 	record, err := storage.GetDataBrokerRecord(ctx, grpcutil.GetTypeURL(new(session.Session)), sessionID, sessionRecordVersion)
 	if storage.IsNotFound(err) {
 		return nil, fmt.Errorf("session databroker record not found: %w", sessions.ErrNoSessionFound)
+	} else if err != nil {
+		// Don't report this as a missing session: a transient databroker error
+		// would tell the client to discard a token that may still be valid.
+		return nil, fmt.Errorf("error getting session databroker record: %w", err)
 	}
 
 	msg, err := record.GetData().UnmarshalNew()
@@ -245,6 +249,13 @@ func (a *Authorize) getMCPSession(
 	s, ok := msg.(*session.Session)
 	if !ok {
 		return nil, fmt.Errorf("unexpected session type: %T: %w", msg, sessions.ErrNoSessionFound)
+	}
+
+	// The access token's own expiry is fixed when it is issued, so the current
+	// session must be checked too. An expired session is treated as missing so
+	// that the client is told to re-authenticate.
+	if err := s.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid session: %w: %w", err, sessions.ErrNoSessionFound)
 	}
 
 	return s, nil

@@ -45,4 +45,7 @@ message MCPRefreshToken {
 
   // Whether this refresh token has been revoked
   bool revoked = 9;
+
+  // The host of the authorization request this refresh token descends from
+  string host = 10;
 }

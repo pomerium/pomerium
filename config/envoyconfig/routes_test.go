@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
@@ -282,8 +283,11 @@ func TestTimeouts(t *testing.T) {
 					"terminal": true
 				},
 				{
-					"connectionProperties": {
-						"sourceIp": true
+					"cookie": {
+						"name": "pomerium_affinity",
+						"path": "/",
+						"ttl":  "31536000s",
+						"attributes": [{"name":"Secure"}]
 					},
 					"terminal": true
 				}
@@ -396,14 +400,14 @@ func Test_buildPolicyRoutes(t *testing.T) {
 		8: "301084c3bd94c1ed",
 	}
 	routeChecksums := []string{
-		1: "2613870869198058690",
-		2: "8268083250664380775",
-		3: "11705837657304429840",
-		4: "17823036213921844015",
-		5: "10629448402425304356",
-		6: "800362634313263942",
-		7: "15564675672513137646",
-		8: "9572416118952349043",
+		1: "8171941706053212057",
+		2: "5937899659371981264",
+		3: "2475237139080264094",
+		4: "18187851565542903028",
+		5: "16351229157910297025",
+		6: "4439559248793575227",
+		7: "4771878462961139704",
+		8: "216896732561207116",
 	}
 
 	b := &Builder{filemgr: filemgr.NewManager()}
@@ -447,8 +451,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -459,6 +466,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -517,8 +525,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -530,6 +541,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -589,8 +601,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -601,6 +616,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -662,8 +678,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -674,6 +693,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -733,8 +753,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -748,6 +771,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 				"requestHeadersToRemove": [
 					"HEADER-KEY"
 				],
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -806,8 +830,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -818,6 +845,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -876,8 +904,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -889,6 +920,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -947,8 +979,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -960,6 +995,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1039,8 +1075,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1051,6 +1090,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							{ "enabled": false, "upgradeType": "spdy/3.1"}
 						]
 					},
+					"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 					"responseHeadersToAdd": [
 						{
 							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1131,8 +1171,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1145,6 +1188,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect", "connectConfig": {} }
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1167,7 +1211,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "3647913599921171018",
+								"route_checksum": "17672377081864900049",
 								"route_id": "98f90d58022ca963"
 							}
 						}
@@ -1204,8 +1248,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1218,6 +1265,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect" }
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1240,7 +1288,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "13081167397038533592",
+								"route_checksum": "13613592634842960788",
 								"route_id": "81175a3a9df11dd8"
 							}
 						}
@@ -1298,8 +1346,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1312,6 +1363,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						{ "enabled": true, "upgradeType": "connect-udp", "connectConfig": {} }
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1334,7 +1386,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "8135161070682931853",
+								"route_checksum": "14819203243028072140",
 								"route_id": "ad0a23467bbdb773"
 							}
 						}
@@ -1396,8 +1448,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1413,6 +1468,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"x-pomerium-jwt-assertion-for",
 						"x-email"
 					],
+					"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 					"responseHeadersToAdd": [
 						{
 							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1435,7 +1491,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"checkSettings": {
 								"contextExtensions": {
 									"internal": "false",
-									"route_checksum": "13567235349126195132",
+									"route_checksum": "1042924370039073091",
 									"route_id": "1013c6be524d7fbd"
 								}
 							}
@@ -1494,8 +1550,11 @@ func Test_buildPolicyRoutes(t *testing.T) {
 								"terminal": true
 							},
 							{
-								"connectionProperties": {
-									"sourceIp": true
+								"cookie": {
+									"name": "pomerium_affinity",
+									"path": "/",
+									"ttl":  "31536000s",
+									"attributes": [{"name":"Secure"}]
 								},
 								"terminal": true
 							}
@@ -1511,6 +1570,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"x-pomerium-jwt-assertion",
 						"x-pomerium-jwt-assertion-for"
 					],
+					"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 					"responseHeadersToAdd": [
 						{
 							"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1533,7 +1593,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"checkSettings": {
 								"contextExtensions": {
 									"internal": "false",
-									"route_checksum": "15600543390353135552",
+									"route_checksum": "5374700225445458162",
 									"route_id": "a81e6b1e66c1e2cd"
 								}
 							}
@@ -1630,8 +1690,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1642,6 +1705,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1664,7 +1728,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "8593480224543838765",
+								"route_checksum": "11157473789842430141",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1702,8 +1766,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1714,6 +1781,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1736,7 +1804,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "12180478294660661186",
+								"route_checksum": "5551197056237776967",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1779,8 +1847,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1791,6 +1862,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1813,7 +1885,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "4768441198986943248",
+								"route_checksum": "5606693413905297853",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1851,8 +1923,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1863,6 +1938,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1885,7 +1961,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "14667567765900815667",
+								"route_checksum": "9371133345819973583",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1923,8 +1999,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -1935,6 +2014,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -1957,7 +2037,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "14204336502092938947",
+								"route_checksum": "8358000101905203035",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -2000,8 +2080,11 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 							"terminal": true
 						},
 						{
-							"connectionProperties": {
-								"sourceIp": true
+							"cookie": {
+								"name": "pomerium_affinity",
+								"path": "/",
+								"ttl":  "31536000s",
+								"attributes": [{"name":"Secure"}]
 							},
 							"terminal": true
 						}
@@ -2012,6 +2095,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						{ "enabled": false, "upgradeType": "spdy/3.1"}
 					]
 				},
+				"responseHeadersToRemove": ["NEL", "Report-To", "Reporting-Endpoints"],
 				"responseHeadersToAdd": [
 					{
 						"appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
@@ -2034,7 +2118,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "16860407883891140515",
+								"route_checksum": "9589270916571645695",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -2511,4 +2595,37 @@ func Test_statefulSessionFilterEnabledForConsoleRoutes(t *testing.T) {
 			assert.NotEqual(t, "x-pomerium-upstream-cluster", h.Header.Key)
 		}
 	})
+}
+
+func Test_buildPolicyRoutesAllowServiceWorkers(t *testing.T) {
+	t.Parallel()
+
+	b := &Builder{filemgr: filemgr.NewManager()}
+	for _, tc := range []struct {
+		name   string
+		value  nullable.Value[bool]
+		expect *structpb.Value
+	}{
+		{"default", nullable.Value[bool]{}, nil},
+		{"false", nullable.From(false), nil},
+		{"true", nullable.From(true), structpb.NewBoolValue(true)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			policy := config.Policy{
+				From: "https://example.com",
+				To:   mustParseWeightedURLs(t, "https://to.example.com"),
+			}
+			policy.AllowServiceWorkers = tc.value
+			routes, err := b.buildRoutesForPoliciesWithHost(config.New(&config.Options{
+				SharedKey: cryptutil.NewBase64Key(),
+				Policies:  []config.Policy{policy},
+			}), "example.com")
+			require.NoError(t, err)
+			require.Len(t, routes, 1)
+			testutil.AssertProtoEqual(t, tc.expect,
+				routes[0].GetMetadata().GetFilterMetadata()["envoy.filters.http.lua"].GetFields()["allow_service_workers"])
+		})
+	}
 }

@@ -23,7 +23,6 @@ import (
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/errgrouputil"
-	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/contextutil"
@@ -194,7 +193,7 @@ func New(
 ) (*Evaluator, error) {
 	cfg := getConfig(options...)
 
-	err := updateStore(store, cfg)
+	err := updateStore(ctx, store, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -319,7 +318,7 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 	var headersOutput *HeadersResponse
 	eg.Go(func() error {
 		var err error
-		headersOutput, err = e.evaluateHeaders(ctx, req)
+		headersOutput, err = e.headersEvaluators.Evaluate(ctx, req)
 		return err
 	})
 
@@ -414,17 +413,6 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 	})
 }
 
-func (e *Evaluator) evaluateHeaders(ctx context.Context, req *Request) (*HeadersResponse, error) {
-	res, err := e.headersEvaluators.Evaluate(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-
-	carryOverJWTAssertion(res.Headers, req.HTTP.Headers)
-
-	return res, nil
-}
-
 func (e *Evaluator) getClientCA(policy *config.Policy) (string, error) {
 	if policy != nil && policy.TLSDownstreamClientCA != "" {
 		bs, err := base64.StdEncoding.DecodeString(policy.TLSDownstreamClientCA)
@@ -437,11 +425,12 @@ func (e *Evaluator) getClientCA(policy *config.Policy) (string, error) {
 	return string(e.clientCA), nil
 }
 
-func updateStore(store *store.Store, cfg *evaluatorConfig) error {
+func updateStore(ctx context.Context, store *store.Store, cfg *evaluatorConfig) error {
 	jwk, err := getJWK(cfg)
 	if err != nil {
 		return fmt.Errorf("authorize: couldn't create signer: %w", err)
 	}
+	jwtAssertionKeys := getJWTAssertionKeys(ctx, cfg)
 
 	store.UpdateGoogleCloudServerlessAuthenticationServiceAccount(
 		cfg.GoogleCloudServerlessAuthenticationServiceAccount,
@@ -451,6 +440,7 @@ func updateStore(store *store.Store, cfg *evaluatorConfig) error {
 	store.UpdateDefaultJWTIssuerFormat(cfg.DefaultJWTIssuerFormat)
 	store.UpdateRoutePolicies(cfg.Policies)
 	store.UpdateSigningKey(jwk)
+	store.UpdateJWTAssertionKeys(jwtAssertionKeys)
 	store.UpdateMCPAccessTokenProvider(cfg.MCPAccessTokenProvider)
 
 	return nil
@@ -490,17 +480,18 @@ func safeEval(ctx context.Context, q rego.PreparedEvalQuery, options ...rego.Eva
 	return resultSet, err
 }
 
-// carryOverJWTAssertion copies assertion JWT from request to response
-// note that src keys are expected to be http.CanonicalHeaderKey
-func carryOverJWTAssertion(dst http.Header, src map[string]string) {
-	jwtForKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertionFor)
-	jwtFor, ok := src[jwtForKey]
-	if ok && jwtFor != "" {
-		dst.Add(jwtForKey, jwtFor)
-		return
+// getJWTAssertionKeys returns the public keys used to verify JWT assertions
+// issued by this Pomerium. If the signing key cannot be parsed, an empty key
+// set is returned, so no JWT assertion verifies.
+func getJWTAssertionKeys(ctx context.Context, cfg *evaluatorConfig) jose.JSONWebKeySet {
+	var keys jose.JSONWebKeySet
+	jwks, err := cryptutil.PublicJWKsFromBytes(cfg.SigningKey)
+	if err != nil {
+		log.Ctx(ctx).Error().Err(err).Msg("authorize: invalid signing key, JWT assertions will not be carried over")
+		return keys
 	}
-	jwtFor, ok = src[httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion)]
-	if ok && jwtFor != "" {
-		dst.Add(jwtForKey, jwtFor)
+	for _, k := range jwks {
+		keys.Keys = append(keys.Keys, *k)
 	}
+	return keys
 }

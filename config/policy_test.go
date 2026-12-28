@@ -367,6 +367,23 @@ func TestPolicy_FromToPb(t *testing.T) {
 		assert.True(t, result.SplitExternalLocalOriginErrors.Value)
 	})
 
+	t.Run("allow service workers", func(t *testing.T) {
+		for _, v := range []nullable.Value[bool]{{}, nullable.From(false), nullable.From(true)} {
+			p := &Policy{
+				From: "https://example.com",
+				To:   mustParseWeightedURLs(t, "http://localhost"),
+			}
+			p.AllowServiceWorkers = v
+
+			pbPolicy, err := p.ToProto()
+			require.NoError(t, err)
+
+			policyFromProto, err := NewPolicyFromProto(pbPolicy)
+			require.NoError(t, err)
+			assert.Equal(t, v, policyFromProto.AllowServiceWorkers)
+		}
+	})
+
 	t.Run("session recording", func(t *testing.T) {
 		p := &Policy{
 			From: "ssh://example.com",

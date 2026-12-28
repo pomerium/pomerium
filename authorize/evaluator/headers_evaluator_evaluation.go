@@ -15,6 +15,7 @@ import (
 
 	envoy_config_cluster_v3 "github.com/envoyproxy/go-control-plane/envoy/config/cluster/v3"
 	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -112,7 +113,7 @@ func (e *headersEvaluatorEvaluation) fillMCPHeaders(_ context.Context) error {
 	}
 
 	if e.request.Policy.IsMCPClient() {
-		accessToken, err := p.GetAccessTokenForSession(e.request.Session.ID, time.Now().Add(5*time.Minute))
+		accessToken, err := p.GetCrossHostAccessToken(e.request.Session.ID, time.Now().Add(5*time.Minute))
 		if err != nil {
 			return fmt.Errorf("authorize/header-evaluator: error getting MCP access token: %w", err)
 		}
@@ -189,9 +190,9 @@ func (e *headersEvaluatorEvaluation) fillRoutingKeyHeaders() {
 		return
 	}
 
-	if e.request.Policy.LoadBalancingPolicy.Value.ToEnvoy() == envoy_config_cluster_v3.Cluster_RING_HASH ||
-		e.request.Policy.LoadBalancingPolicy.Value.ToEnvoy() == envoy_config_cluster_v3.Cluster_MAGLEV {
-		e.response.Headers.Add("x-pomerium-routing-key", cryptoSHA256(e.request.Session.ID))
+	if e.request.Session.ID != "" && (e.request.Policy.LoadBalancingPolicy.Value.ToEnvoy() == envoy_config_cluster_v3.Cluster_RING_HASH ||
+		e.request.Policy.LoadBalancingPolicy.Value.ToEnvoy() == envoy_config_cluster_v3.Cluster_MAGLEV) {
+		e.response.Headers.Add(httputil.HeaderPomeriumRoutingKey, cryptoSHA256(e.request.Session.ID))
 	}
 }
 
@@ -239,7 +240,62 @@ func (e *headersEvaluatorEvaluation) fillHeaders(ctx context.Context) error {
 	e.fillGoogleCloudServerlessHeaders(ctx)
 	e.fillRoutingKeyHeaders()
 	e.fillSetRequestHeaders(ctx)
+	e.fillJWTAssertionForHeader(ctx)
 	e.removeCallerCredentials()
+	return nil
+}
+
+// fillJWTAssertionForHeader preserves the original user context across a
+// chain of Pomerium-protected services: the caller's
+// X-Pomerium-Jwt-Assertion-For header, or failing that its
+// X-Pomerium-Jwt-Assertion header, is passed upstream as
+// X-Pomerium-Jwt-Assertion-For.
+//
+// The value is carried over only if it is a JWT assertion signed by this
+// Pomerium and not expired. Otherwise it is dropped, and any
+// X-Pomerium-Jwt-Assertion-For header from the caller is removed, so the
+// upstream never receives a value Pomerium did not issue. A value the route
+// sets itself (via set_request_headers) is kept.
+func (e *headersEvaluatorEvaluation) fillJWTAssertionForHeader(ctx context.Context) {
+	jwtForKey := httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertionFor)
+	if _, set := e.response.Headers[jwtForKey]; set {
+		return
+	}
+
+	headers := e.request.HTTP.Headers
+	source, rawJWT := jwtForKey, headers[jwtForKey]
+	if rawJWT == "" {
+		source = httputil.CanonicalHeaderKey(httputil.HeaderPomeriumJWTAssertion)
+		rawJWT = headers[source]
+	}
+	if rawJWT != "" {
+		err := verifyJWTAssertion(rawJWT, e.evaluator.store.GetJWTAssertionKeys(), e.now)
+		if err == nil {
+			e.response.Headers.Set(jwtForKey, rawJWT)
+			return
+		}
+		log.Ctx(ctx).Debug().Err(err).Str("header", source).
+			Msg("authorize/header-evaluator: not carrying over invalid JWT assertion")
+	}
+
+	if _, ok := headers[jwtForKey]; ok {
+		e.removeCallerHeader(jwtForKey)
+	}
+}
+
+// verifyJWTAssertion checks that rawJWT is signed with our own keys
+func verifyJWTAssertion(rawJWT string, keys jose.JSONWebKeySet, now time.Time) error {
+	tok, err := jwt.ParseSigned(rawJWT, cryptutil.SigningKeyAlgorithms)
+	if err != nil {
+		return fmt.Errorf("invalid JWT: %w", err)
+	}
+	var claims jwt.Claims
+	if err := tok.Claims(keys, &claims); err != nil {
+		return fmt.Errorf("invalid JWT signature: %w", err)
+	}
+	if err := claims.ValidateWithLeeway(jwt.Expected{Time: now}, jwt.DefaultLeeway); err != nil {
+		return fmt.Errorf("invalid JWT claims: %w", err)
+	}
 	return nil
 }
 

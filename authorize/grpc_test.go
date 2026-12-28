@@ -16,9 +16,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -450,52 +447,6 @@ func Test_MCP_TraceAttributes(t *testing.T) {
 	req.Attributes.Request.Http.Body = ""
 	mcpReq, err = evaluator.RequestMCPFromCheckRequest(req)
 	assert.Error(t, err, "should fail to parse empty body")
-}
-
-type mockDataBrokerServiceClient struct {
-	databroker.DataBrokerServiceClient
-
-	get func(ctx context.Context, in *databroker.GetRequest, opts ...grpc.CallOption) (*databroker.GetResponse, error)
-	put func(ctx context.Context, in *databroker.PutRequest, opts ...grpc.CallOption) (*databroker.PutResponse, error)
-}
-
-func (m mockDataBrokerServiceClient) Get(ctx context.Context, in *databroker.GetRequest, opts ...grpc.CallOption) (*databroker.GetResponse, error) {
-	return m.get(ctx, in, opts...)
-}
-
-func (m mockDataBrokerServiceClient) Put(ctx context.Context, in *databroker.PutRequest, opts ...grpc.CallOption) (*databroker.PutResponse, error) {
-	return m.put(ctx, in, opts...)
-}
-
-// Patch emulates the patch operation using Get and Put. (This is not atomic.)
-func (m mockDataBrokerServiceClient) Patch(ctx context.Context, in *databroker.PatchRequest, opts ...grpc.CallOption) (*databroker.PatchResponse, error) {
-	var records []*databroker.Record
-	for _, record := range in.GetRecords() {
-		getResponse, err := m.Get(ctx, &databroker.GetRequest{
-			Type: record.GetType(),
-			Id:   record.GetId(),
-		}, opts...)
-		if storage.IsNotFound(err) {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-
-		existing := getResponse.GetRecord()
-		if err := storage.PatchRecord(existing, record, in.GetFieldMask()); err != nil {
-			return nil, status.Error(codes.Unknown, err.Error())
-		}
-
-		records = append(records, record)
-	}
-	putResponse, err := m.Put(ctx, &databroker.PutRequest{Records: records}, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return &databroker.PatchResponse{
-		ServerVersion: putResponse.GetServerVersion(),
-		Records:       putResponse.GetRecords(),
-	}, nil
 }
 
 func TestAuthorizeSyncQuerier(t *testing.T) {

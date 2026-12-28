@@ -17,7 +17,6 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/evaluator"
-	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/testutil"
 	hpke_handlers "github.com/pomerium/pomerium/pkg/hpke/handlers"
@@ -253,12 +252,24 @@ func TestAuthorize_handleResult(t *testing.T) {
 		assert.Equal(t, int32(200), int32(res.GetDeniedResponse().GetStatus().GetCode())) // MCP uses 200 OK with JSON-RPC error
 
 		body := res.GetDeniedResponse().GetBody()
-		assert.Contains(t, body, `"jsonrpc":"2.0"`)
-		assert.Contains(t, body, `"id":42`)
-		assert.Contains(t, body, `"error"`)
-		assert.Contains(t, body, `"code":-32602`) // Invalid params error code
-		assert.Contains(t, body, "access denied")
-		assert.Contains(t, body, "test-request-id-123")
+		var rpcResp struct {
+			JSONRPC string `json:"jsonrpc"`
+			ID      int    `json:"id"`
+			Error   struct {
+				Code    int    `json:"code"`
+				Message string `json:"message"`
+				Data    struct {
+					RequestID string `json:"request_id"`
+				} `json:"data"`
+			} `json:"error"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(body), &rpcResp))
+		assert.Equal(t, "2.0", rpcResp.JSONRPC)
+		assert.Equal(t, 42, rpcResp.ID)
+		assert.Equal(t, -32602, rpcResp.Error.Code)
+		assert.Contains(t, rpcResp.Error.Message, "access denied")
+		assert.Contains(t, rpcResp.Error.Message, "test-request-id-123")
+		assert.Equal(t, "test-request-id-123", rpcResp.Error.Data.RequestID)
 
 		headers := res.GetDeniedResponse().GetHeaders()
 
@@ -279,6 +290,13 @@ func TestAuthorize_handleResult(t *testing.T) {
 		assert.True(t, contentTypeFound, "Content-Type header should be set")
 		assert.True(t, cacheControlFound, "Cache-Control header should be set")
 		assert.True(t, corsOriginFound, "CORS Access-Control-Allow-Origin header should be set")
+	})
+	t.Run("mcp-route-denied-zero-id", func(t *testing.T) {
+		ctx := requestid.WithValue(t.Context(), "zero-id-test")
+		res := deniedResponseForMCP(ctx, mustID(0.0))
+		body := res.GetDeniedResponse().GetBody()
+		assert.Contains(t, body, `"id":0`)
+		assert.Contains(t, body, "zero-id-test")
 	})
 	t.Run("mcp-request-with-tool-call-denied", func(t *testing.T) {
 		ctx := t.Context()
@@ -341,25 +359,7 @@ func TestAuthorize_handleResult(t *testing.T) {
 func TestAuthorize_okResponse(t *testing.T) {
 	t.Parallel()
 
-	opt := &config.Options{
-		AuthenticateURLString: "https://authenticate.example.com",
-		Policies: []config.Policy{{
-			From: "https://example.com",
-			To:   mustParseWeightedURLs(t, "https://to.example.com"),
-			SubPolicies: []config.SubPolicy{{
-				Rego: []string{"allow = true"},
-			}},
-		}},
-		JWTClaimsHeaders: config.NewJWTClaimHeaders("email"),
-	}
 	a := &Authorize{}
-	a.currentConfig.Store(config.New(opt))
-	a.state.Store(new(authorizeState))
-	a.store = store.New()
-	pe, err := newPolicyEvaluator(t.Context(), opt, a.store, nil)
-	require.NoError(t, err)
-	a.state.Load().evaluator = pe
-
 	tests := []struct {
 		name  string
 		reply *evaluator.Result
@@ -367,27 +367,6 @@ func TestAuthorize_okResponse(t *testing.T) {
 	}{
 		{
 			"ok reply",
-			&evaluator.Result{Allow: evaluator.NewRuleResult(true)},
-			&envoy_service_auth_v3.CheckResponse{
-				Status: &status.Status{Code: 0, Message: "OK"},
-			},
-		},
-		{
-			"ok reply with k8s svc",
-			&evaluator.Result{Allow: evaluator.NewRuleResult(true)},
-			&envoy_service_auth_v3.CheckResponse{
-				Status: &status.Status{Code: 0, Message: "OK"},
-			},
-		},
-		{
-			"ok reply with k8s svc impersonate",
-			&evaluator.Result{Allow: evaluator.NewRuleResult(true)},
-			&envoy_service_auth_v3.CheckResponse{
-				Status: &status.Status{Code: 0, Message: "OK"},
-			},
-		},
-		{
-			"ok reply with jwt claims header",
 			&evaluator.Result{Allow: evaluator.NewRuleResult(true)},
 			&envoy_service_auth_v3.CheckResponse{
 				Status: &status.Status{Code: 0, Message: "OK"},
@@ -667,138 +646,6 @@ func mustParseWeightedURLs(t *testing.T, urls ...string) []config.WeightedURL {
 	return wu
 }
 
-func TestRequireLogin(t *testing.T) {
-	t.Parallel()
-
-	opt := config.NewDefaultOptions()
-	opt.DataBroker.ServiceURL = "https://databroker.example.com"
-	opt.SharedKey = "E8wWIMnihUx+AUfRegAQDNs8eRb3UrB5G3zlJW9XJDM="
-	opt.SigningKey = "LS0tLS1CRUdJTiBFQyBQUklWQVRFIEtFWS0tLS0tCk1IY0NBUUVFSUJlMFRxbXJkSXBZWE03c3pSRERWYndXOS83RWJHVWhTdFFJalhsVHNXM1BvQW9HQ0NxR1NNNDkKQXdFSG9VUURRZ0FFb0xaRDI2bEdYREhRQmhhZkdlbEVmRDdlNmYzaURjWVJPVjdUbFlIdHF1Y1BFL2hId2dmYQpNY3FBUEZsRmpueUpySXJhYTFlQ2xZRTJ6UktTQk5kNXBRPT0KLS0tLS1FTkQgRUMgUFJJVkFURSBLRVktLS0tLQo="
-
-	hpkePrivateKey, err := opt.GetHPKEPrivateKey()
-	require.NoError(t, err)
-
-	authnSrv := httptest.NewServer(hpke_handlers.HPKEPublicKeyHandler(hpkePrivateKey.PublicKey()))
-	t.Cleanup(authnSrv.Close)
-	opt.AuthenticateURLString = authnSrv.URL
-
-	a, err := New(t.Context(), config.New(opt))
-	require.NoError(t, err)
-
-	t.Run("accept empty", func(t *testing.T) {
-		res, err := a.requireLoginResponse(t.Context(),
-			&envoy_service_auth_v3.CheckRequest{},
-			&evaluator.Request{})
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusFound, int(res.GetDeniedResponse().GetStatus().GetCode()))
-	})
-	t.Run("accept html", func(t *testing.T) {
-		res, err := a.requireLoginResponse(t.Context(),
-			&envoy_service_auth_v3.CheckRequest{
-				Attributes: &envoy_service_auth_v3.AttributeContext{
-					Request: &envoy_service_auth_v3.AttributeContext_Request{
-						Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-							Headers: map[string]string{
-								"accept": "*/*",
-							},
-						},
-					},
-				},
-			},
-			&evaluator.Request{})
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusFound, int(res.GetDeniedResponse().GetStatus().GetCode()))
-	})
-	t.Run("accept json", func(t *testing.T) {
-		res, err := a.requireLoginResponse(t.Context(),
-			&envoy_service_auth_v3.CheckRequest{
-				Attributes: &envoy_service_auth_v3.AttributeContext{
-					Request: &envoy_service_auth_v3.AttributeContext_Request{
-						Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-							Headers: map[string]string{
-								"accept": "application/json",
-							},
-						},
-					},
-				},
-			},
-			&evaluator.Request{})
-		require.NoError(t, err)
-		assert.Equal(t, http.StatusUnauthorized, int(res.GetDeniedResponse().GetStatus().GetCode()))
-	})
-}
-
-func Test_deniedResponseForMCP(t *testing.T) {
-	t.Parallel()
-
-	t.Run("basic mcp denied response", func(t *testing.T) {
-		ctx := t.Context()
-		ctx = requestid.WithValue(ctx, "test-request-id-456")
-
-		res := deniedResponseForMCP(ctx, mustID(123.0))
-
-		assert.NotNil(t, res)
-		assert.NotNil(t, res.GetDeniedResponse())
-		assert.Equal(t, int32(200), int32(res.GetDeniedResponse().GetStatus().GetCode()))
-		body := res.GetDeniedResponse().GetBody()
-
-		var jsonRPCError struct {
-			JSONrpc string `json:"jsonrpc"`
-			ID      int    `json:"id"`
-			Error   struct {
-				Code    int    `json:"code"`
-				Message string `json:"message"`
-				Data    struct {
-					RequestID string `json:"request_id"`
-				} `json:"data"`
-			} `json:"error"`
-		}
-
-		err := json.Unmarshal([]byte(body), &jsonRPCError)
-		require.NoError(t, err, "Response body should be valid JSON")
-
-		assert.Equal(t, "2.0", jsonRPCError.JSONrpc)
-		assert.Equal(t, 123, jsonRPCError.ID)
-		assert.Equal(t, -32602, jsonRPCError.Error.Code) // Invalid params error
-		assert.Contains(t, jsonRPCError.Error.Message, "access denied")
-		assert.Contains(t, jsonRPCError.Error.Message, "test-request-id-456")
-		assert.Equal(t, "test-request-id-456", jsonRPCError.Error.Data.RequestID)
-
-		headers := res.GetDeniedResponse().GetHeaders()
-
-		headerMap := make(map[string]string)
-		for _, header := range headers {
-			headerMap[header.GetHeader().GetKey()] = header.GetHeader().GetValue()
-		}
-
-		assert.Equal(t, "application/json", headerMap["Content-Type"])
-		assert.Equal(t, "no-cache", headerMap["Cache-Control"])
-		assert.Equal(t, "*", headerMap["Access-Control-Allow-Origin"])
-	})
-
-	t.Run("different request id", func(t *testing.T) {
-		ctx := t.Context()
-		ctx = requestid.WithValue(ctx, "different-request-id")
-
-		res := deniedResponseForMCP(ctx, mustID(999.0))
-
-		body := res.GetDeniedResponse().GetBody()
-		assert.Contains(t, body, `"id":999`)
-		assert.Contains(t, body, "different-request-id")
-	})
-
-	t.Run("zero id", func(t *testing.T) {
-		ctx := t.Context()
-		ctx = requestid.WithValue(ctx, "zero-id-test")
-
-		res := deniedResponseForMCP(ctx, mustID(0.0))
-
-		body := res.GetDeniedResponse().GetBody()
-		assert.Contains(t, body, `"id":0`)
-		assert.Contains(t, body, "zero-id-test")
-	})
-}
-
 func assertContainsHeaderValue(t *testing.T, key, value string, headers []*envoy_config_core_v3.HeaderValueOption) {
 	t.Helper()
 	for _, h := range headers {
@@ -812,162 +659,51 @@ func assertContainsHeaderValue(t *testing.T, key, value string, headers []*envoy
 
 func TestShouldRedirect(t *testing.T) {
 	t.Parallel()
-	t.Run("empty", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{}, &evaluator.Request{}))
-	})
-	t.Run("mcp", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		cfg.Options.RuntimeFlags[config.RuntimeFlagMCP] = true
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{}, &evaluator.Request{}))
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{}, &evaluator.Request{
-			Policy: &config.Policy{
-				MCP: &config.MCP{
-					Server: &config.MCPServer{},
-				},
-			},
-		}))
-		cfg.Options.RuntimeFlags[config.RuntimeFlagMCP] = false
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{}, &evaluator.Request{
-			Policy: &config.Policy{
-				MCP: &config.MCP{
-					Server: &config.MCPServer{},
-				},
-			},
-		}))
-	})
-	t.Run("grpc", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"content-type": "application/grpc"},
+
+	mcpPolicy := &config.Policy{MCP: &config.MCP{Server: &config.MCPServer{}}}
+	cases := []struct {
+		name    string
+		mcpFlag bool
+		policy  *config.Policy
+		path    string
+		headers map[string]string
+		want    bool
+	}{
+		{name: "empty", want: true},
+		{name: "mcp flag on non-mcp route", mcpFlag: true, want: true},
+		{name: "mcp flag on mcp route", mcpFlag: true, policy: mcpPolicy, want: false},
+		{name: "mcp flag off mcp route", mcpFlag: false, policy: mcpPolicy, want: true},
+		{name: "grpc", headers: map[string]string{"content-type": "application/grpc"}, want: false},
+		{name: "grpc+json", headers: map[string]string{"content-type": "application/grpc+json"}, want: false},
+		{name: "grpc-web-text", headers: map[string]string{"content-type": "application/grpc-web-text"}, want: false},
+		{name: "grpc-web+json", headers: map[string]string{"content-type": "application/grpc-web+json"}, want: false},
+		{name: "json", headers: map[string]string{"accept": "application/json"}, want: false},
+		{name: "html", headers: map[string]string{"accept": "text/html"}, want: true},
+		{name: "accept wildcard", headers: map[string]string{"accept": "*/*"}, want: true},
+		{name: "x-pomerium-authorization", headers: map[string]string{"x-pomerium-authorization": "jwt"}, want: false},
+		{name: "authorization pomerium", headers: map[string]string{"authorization": "Pomerium jwt"}, want: false},
+		{name: "authorization bearer pomerium", headers: map[string]string{"authorization": "Bearer Pomerium-jwt"}, want: false},
+		{name: "authorization bearer other", headers: map[string]string{"authorization": "Bearer TOKEN"}, want: true},
+		{name: "session query", path: "/x?pomerium_session=jwt", want: false},
+		{name: "other query", path: "/x?not_pomerium_session=jwt", want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := config.New(config.NewDefaultOptions())
+			cfg.Options.RuntimeFlags[config.RuntimeFlagMCP] = tc.mcpFlag
+			req := &envoy_service_auth_v3.CheckRequest{
+				Attributes: &envoy_service_auth_v3.AttributeContext{
+					Request: &envoy_service_auth_v3.AttributeContext_Request{
+						Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
+							Path:    tc.path,
+							Headers: tc.headers,
+						},
 					},
 				},
-			},
-		}, &evaluator.Request{}))
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"content-type": "application/grpc+json"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
-	t.Run("grpc-web", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"content-type": "application/grpc-web-text"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"content-type": "application/grpc-web+json"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
-	t.Run("json", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"accept": "application/json"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
-	t.Run("html", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"accept": "text/html"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
-	t.Run("session header", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"x-pomerium-authorization": "jwt"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"authorization": "Pomerium jwt"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"authorization": "Bearer Pomerium-jwt"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Headers: map[string]string{"authorization": "Bearer TOKEN"},
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
-	t.Run("session query", func(t *testing.T) {
-		t.Parallel()
-		cfg := config.New(config.NewDefaultOptions())
-		assert.False(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Path: "/x?pomerium_session=jwt",
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-		assert.True(t, ShouldRedirect(cfg, &envoy_service_auth_v3.CheckRequest{
-			Attributes: &envoy_service_auth_v3.AttributeContext{
-				Request: &envoy_service_auth_v3.AttributeContext_Request{
-					Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-						Path: "/x?not_pomerium_session=jwt",
-					},
-				},
-			},
-		}, &evaluator.Request{}))
-	})
+			}
+			assert.Equal(t, tc.want, ShouldRedirect(cfg, req, &evaluator.Request{Policy: tc.policy}))
+		})
+	}
 }

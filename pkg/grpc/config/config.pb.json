@@ -5780,6 +5780,18 @@
               "defaultValue": ""
             },
             {
+              "name": "allow_service_workers",
+              "description": "Allow the upstream to register service workers.",
+              "label": "optional",
+              "type": "bool",
+              "longType": "bool",
+              "fullType": "bool",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_allow_service_workers",
+              "defaultValue": ""
+            },
+            {
               "name": "created_at",
               "description": "When the route was created.",
               "label": "",
