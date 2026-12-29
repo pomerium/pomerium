@@ -1,7 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-_project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)/.."
+# The workflow on main runs this copy on every target branch, in the checkout of that branch.
+# Keep it free of repository-specific and branch-specific lines.
 
 replace-in-file() {
 	local _search="${1?"search is required"}"
@@ -28,33 +29,43 @@ get-tool-version() {
 
 	require-command mise
 
-	mise current "$_tool"
+	if ! awk -v tool="$_tool" '$1 == tool { found=1 } END { exit !found }' .tool-versions; then
+		return 0
+	fi
+	mise current "$_tool" | awk '{print $1; exit}'
 }
 
 get-docker-tag-with-version() {
-	local _name="${1?"name is required"}"
-	local _tag="${2?"tag is required"}"
-
-	require-command docker
-	require-command jq
-
-	echo "$_tag@$(docker buildx imagetools inspect --format '{{json .}}' "$_name":"$_tag" | jq -r .manifest.digest)"
+	local name="$1" tag="$2" digest
+	digest="$(docker buildx imagetools inspect --format '{{json .}}' "$name:$tag" | jq -er '.manifest.digest')"
+	if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+		echo "Missing or invalid digest for $name:$tag" >&2
+		return 1
+	fi
+	printf '%s@%s\n' "$tag" "$digest"
 }
 
 update-docker() {
-	pushd "$_project_root"
+	local go_version node_version go_tag node_tag file
+	if [[ ! -f scripts/update-dependencies || "$(pwd -P)" != "$(git rev-parse --show-toplevel)" ]]; then
+		echo "Run the update from the target repository root" >&2
+		return 1
+	fi
 
-	local _go_tag
-	_go_tag="$(get-docker-tag-with-version golang "$(get-tool-version golang)-bookworm")"
-	local _nodejs_tag
-	_nodejs_tag="$(get-docker-tag-with-version node "$(get-tool-version nodejs)-bookworm")"
+	# Resolve both images before touching any Dockerfile.
+	go_version="$(get-tool-version golang)"
+	node_version="$(get-tool-version nodejs)"
+	if [[ -z "$go_version" || -z "$node_version" ]]; then
+		echo "Both Go and Node must be pinned to update the build images" >&2
+		return 1
+	fi
+	go_tag="$(get-docker-tag-with-version golang "$go_version-bookworm")"
+	node_tag="$(get-docker-tag-with-version node "$node_version-bookworm")"
 
-	find . -type f -name "Dockerfile*" | while read _file; do
-		replace-in-file '^FROM golang:(.*) AS (.*)$' 'FROM golang:'"$_go_tag"' AS \2' "$_file"
-		replace-in-file '^FROM node:(.*) AS (.*)$' 'FROM node:'"$_nodejs_tag"' AS \2' "$_file"
+	git ls-files -z -- 'Dockerfile*' '*/Dockerfile*' | while IFS= read -r -d '' file; do
+		replace-in-file '^FROM golang:(.*) AS (.*)$' 'FROM golang:'"$go_tag"' AS \2' "$file"
+		replace-in-file '^FROM node:(.*) AS (.*)$' 'FROM node:'"$node_tag"' AS \2' "$file"
 	done
-
-	popd
 }
 
 get-commit-sha() {
@@ -66,52 +77,111 @@ get-commit-sha() {
 	git ls-remote "$_repo_url" "refs/heads/$_branch" | awk '{print $1}'
 }
 
-go-get-direct() {
-	local _dependency="${1?"dependency is required"}"
-	local _branch="${2?"branch is required"}"
-	env GOPRIVATE="$_dependency" \
-		go get "$_dependency@$(get-commit-sha "https://$_dependency" "$_branch")"
-}
-
-update-pomerium() {
-	pushd "$_project_root"
-
-	require-command go
-
-	go-get-direct github.com/pomerium/datasource main
-	go-get-direct github.com/pomerium/protoutil main
-	go-get-direct github.com/pomerium/webauthn main
-	go mod tidy
-
-	popd
-}
-
+# tools golang@minor golangci-lint@major kustomize
+#   tool@minor  stays on the major.minor line that the branch pins in .tool-versions
+#   tool@major  stays on the major line that the branch pins
+#   tool        follows the latest release
+# A tool that the branch does not pin is skipped.
 update-tools() {
-	pushd "$_project_root"
-
 	require-command mise
+	if [ "$#" -eq 0 ]; then
+		echo "At least one tool is required" >&2
+		return 1
+	fi
 
-	mise upgrade --bump --pin \
-		golang@1.27 \
-		golangci-lint@2 \
-		nodejs@26 \
-		protoc \
-		goreleaser@2
+	local _spec _tool _line _current
+	local -a _upgrades=()
+	for _spec in "$@"; do
+		_tool="${_spec%@*}"
+		_line="${_spec#"$_tool"}"
+		_current="$(get-tool-version "$_tool")"
+		if [ -z "$_current" ]; then
+			echo "skip $_tool: this branch does not pin it"
+			continue
+		fi
+		case "$_line" in
+		"") _upgrades+=("$_tool") ;;
+		@major) _upgrades+=("$_tool@$(echo "$_current" | cut -d . -f 1)") ;;
+		@minor) _upgrades+=("$_tool@$(echo "$_current" | cut -d . -f 1-2)") ;;
+		*)
+			echo "unknown release line $_line for $_tool"
+			exit 1
+			;;
+		esac
+	done
 
-	popd
+	if [ "${#_upgrades[@]}" -eq 0 ]; then
+		echo "no tools to update"
+		return
+	fi
+
+	echo "mise upgrade --bump --pin ${_upgrades[*]}"
+	mise upgrade --bump --pin "${_upgrades[@]}"
+}
+
+# go-modules github.com/pomerium/pomerium@main github.com/pomerium/sdk-go@main
+update-go-modules() {
+	require-command go
+	if [ "$#" -eq 0 ]; then
+		echo "At least one module is required" >&2
+		return 1
+	fi
+
+	# A repository can contain multiple Go modules. Resolve each branch once
+	# so a push during the update cannot mix Core and its protobuf revisions.
+	local spec module branch repo key sha i private="${GOPRIVATE:-}"
+	local -a keys=() commits=() modules=()
+	for spec in "$@"; do
+		module="${spec%@*}"
+		branch="${spec##*@}"
+		repo="https://$(echo "$module" | cut -d / -f 1-3)"
+		key="$repo@$branch"
+		for ((i = 0; i < ${#keys[@]}; i++)); do
+			[[ "${keys[i]}" != "$key" ]] || break
+		done
+		if ((i == ${#keys[@]})); then
+			sha="$(get-commit-sha "$repo" "$branch")"
+			if [[ ! "$sha" =~ ^[a-f0-9]{40}$ ]]; then
+				echo "No commit for $key" >&2
+				return 1
+			fi
+			keys+=("$key")
+			commits+=("$sha")
+		fi
+		private="${private:+$private,}$module"
+		modules+=("$module@${commits[i]}")
+	done
+
+	# Ask Go to satisfy all the requested versions together.
+	GOPRIVATE="$private" go get "${modules[@]}"
+	go mod tidy
+}
+
+# A missing stable branch must fail the rehearsal, even if newer branches exist.
+release-branches() {
+	jq -Rcn --arg stable "${1:?release branch required}" '
+		[inputs | select(test("^[0-9]+-[0-9]+-0$"))]
+		| unique | sort_by(split("-") | map(tonumber))
+		| index($stable) as $start
+		| if $start == null then error("Missing release branch \($stable)")
+		  else ["main"] + .[$start:] end'
 }
 
 run() {
 	local _command="$1"
+	shift
 	case "$_command" in
+	release-branches)
+		release-branches "$@"
+		;;
 	docker)
 		update-docker
 		;;
-	pomerium)
-		update-pomerium
-		;;
 	tools)
-		update-tools
+		update-tools "$@"
+		;;
+	go-modules)
+		update-go-modules "$@"
 		;;
 	*)
 		echo "unknown command $_command"
@@ -120,4 +190,9 @@ run() {
 	esac
 }
 
-run "${1?'command is required'}"
+if [ "$#" -eq 0 ]; then
+	echo "command is required"
+	exit 1
+fi
+
+run "$@"
