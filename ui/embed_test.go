@@ -31,3 +31,25 @@ func TestRenderPage_SignedOut(t *testing.T) {
 	assert.Contains(t, string(bs), "User has been logged out.")
 	assert.NotContains(t, string(bs), `class="menu"`, "should hide the account menu")
 }
+
+func TestRenderPage_EncryptedBuildInformation(t *testing.T) {
+	t.Parallel()
+
+	for _, page := range []string{"DeviceEnrolled", "Error", "UserInfo"} {
+		// encodes to +/+/, which must not be escaped
+		bs, err := RenderPage(page, page, map[string]any{"encryptedBuildInformation": []byte{0xfb, 0xff, 0xbf}})
+		require.NoError(t, err)
+		assert.Contains(t, string(bs), `<meta name="encrypted-build-information" content="+/+/" />`)
+
+		bs, err = RenderPage(page, page, map[string]any{"encryptedBuildInformation": []byte(nil)})
+		require.NoError(t, err)
+		assert.NotContains(t, string(bs), "encrypted-build-information")
+	}
+}
+
+func TestRenderPage_Unknown(t *testing.T) {
+	t.Parallel()
+
+	_, err := RenderPage("NotAPage", "Not a Page", nil)
+	assert.ErrorContains(t, err, "NotAPage")
+}

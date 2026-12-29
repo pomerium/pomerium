@@ -1,14 +1,3 @@
-FROM node:26.15.1-bookworm@sha256:46b1474ea201f33d5e7e48161021d9951de265d886ec0e638ebfb430ac3e84be AS build-ui
-WORKDIR /build
-
-COPY ui/package.json ./ui/package-lock.json ./
-RUN \
-  --mount=type=cache,target=/root/.npm \
-  npm ci
-
-COPY ./ui/ ./
-RUN npm run build
-
 FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build
 ARG POMERIUM_OFFICIAL_BUILD=0
 ARG POMERIUM_COMMUNITY_EDITION_LICENSE_ACCEPTED=0
@@ -18,7 +7,6 @@ ENV DOCKER_BUILD=1
 WORKDIR /go/src/github.com/pomerium/pomerium
 
 COPY . .
-COPY --from=build-ui /build/dist ./ui/dist
 
 # build
 RUN \

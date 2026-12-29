@@ -515,5 +515,4 @@ ignore (
 	./integration/clusters
 	./internal/acceptance/browser
 	./k8s
-	./ui/node_modules
 )

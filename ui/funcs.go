@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 var templateFuncs = template.FuncMap{
 	"avatarURL":         avatarURL,
+	"base64Content":     base64Content,
 	"claimRows":         claimRows,
 	"describeExpiry":    describeExpiry,
 	"deviceCredentials": getDeviceCredentials,
@@ -22,6 +24,13 @@ var templateFuncs = template.FuncMap{
 	"imageURL":          imageURL,
 	"isExpired":         isExpired,
 	"markdown":          renderMarkdown,
+}
+
+// base64Content returns a content attribute with the base64 encoding of the data.
+// It returns the whole attribute because html/template escapes the + in attribute
+// values, which would break the encoding when copied from the source of the page.
+func base64Content(data []byte) template.HTMLAttr {
+	return template.HTMLAttr(`content="` + base64.StdEncoding.EncodeToString(data) + `"`) //nolint:gosec
 }
 
 // dict creates a map from alternating keys and values, to pass multiple values to a template.

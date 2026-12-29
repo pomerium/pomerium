@@ -399,6 +399,8 @@
 </html>
 {{end}}
 
+{{define "DeviceEnrolled"}}{{template "UserInfo" .}}{{end}}
+
 {{define "UserInfo" -}}
 {{- $enrolled := eq .Data.page "DeviceEnrolled" -}}
 <!DOCTYPE html>
@@ -836,7 +838,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>{{.Title}}</title>
 <link rel="icon" href="{{if .Data.faviconUrl}}{{imageURL .Data.faviconUrl}}{{else}}data:,{{end}}" />
-<link rel="stylesheet" href="/.pomerium/index.css" />
+{{- with .Data.encryptedBuildInformation}}
+<meta name="encrypted-build-information" {{base64Content .}} />
+{{- end}}
 {{template "Style" .}}
 {{- end}}
 

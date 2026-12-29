@@ -29,17 +29,15 @@ func TestSignInSuccess(t *testing.T) {
 
 		expiresAt := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
 		body := render(handlers.SignInSuccessData{
-			UserInfoData: handlers.UserInfoData{
-				User: &user.User{
-					Name: "Test <User>",
-					Claims: map[string]*structpb.ListValue{
-						"picture": {Values: []*structpb.Value{structpb.NewStringValue("https://example.com/me.png")}},
-					},
+			User: &user.User{
+				Name: "Test <User>",
+				Claims: map[string]*structpb.ListValue{
+					"picture": {Values: []*structpb.Value{structpb.NewStringValue("https://example.com/me.png")}},
 				},
-				RuntimeFlags: map[string]bool{"routes_portal": false},
 			},
-			Protocol:  "ssh",
-			ExpiresAt: &expiresAt,
+			RuntimeFlags: map[string]bool{"routes_portal": false},
+			Protocol:     "ssh",
+			ExpiresAt:    &expiresAt,
 		})
 		assert.Contains(t, body, "Sign in successful")
 		assert.Contains(t, body, "<td>Test &lt;User&gt;</td>")
