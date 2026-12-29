@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ var templateFuncs = template.FuncMap{
 	"avatarURL":         avatarURL,
 	"base64Content":     base64Content,
 	"claimRows":         claimRows,
+	"cssColor":          cssColor,
 	"describeExpiry":    describeExpiry,
 	"deviceCredentials": getDeviceCredentials,
 	"dict":              dict,
@@ -31,6 +33,22 @@ var templateFuncs = template.FuncMap{
 // values, which would break the encoding when copied from the source of the page.
 func base64Content(data []byte) template.HTMLAttr {
 	return template.HTMLAttr(`content="` + base64.StdEncoding.EncodeToString(data) + `"`) //nolint:gosec
+}
+
+// cssColorPattern matches hex colors, color names, and color functions like
+// rgb(1, 2, 3). It must not match anything that could end the CSS value.
+var cssColorPattern = regexp.MustCompile(
+	`^(?i:#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})|[a-z]+|(rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([-+.,% a-z0-9]+(/[-+.% a-z0-9]+)?\))$`)
+
+// cssColor allows color functions, which html/template otherwise blocks. It
+// returns an empty string if the value isn't a color.
+func cssColor(value any) template.CSS {
+	str, _ := value.(string)
+	str = strings.TrimSpace(str)
+	if !cssColorPattern.MatchString(str) {
+		return ""
+	}
+	return template.CSS(str) //nolint:gosec
 }
 
 // dict creates a map from alternating keys and values, to pass multiple values to a template.

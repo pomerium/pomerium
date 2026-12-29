@@ -122,3 +122,28 @@ func TestDict(t *testing.T) {
 	_, err = dict(1, 2)
 	require.Error(t, err)
 }
+
+func TestCSSColor(t *testing.T) {
+	t.Parallel()
+
+	for _, color := range []string{
+		"#fff", "#FFFFFF", "#6F43E7cc", "rebeccapurple",
+		"rgb(10, 20, 30)", "RGBA(10, 20, 30, 0.5)", "hsl(120deg 50% 50% / 0.5)", "oklch(0.5 0.1 -20)", "color(display-p3 1 0 0)",
+	} {
+		assert.Equal(t, template.CSS(color), cssColor(color))
+
+		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"primaryColor": color})
+		require.NoError(t, err)
+		assert.Contains(t, string(bs), "--primary: light-dark(\n      "+color+",\n      "+color+"\n    );")
+	}
+	for _, color := range []any{
+		nil, 1, "", "#12345", "#ggg", "red; color: blue", "red}", "rgb(1, 2, 3", "rgb(1, 2, 3))", "rgb(1, 2, 3); x: (1)",
+		"url(https://example.com)", "expression(1)", "rgb(url(x))", "rgb(/**/)", "rgb(1//2)", "rgb(1,\n2, 3)", "</style>",
+	} {
+		assert.Empty(t, cssColor(color), "%v", color)
+
+		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"primaryColor": color})
+		require.NoError(t, err)
+		assert.Contains(t, string(bs), "--primary: light-dark(\n      #6F43E7,\n      #6F43E7\n    );")
+	}
+}

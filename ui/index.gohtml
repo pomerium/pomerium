@@ -774,6 +774,27 @@
   <form class="actions" method="dialog"><button>OK</button></form>
 </dialog>
 <script>
+  // The native JSON conversions of PublicKeyCredential aren't supported by all browsers with WebAuthn.
+  function decodeBase64URL(str) {
+    return Uint8Array.from(atob(str.replaceAll("-", "+").replaceAll("_", "/")), (c) => c.charCodeAt(0));
+  }
+  function encodeBase64URL(buffer) {
+    const str = btoa(String.fromCharCode(...new Uint8Array(buffer)));
+    return str.replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  }
+  function decodeCredentials(credentials) {
+    return credentials?.map((c) => ({ ...c, id: decodeBase64URL(c.id) }));
+  }
+  function encodeCredential({ id, type, rawId, response }, fields) {
+    return {
+      id,
+      type,
+      rawId: encodeBase64URL(rawId),
+      response: Object.fromEntries(
+        fields.filter((name) => response[name]).map((name) => [name, encodeBase64URL(response[name])]),
+      ),
+    };
+  }
   function handleWebAuthn(formID, responseName, getCredential) {
     const form = document.getElementById(formID);
     form.addEventListener("submit", async (evt) => {
@@ -788,16 +809,29 @@
       }
     });
   }
-  handleWebAuthn("webauthn-register", "register_response", () =>
-    navigator.credentials.create({
-      publicKey: PublicKeyCredential.parseCreationOptionsFromJSON({{.creationOptions}}),
-    }),
-  );
-  handleWebAuthn("webauthn-authenticate", "authenticate_response", () =>
-    navigator.credentials.get({
-      publicKey: PublicKeyCredential.parseRequestOptionsFromJSON({{.requestOptions}}),
-    }),
-  );
+  handleWebAuthn("webauthn-register", "register_response", async () => {
+    const options = {{.creationOptions}};
+    const credential = await navigator.credentials.create({
+      publicKey: {
+        ...options,
+        challenge: decodeBase64URL(options.challenge),
+        user: { ...options.user, id: decodeBase64URL(options.user.id) },
+        excludeCredentials: decodeCredentials(options.excludeCredentials),
+      },
+    });
+    return encodeCredential(credential, ["attestationObject", "clientDataJSON"]);
+  });
+  handleWebAuthn("webauthn-authenticate", "authenticate_response", async () => {
+    const options = {{.requestOptions}};
+    const credential = await navigator.credentials.get({
+      publicKey: {
+        ...options,
+        challenge: decodeBase64URL(options.challenge),
+        allowCredentials: decodeCredentials(options.allowCredentials),
+      },
+    });
+    return encodeCredential(credential, ["authenticatorData", "clientDataJSON", "signature", "userHandle"]);
+  });
 </script>
 {{- end}}
 
@@ -854,10 +888,13 @@
   }
   body {
     --primary: light-dark(
-      {{or .Data.primaryColor "#6F43E7"}},
-      {{or .Data.darkmodePrimaryColor .Data.primaryColor "#6F43E7"}}
+      {{or (cssColor .Data.primaryColor) "#6F43E7"}},
+      {{or (cssColor .Data.darkmodePrimaryColor) (cssColor .Data.primaryColor) "#6F43E7"}}
     );
-    --accent: light-dark(var(--primary), oklch(from var(--primary) 0.75 c h));
+    /* white, or black when the contrast of white on the primary color would be less than 3:1 */
+    --on-primary: color(from var(--primary) xyz-d65
+      calc(0.9505 * clamp(0, (0.3 - y) * 1e6, 1)) clamp(0, (0.3 - y) * 1e6, 1) calc(1.089 * clamp(0, (0.3 - y) * 1e6, 1)));
+    --accent: light-dark(oklch(from var(--primary) min(l, 0.7) c h), oklch(from var(--primary) 0.75 c h));
     --error: light-dark(#d32f2f, #f44336);
     --text: light-dark(#212121, white);
     --muted: light-dark(#667085, #b0b0b0);
@@ -881,7 +918,7 @@
     align-items: center;
     padding: 8px 24px;
     background: var(--primary);
-    color: white;
+    color: var(--on-primary);
     box-shadow: 0 0 4px rgb(0 0 0 / 0.3);
   }
   header {
@@ -897,6 +934,9 @@
       }
     }
 
+    .logo {
+      color: inherit;
+    }
     .logo > * {
       display: block;
       width: auto;
@@ -1240,7 +1280,7 @@
       padding: 4px 16px;
       border-radius: 16px;
       background: var(--primary);
-      color: white;
+      color: var(--on-primary);
       font-size: 0.875rem;
 
       time {
@@ -1279,7 +1319,7 @@
     border: 0;
     border-radius: 16px;
     background: var(--primary);
-    color: white;
+    color: var(--on-primary);
     font: 0.8125rem / 1.5 "DM Sans", system-ui, sans-serif;
     text-decoration: none;
     white-space: nowrap;
@@ -1825,7 +1865,7 @@
 {{- end}}
 
 {{define "Logo" -}}
-<svg role="img" aria-label="Logo" width="161" height="24" viewBox="0 0 1258.58 187.09" fill="white" xmlns="http://www.w3.org/2000/svg">
+<svg role="img" aria-label="Logo" width="161" height="24" viewBox="0 0 1258.58 187.09" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
   <path d="M5.67,35.47v25.95c0.14-0.02,0.28-0.03,0.42-0.05c18.68-2.2,35.11,12.4,35.11,31.21v88.79h25.73V81.2 c0-15.35,11.66-28.23,27-29.69c14.3-1.37,26.03,9.69,26.03,24.05v105.8h25.73V78.51c0-18.71,14.1-34.42,32.72-36.43 c17.38-1.87,32.44,12.05,32.44,29.53v109.75h25.73V71.73c0-20.47,15.24-37.65,35.53-40.11V5.73L5.67,35.47z" />
   <polygon points="728.53,46.67 728.53,46.69 728.53,140.07 728.53,140.1 806.76,140.1 806.76,123.31 754.24,123.31 754.24,101.75 796.02,101.75 796.02,84.96 754.24,84.96 754.24,63.48 806.76,63.48 806.76,46.69 754.24,46.67" />
   <path d="M939.37,140.07h0.09c0,0.02,0,0.04,0,0.06c8.53,0,16.96,0,25.54,0c0-0.02,0-0.04,0-0.06h0.09v-93.4h-25.71V140.07z" />
