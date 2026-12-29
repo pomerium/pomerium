@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"encoding/base64"
+	"encoding/xml"
 	"html"
 	"regexp"
 	"testing"
@@ -45,6 +47,25 @@ func TestRenderPage_EncryptedBuildInformation(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(bs), "encrypted-build-information")
 	}
+}
+
+func TestRenderPage_Favicon(t *testing.T) {
+	t.Parallel()
+
+	bs, err := RenderPage("SignedOut", "Signed Out", nil)
+	require.NoError(t, err)
+	m := regexp.MustCompile(`<link rel="icon" href="data:image/svg\+xml;base64,([^"]*)" />`).FindSubmatch(bs)
+	require.NotNil(t, m)
+	icon, err := base64.StdEncoding.DecodeString(string(m[1]))
+	require.NoError(t, err)
+	var svg struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+	}
+	require.NoError(t, xml.Unmarshal(icon, &svg))
+
+	bs, err = RenderPage("SignedOut", "Signed Out", map[string]any{"faviconUrl": "https://example.com/icon.png"})
+	require.NoError(t, err)
+	assert.Contains(t, string(bs), `<link rel="icon" href="https://example.com/icon.png" />`)
 }
 
 func TestRenderPage_Unknown(t *testing.T) {
