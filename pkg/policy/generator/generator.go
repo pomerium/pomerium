@@ -126,6 +126,9 @@ func (g *Generator) Generate(policy *parser.Policy) (*ast.Module, error) {
 	i := 1
 	ast.WalkRules(mod, func(r *ast.Rule) bool {
 		r.SetLoc(ast.NewLocation([]byte(r.String()), "", i, 1))
+		if r.Else != nil && r.Else.Head.Location == nil {
+			r.Else.Head.SetLoc(r.Loc()) // OPA 1.23's formatter panics without this
+		}
 		i++
 		return false
 	})
