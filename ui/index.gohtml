@@ -149,6 +149,52 @@
 </html>
 {{end}}
 
+{{define "SignInSuccess" -}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    {{template "Head" .}}
+  </head>
+  <body>
+    {{template "Header" .}}
+    <main class="sign-in-success">
+      <h1>Sign in successful</h1>
+      <p>You may now close this page</p>
+      <details class="paper">
+        <summary>Session details {{template "IconExpand"}}</summary>
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Name</th>
+              <td>{{with .Data.user}}{{with .name}}{{.}}{{end}}{{end}}</td>
+            </tr>
+            <tr>
+              <th scope="row">Protocol</th>
+              <td>{{.Data.protocol}}</td>
+            </tr>
+            <tr>
+              <th scope="row">Expiry date</th>
+              <td>{{.Data.expiresAt}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </details>
+      <div class="manage">
+        Need to change users?
+        <a href="/.pomerium/session_binding_info">Manage client bindings</a>
+      </div>
+    </main>
+    {{template "Footer" .}}
+  </body>
+</html>
+{{end}}
+
 {{define "Head" -}}
 <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -236,6 +282,13 @@
           &::-webkit-details-marker {
             display: none;
           }
+        }
+        img {
+          display: block;
+          width: 40px;
+          height: 40px;
+          margin: -8px;
+          border-radius: 50%;
         }
         nav {
           position: absolute;
@@ -460,6 +513,76 @@
           }
         }
       }
+      .sign-in-success {
+        width: 100%;
+        max-width: 588px;
+        margin: 0 auto;
+        text-align: center;
+
+        h1 {
+          margin: 0 0 8px;
+          font-size: 1.25rem;
+        }
+        p {
+          margin: 0 0 24px;
+          font-size: 0.875rem;
+        }
+        details {
+          display: block;
+
+          &[open] {
+            padding-bottom: 16px;
+          }
+        }
+        summary {
+          display: flex;
+          justify-content: center;
+          padding: 12px 16px;
+          cursor: pointer;
+
+          svg {
+            width: 24px;
+            margin-left: auto;
+            fill: var(--muted);
+          }
+          &::before {
+            content: "";
+            width: 24px;
+            margin-right: auto;
+          }
+        }
+        [open] summary svg {
+          rotate: 180deg;
+        }
+        table {
+          width: calc(100% - 32px);
+          margin: 0 16px;
+        }
+        th,
+        td {
+          padding: 6px 16px;
+        }
+        [scope="row"] {
+          font-weight: normal;
+        }
+        .manage {
+          margin-top: 32px;
+        }
+        .manage a {
+          display: inline-block;
+          margin-left: 8px;
+          padding: 6px 16px;
+          border-radius: 16px;
+          background: var(--primary);
+          color: white;
+          font-size: 0.8125rem;
+          text-decoration: none;
+
+          &:hover {
+            background: oklch(from var(--primary) calc(l - 0.1) c h);
+          }
+        }
+      }
       dialog {
         max-width: min(600px, 100vw - 64px);
         padding: 16px;
@@ -522,10 +645,12 @@
       </a>
       {{if and (ne .Data.page "SignOutConfirm") (ne .Data.page "SignedOut") -}}
       <details class="menu">
-        <summary aria-label="Account menu">{{template "IconUser"}}</summary>
+        <summary aria-label="Account menu">{{with avatarURL .Data}}<img alt="" src="{{.}}" />{{else}}{{template "IconUser"}}{{end}}</summary>
         <nav>
           <a href="/.pomerium/" target="_blank">User Info</a>
+          {{if or (not .Data.runtimeFlags) .Data.runtimeFlags.routes_portal -}}
           <a href="/.pomerium/routes" target="_blank">Routes</a>
+          {{- end}}
           <a href="/.pomerium/sign_out">Logout</a>
         </nav>
       </details>
@@ -567,6 +692,10 @@
 
 {{define "IconHopFailed" -}}
 <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
+{{- end}}
+
+{{define "IconExpand" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" /></svg>
 {{- end}}
 
 {{define "IconUser" -}}
