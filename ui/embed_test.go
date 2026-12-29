@@ -22,3 +22,12 @@ func TestRenderPage_SignOutConfirm(t *testing.T) {
 	assert.Equal(t, signOutURL, html.UnescapeString(string(m[1])))
 	assert.NotContains(t, string(bs), `class="menu"`, "should hide the account menu")
 }
+
+func TestRenderPage_SignedOut(t *testing.T) {
+	t.Parallel()
+
+	bs, err := RenderPage("SignedOut", "Signed Out", nil)
+	require.NoError(t, err)
+	assert.Contains(t, string(bs), "User has been logged out.")
+	assert.NotContains(t, string(bs), `class="menu"`, "should hide the account menu")
+}

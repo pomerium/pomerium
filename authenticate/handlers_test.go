@@ -872,7 +872,8 @@ func TestSignOutBranding(t *testing.T) {
 		b, err := io.ReadAll(w.Body)
 		require.NoError(t, err)
 
-		assert.Contains(t, string(b), `"primaryColor":"red","secondaryColor":"orange"`)
+		assert.Contains(t, string(b), "User has been logged out.")
+		assert.Regexp(t, `--primary: light-dark\(\s*red,\s*red\s*\)`, string(b))
 	})
 }
 

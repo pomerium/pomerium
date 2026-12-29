@@ -37,7 +37,7 @@ func RenderPage(page, title string, data map[string]any) ([]byte, error) {
 	data["page"] = page
 
 	switch page {
-	case "Error", "SignOutConfirm", "UpstreamError":
+	case "Error", "SignedOut", "SignOutConfirm", "UpstreamError":
 		tpl, err := template.New("").Funcs(template.FuncMap{"markdown": renderMarkdown}).Parse(indexTemplate)
 		if err != nil {
 			return nil, err

@@ -109,7 +109,7 @@
   <body>
     {{template "Header" .}}
     <main>
-      <dialog open closedby="none" aria-labelledby="dialog-title">
+      <dialog open tabindex="-1" closedby="none" aria-labelledby="dialog-title">
         <h1 id="dialog-title">Logout?</h1>
         <p>Are you sure you want to logout?</p>
         <div class="actions">
@@ -118,11 +118,31 @@
         </div>
       </dialog>
       <script>
-        // reopen the dialog as a modal
+        // reopen the dialog as a modal, focusing it instead of the first button
         const dialog = document.querySelector("dialog");
         dialog.close();
         dialog.showModal();
+        dialog.focus();
       </script>
+    </main>
+    {{template "Footer" .}}
+  </body>
+</html>
+{{end}}
+
+{{define "SignedOut" -}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    {{template "Head" .}}
+  </head>
+  <body>
+    {{template "Header" .}}
+    <main>
+      <div class="alert alert-info" role="alert">
+        {{template "IconAlertSuccess"}}
+        User has been logged out.
+      </div>
     </main>
     {{template "Footer" .}}
   </body>
@@ -181,6 +201,7 @@
       header {
         top: 0;
         justify-content: space-between;
+        min-height: 56px;
 
         .logo > * {
           display: block;
@@ -301,6 +322,13 @@
       .alert-success {
         --color: light-dark(#2e7d32, #66bb6a);
       }
+      .alert-info {
+        --color: light-dark(#0288d1, #29b6f6);
+      }
+      main > .alert {
+        max-width: 960px;
+        margin: 0 auto;
+      }
       .alert-title {
         font-size: 1rem;
       }
@@ -321,6 +349,15 @@
       th {
         font-weight: 600;
         overflow-wrap: normal;
+      }
+      @media (width < 600px) {
+        table {
+          margin: 0 16px;
+        }
+        th,
+        td {
+          padding: 12px 8px;
+        }
       }
       .upstream-error {
         .alert {
@@ -432,6 +469,9 @@
         color: var(--text);
         box-shadow: 0 16px 28px -8px rgb(0 0 0 / 0.25);
 
+        &:focus {
+          outline: none;
+        }
         &::backdrop {
           background: rgb(68 56 102 / 0.8);
         }
@@ -480,7 +520,7 @@
       <a class="logo" href="/.pomerium">
         {{if .Data.logoUrl}}<img alt="Logo" src="{{.Data.logoUrl}}" />{{else}}{{template "Logo"}}{{end}}
       </a>
-      {{if ne .Data.page "SignOutConfirm" -}}
+      {{if and (ne .Data.page "SignOutConfirm") (ne .Data.page "SignedOut") -}}
       <details class="menu">
         <summary aria-label="Account menu">{{template "IconUser"}}</summary>
         <nav>
