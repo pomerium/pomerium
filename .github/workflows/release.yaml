@@ -182,7 +182,7 @@ jobs:
 
       - name: Update Homebrew tap
         if: steps.highestTag.outputs.tag == needs.goreleaser.outputs.tag
-        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        uses: peter-evans/repository-dispatch@3f40440ec41d4ddbb8d5547227de8c83cd0ca85d # v4.0.2
         with:
           repository: pomerium/homebrew-tap
           token: ${{ steps.ci-token.outputs.token }}
