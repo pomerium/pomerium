@@ -36,7 +36,7 @@ func RenderPage(page, title string, data map[string]any) ([]byte, error) {
 	}
 	data["page"] = page
 
-	if page == "Error" {
+	if page == "Error" || page == "UpstreamError" {
 		tpl, err := template.New("").Parse(indexTemplate)
 		if err != nil {
 			return nil, err

@@ -1,6 +1,7 @@
 package envoyconfig_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -48,53 +49,45 @@ func Test_BuildLocalReplyConfig(t *testing.T) {
   "status": "%RESPONSE_CODE%",
   "statusText": "%RESPONSE_CODE_DETAILS%"
 }`, tmpl)
-	tmpl = string(lrc.Mappers[len(lrc.Mappers)-1].GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes())
-	assert.Equal(t, `<!DOCTYPE html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <link id="favicon" rel="shortcut icon" href="/.pomerium/favicon.ico?v=2" />
-    <link
-      class="pomerium_favicon"
-      rel="apple-touch-icon"
-      sizes="180x180"
-      href="/.pomerium/apple-touch-icon.png"
-    />
-    <link
-      class="pomerium_favicon"
-      rel="icon"
-      sizes="32x32"
-      href="/.pomerium/favicon-32x32.png"
-    />
-    <link
-      class="pomerium_favicon"
-      rel="icon"
-      sizes="16x16"
-      href="/.pomerium/favicon-16x16.png"
-    />
-    <meta
-      name="viewport"
-      content="width=device-width, initial-scale=1, shrink-to-fit=no"
-    />
-    <title>Error</title>
-    <link rel="stylesheet" href="/.pomerium/index.css" />
-  </head>
-  <body>
-    <noscript>You need to enable JavaScript to run this app.</noscript>
-    <div id="root"></div>
-    <script>
-      window.POMERIUM_DATA = {"errorMessageFirstParagraph":"It's 100%% broken.","logoUrl":"http://example.com/my%%20branding%%20logo.png","page":"Error","requestId":"%STREAM_ID%","responseFlags":"%RESPONSE_FLAGS%","status":"%RESPONSE_CODE%","statusText":"%RESPONSE_CODE_DETAILS%"};
-    </script>
-    <script src="/.pomerium/index.js"></script>
-  </body>
-</html>
-`, tmpl)
+
+	htmlMappers := lrc.Mappers[len(lrc.Mappers)-2:]
+	assert.Equal(t, []string{"UC", "UF", "UH", "UMSDR", "UO", "UPE", "UR", "URX", "UT"},
+		htmlMappers[0].GetFilter().GetResponseFlagFilter().GetFlags())
+	assert.Contains(t, htmlMappers[1].GetFilter().GetResponseFlagFilter().GetFlags(), "NR")
+
+	upstreamPage := string(htmlMappers[0].GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes())
+	assert.Contains(t, upstreamPage, "<h1>Error %RESPONSE_CODE%</h1>")
+	assert.Contains(t, upstreamPage, "Error Text: %RESPONSE_CODE_DETAILS%")
+
+	errorPage := string(htmlMappers[1].GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes())
+	assert.Contains(t, errorPage, "%RESPONSE_CODE% %RESPONSE_CODE_DETAILS%")
+	assert.Contains(t, errorPage, "It&#39;s 100%% broken.")
+
+	for _, page := range []string{upstreamPage, errorPage} {
+		assert.Contains(t, page, "%STREAM_ID%")
+		assert.Contains(t, page, `src="http://example.com/my%%20branding%%20logo.png"`)
+
+		// all other % signs must be escaped or envoy will reject the config
+		rest := strings.NewReplacer(
+			"%%", "", "%RESPONSE_CODE%", "", "%RESPONSE_CODE_DETAILS%", "", "%STREAM_ID%", "",
+		).Replace(page)
+		assert.NotContains(t, rest, "%")
+	}
 }
 
 func TestLocalReply(t *testing.T) {
 	env := testenv.New(t)
 
+	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
+		cfg.Options.BrandingOptions = &configpb.Settings{
+			LogoUrl: new("http://example.com/my%20logo.png"),
+		}
+	}))
+
 	httpUpstream := upstreams.HTTP(nil)
+	httpUpstream.Handle("/abort", func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	})
 	httpRoute := httpUpstream.Route().From(env.SubdomainURL("http1")).Policy(func(p *config.Policy) { p.AllowPublicUnauthenticatedAccess = true })
 	env.AddUpstream(httpUpstream)
 
@@ -143,6 +136,21 @@ func TestLocalReply(t *testing.T) {
 		bs, err := io.ReadAll(res.Body)
 		require.NoError(t, err)
 		assert.Contains(t, string(bs), "<!DOCTYPE html>")
+		assert.Contains(t, string(bs), "404 route_not_found")
+		assert.Contains(t, string(bs), `src="http://example.com/my%20logo.png"`)
+	})
+	t.Run("upstream error", func(t *testing.T) {
+		res, err := http.DefaultClient.Get(httpRoute.URL().Value() + "/abort")
+		require.NoError(t, err)
+		defer res.Body.Close()
+		assert.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
+
+		bs, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		assert.Contains(t, string(bs), "<h1>Error 503</h1>")
+		assert.Contains(t, string(bs), "Error Text: upstream_reset_before_response_started")
+		assert.Contains(t, string(bs), `src="http://example.com/my%20logo.png"`)
+		assert.NotContains(t, string(bs), "PLACEHOLDER")
 	})
 	t.Run("json", func(t *testing.T) {
 		req, err := http.NewRequest(http.MethodGet, strings.Replace(httpRoute.URL().Value(), "http1", "http2", -1), nil)
