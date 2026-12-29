@@ -553,6 +553,8 @@ func TestIncomingIDPTokenSessionCreator_CreateSession(t *testing.T) {
 				if assert.Len(t, records, 2, "should put session and user") {
 					assert.Equal(t, "type.googleapis.com/session.Session", records[0].Type)
 					assert.Equal(t, "type.googleapis.com/user.User", records[1].Type)
+					u, _ := records[1].Data.UnmarshalNew()
+					assert.Nil(t, u.(*user.User).Claims, "should not set claims")
 				}
 				return nil
 			},
