@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Find current pull request
         id: report
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const { owner, repo } = context.repo;
@@ -44,7 +44,7 @@ jobs:
 
       - name: Post acceptance failure
         if: steps.report.outputs.ready == 'true' && github.event.workflow_run.conclusion != 'success'
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: acceptance-summary
           number_force: ${{ steps.report.outputs.number }}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Hide resolved acceptance failure
         if: steps.report.outputs.ready == 'true' && github.event.workflow_run.conclusion == 'success'
-        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe # v4.0.2
         with:
           header: acceptance-summary
           number_force: ${{ steps.report.outputs.number }}
