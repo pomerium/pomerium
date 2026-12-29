@@ -41,20 +41,6 @@ jobs:
           restore-keys: |
             go-${{ runner.os }}-
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          package-manager-cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - name: set env vars
         run: echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
 
@@ -186,20 +172,6 @@ jobs:
           restore-keys: |
             go-${{ runner.os }}-
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          package-manager-cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - name: build
         run: make build
 
@@ -226,13 +198,6 @@ jobs:
             ~/go/pkg/mod
             ${{ runner.os == 'macOS' && '~/Library/Caches/go-build' || '~/.cache/go-build' }}
           key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      - name: Save npm cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: ${{ steps.npm-cache.outputs.cache-primary-key }}
 
       - name: publish junit report
         if: ${{ !cancelled() }}
@@ -344,25 +309,9 @@ jobs:
           restore-keys: |
             go-${{ runner.os }}-
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          package-manager-cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
-
-      - run: cd ui && npm ci
 
       - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
         with:

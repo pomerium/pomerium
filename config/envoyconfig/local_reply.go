@@ -56,6 +56,9 @@ var responseFlags = []ResponseFlag{
 	{"UT", "UpstreamRequestTimeout", "Upstream request timeout in addition to 504 response code.", codes.DeadlineExceeded},
 }
 
+// upstreamResponseFlags are the response flags which indicate a problem with the upstream.
+var upstreamResponseFlags = []string{"UC", "UF", "UH", "UMSDR", "UO", "UPE", "UR", "URX", "UT"}
+
 // BuildLocalReplyConfig builds the local reply config: the config used to modify "local" replies, that is replies
 // coming directly from envoy
 func (b *Builder) BuildLocalReplyConfig(
@@ -77,23 +80,13 @@ func (b *Builder) BuildLocalReplyConfig(
 		return nil, fmt.Errorf("error rendering error json for local reply: %w", err)
 	}
 
-	data := make(map[string]any)
-	httputil.AddBrandingOptionsToMap(data, options.BrandingOptions)
-	for k, v := range data {
-		// Escape any % signs in the branding options data, as Envoy will
-		// interpret the page output as a substitution format string.
-		if s, ok := v.(string); ok {
-			data[k] = strings.ReplaceAll(s, "%", "%%")
-		}
-	}
-	data["status"] = "%RESPONSE_CODE%"
-	data["statusText"] = "%RESPONSE_CODE_DETAILS%"
-	data["requestId"] = "%STREAM_ID%"
-	data["responseFlags"] = "%RESPONSE_FLAGS%"
-
-	htmlBody, err := ui.RenderPage("Error", "Error", data)
+	htmlBody, err := renderLocalReplyHTML(options, "Error")
 	if err != nil {
-		return nil, fmt.Errorf("error rendering error page for local reply: %w", err)
+		return nil, err
+	}
+	upstreamHTMLBody, err := renderLocalReplyHTML(options, "UpstreamError")
+	if err != nil {
+		return nil, err
 	}
 
 	responseFlagFilter := &envoy_config_accesslog_v3.AccessLogFilter_ResponseFlagFilter{
@@ -167,25 +160,62 @@ func (b *Builder) BuildLocalReplyConfig(
 	}
 	allMappers = append(allMappers, grpcMappers...)
 
-	// add the final fallback HTML error handler
-	allMappers = append(allMappers, &envoy_http_connection_manager.ResponseMapper{
+	// add the final fallback HTML error handlers, the first matching mapper is used
+	allMappers = append(allMappers,
+		buildLocalReplyMapperForHTML(headers, upstreamResponseFlags, upstreamHTMLBody),
+		buildLocalReplyMapperForHTML(headers, responseFlagFilter.ResponseFlagFilter.Flags, htmlBody),
+	)
+
+	return &envoy_http_connection_manager.LocalReplyConfig{Mappers: allMappers}, nil
+}
+
+// renderLocalReplyHTML renders a page as an envoy substitution format string.
+func renderLocalReplyHTML(options *config.Options, page string) ([]byte, error) {
+	// Any % in the page has to be escaped, so render with placeholders and only
+	// add the envoy command operators after escaping.
+	data := map[string]any{
+		"status":     "POMERIUM_RESPONSE_CODE_PLACEHOLDER",
+		"statusText": "POMERIUM_RESPONSE_DETAILS_PLACEHOLDER",
+		"requestId":  "POMERIUM_STREAM_ID_PLACEHOLDER",
+	}
+	httputil.AddBrandingOptionsToMap(data, options.BrandingOptions)
+
+	body, err := ui.RenderPage(page, "Error", data)
+	if err != nil {
+		return nil, fmt.Errorf("error rendering %s page for local reply: %w", page, err)
+	}
+
+	return []byte(strings.NewReplacer(
+		"%", "%%",
+		"POMERIUM_RESPONSE_CODE_PLACEHOLDER", "%RESPONSE_CODE%",
+		"POMERIUM_RESPONSE_DETAILS_PLACEHOLDER", "%RESPONSE_CODE_DETAILS%",
+		"POMERIUM_STREAM_ID_PLACEHOLDER", "%STREAM_ID%",
+	).Replace(string(body))), nil
+}
+
+func buildLocalReplyMapperForHTML(
+	headers []*envoy_config_core_v3.HeaderValueOption,
+	flags []string,
+	body []byte,
+) *envoy_http_connection_manager.ResponseMapper {
+	return &envoy_http_connection_manager.ResponseMapper{
 		Filter: &envoy_config_accesslog_v3.AccessLogFilter{
-			FilterSpecifier: responseFlagFilter,
+			FilterSpecifier: &envoy_config_accesslog_v3.AccessLogFilter_ResponseFlagFilter{
+				ResponseFlagFilter: &envoy_config_accesslog_v3.ResponseFlagFilter{Flags: flags},
+			},
 		},
 		BodyFormatOverride: &envoy_config_core_v3.SubstitutionFormatString{
 			ContentType: "text/html; charset=UTF-8",
 			Format: &envoy_config_core_v3.SubstitutionFormatString_TextFormatSource{
 				TextFormatSource: &envoy_config_core_v3.DataSource{
 					Specifier: &envoy_config_core_v3.DataSource_InlineBytes{
-						InlineBytes: htmlBody,
+						InlineBytes: body,
 					},
 				},
 			},
 		},
 		HeadersToAdd: headers,
-	})
-
-	return &envoy_http_connection_manager.LocalReplyConfig{Mappers: allMappers}, nil
+	}
 }
 
 func (b *Builder) buildLocalReplyMappersForGRPC(

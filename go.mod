@@ -113,6 +113,7 @@ require (
 	github.com/tidwall/gjson v1.21.2
 	github.com/tniswong/go.rfcx v0.0.0-20181019234604-07783c52761f
 	github.com/volatiletech/null/v9 v9.0.0
+	github.com/yuin/goldmark v1.8.8
 	github.com/yuin/gopher-lua v1.1.2
 	github.com/zeebo/xxh3 v1.2.0
 	go.opencensus.io v0.24.0
@@ -514,5 +515,4 @@ ignore (
 	./integration/clusters
 	./internal/acceptance/browser
 	./k8s
-	./ui/node_modules
 )

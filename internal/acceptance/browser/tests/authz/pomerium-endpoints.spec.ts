@@ -170,11 +170,11 @@ test.describe("Pomerium internal endpoints", () => {
       expect(response.status(), `${path} should be reachable`).toBe(200);
       const body = await response.text();
       if (path === paths.deviceEnrolled) {
-        expect(body).toContain("\"page\":\"DeviceEnrolled\"");
-        expect(body).toContain("\"session\":null");
+        expect(body).toContain("Device Successfully Enrolled");
+        expect(body).toContain("User Details Not Available");
       } else if (path === paths.dashboard) {
-        expect(body).toContain("\"page\":\"UserInfo\"");
-        expect(body).toContain("\"session\":null");
+        expect(body).toContain("User Info Dashboard");
+        expect(body).toContain("User Details Not Available");
       }
     }
   });
@@ -186,11 +186,11 @@ test.describe("Pomerium internal endpoints", () => {
       expect(response.status(), `${path} should be reachable`).toBe(200);
       const body = await response.text();
       if (path === paths.deviceEnrolled) {
-        expect(body).toContain("\"page\":\"DeviceEnrolled\"");
-        expect(body).toContain("\"session\":{");
+        expect(body).toContain("Device Successfully Enrolled");
+        expect(body).toContain("Session ID");
       } else if (path === paths.dashboard) {
-        expect(body).toContain("\"page\":\"UserInfo\"");
-        expect(body).toContain("\"session\":{");
+        expect(body).toContain("User Info Dashboard");
+        expect(body).toContain("Session ID");
       }
     }
   });

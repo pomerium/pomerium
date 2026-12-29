@@ -21,7 +21,7 @@ env:
 before:
   hooks:
     - go mod download
-    - make deps-build build-ui
+    - make deps-build
 
 builds:
   - id: pomerium

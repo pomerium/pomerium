@@ -108,9 +108,8 @@ user-visible outcome — with the route's `from`/`to`/`tls_*` config quoted in a
 comment above them, so the spec file (and the HTML report) reads as the user's
 steps. A **200** with the echo JSON means the page loaded (Pomerium completed
 the upstream handshake and proxied); a **503** means the handshake failed —
-asserted as the rendered error page **plus** the Envoy diagnostics Pomerium
-embeds in `window.POMERIUM_DATA` (`statusText` = `%RESPONSE_CODE_DETAILS%`,
-`responseFlags` = `%RESPONSE_FLAGS%`). Tests run serially (`workers: 1`)
+asserted as the rendered error page **plus** the Envoy diagnostics it shows
+(`%RESPONSE_CODE_DETAILS%`). Tests run serially (`workers: 1`)
 because the stack is shared and the ports are fixed. Only
 `config-validation.spec.ts` is not browser-driven — it asserts Pomerium refuses
 to boot on invalid config, which has no request path.
@@ -139,7 +138,7 @@ All cases come from the manual QA test plan (Notion → QA → Test Plans → Co
 (`TLS_UNTRUSTED_CA` / `TLS_SAN_MISMATCH` / `UPSTREAM_TERMINATED`): a **200**
 with the echo JSON means Pomerium completed the upstream handshake and proxied;
 a **503** (Envoy local reply) means it failed, with the rendered error page and
-the `window.POMERIUM_DATA` diagnostics asserted per failure shape.
+the Envoy diagnostics on it asserted per failure shape.
 
 | Spec file | Coverage |
 |---|---|
@@ -163,19 +162,16 @@ the `window.POMERIUM_DATA` diagnostics asserted per failure shape.
 - Renegotiation is a **TLS 1.2** concept; the reneg upstream is pinned to 1.2.
 - **What the browser sees on an upstream TLS failure** (pinned from real runs;
   the `helpers/routes.ts` presets match these structurally): Envoy answers with
-  a 503 local reply rendered as Pomerium's error page, embedding its
-  diagnostics in `window.POMERIUM_DATA`. Untrusted/unrelated CA →
+  a 503 local reply rendered as Pomerium's error page, showing its
+  diagnostics. Untrusted/unrelated CA →
   `upstream_reset_before_response_started{remote_connection_failure|TLS_error:…unable_to_get_local_issuer_certificate…}`,
   flag `UF`. Verification-name (SAN) mismatch → same shape but naming the
   `SAN_matcher` and the served cert's SANs. mTLS upstream that never got a
   client cert (TLS 1.3: its `certificate_required` alert arrives post-handshake)
   and a refused renegotiation → plain `…{connection_termination}`, flag `UC`.
-- **Two error-page variants.** The UI renders the branded "Web Server is down"
-  upstream page only when `statusText` contains "upstream" and **not** "local"
-  (`ui/src/App.tsx`); BoringSSL's `unable_to_get_local_issuer_certificate`
-  detail trips that heuristic, so untrusted-CA failures render the generic
-  error page instead. Both variants render the Envoy detail itself, which is
-  what `TLS_UNTRUSTED_CA.pageText` asserts.
+- **Two error-page variants.** Pomerium renders the branded "Web Server is
+  down" page for Envoy's upstream response flags, which include `UF` and `UC`,
+  and the generic error page for the others (`config/envoyconfig/local_reply.go`).
 - **The reneg upstream reports whether renegotiation actually happened**: on
   `/reneg` it answers `renegotiated: true` only after the second handshake
   completes, and `renegotiated: false` (instead of hanging) when it could not

@@ -326,7 +326,7 @@ func TestAuthenticate_SignOutDoesNotRequireSession(t *testing.T) {
 		t.Fatalf("wrong status code: got %q want %q", result.Status, expectedStatus)
 	}
 	body, _ := io.ReadAll(result.Body)
-	assert.Contains(t, string(body), `"page":"SignOutConfirm"`)
+	assert.Contains(t, string(body), "Are you sure you want to logout?")
 }
 
 func TestAuthenticate_SignOutNoConfirmationForHosted(t *testing.T) {
@@ -857,7 +857,7 @@ func TestSignOutBranding(t *testing.T) {
 		b, err := io.ReadAll(w.Body)
 		require.NoError(t, err)
 
-		assert.Contains(t, string(b), `"primaryColor":"red","secondaryColor":"orange"`)
+		assert.Regexp(t, `--primary: light-dark\(\s*red,\s*red\s*\)`, string(b))
 	})
 
 	t.Run("signed_out", func(t *testing.T) {
@@ -872,7 +872,8 @@ func TestSignOutBranding(t *testing.T) {
 		b, err := io.ReadAll(w.Body)
 		require.NoError(t, err)
 
-		assert.Contains(t, string(b), `"primaryColor":"red","secondaryColor":"orange"`)
+		assert.Contains(t, string(b), "User has been logged out.")
+		assert.Regexp(t, `--primary: light-dark\(\s*red,\s*red\s*\)`, string(b))
 	})
 }
 

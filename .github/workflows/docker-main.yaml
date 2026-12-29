@@ -20,21 +20,6 @@ jobs:
           # full history and tags so the build can derive its version via git describe
           fetch-depth: 0
 
-      - name: Set up Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          package-manager-cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -90,7 +75,6 @@ jobs:
       - name: Build Binary
         run: |
           set -euo pipefail
-          make build-ui
 
           mkdir -p dist/docker/amd64 dist/docker/arm64
 
