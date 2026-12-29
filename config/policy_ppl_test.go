@@ -86,7 +86,7 @@ domain_0 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+	domain := get_email_domain(get_user_email(session, user, directory_user))
 	domain == "a.example.com"
 }
 
@@ -101,7 +101,7 @@ domain_1 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+	domain := get_email_domain(get_user_email(session, user, directory_user))
 	domain == "b.example.com"
 }
 
@@ -116,7 +116,7 @@ domain_2 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+	domain := get_email_domain(get_user_email(session, user, directory_user))
 	domain == "c.example.com"
 }
 
@@ -131,7 +131,7 @@ domain_3 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+	domain := get_email_domain(get_user_email(session, user, directory_user))
 	domain == "d.example.com"
 }
 
@@ -146,7 +146,7 @@ domain_4 := [true, {"domain-ok"}] if {
 	session := get_session(input.session.id)
 	user := get_user(session)
 	directory_user := get_directory_user(session)
-	domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+	domain := get_email_domain(get_user_email(session, user, directory_user))
 	domain == "e.example.com"
 }
 
@@ -494,6 +494,12 @@ get_directory_user(session) := v if {
 }
 
 else := {}
+
+get_email_domain(email) := domain if {
+	regex.match(`+"`"+`^("([^"\\]|\\.)*"|[^@"\s()<>]+)@[^@"\s()<>]+$`+"`"+`, email)
+	parts := split(email, "@")
+	domain := parts[count(parts) - 1]
+}
 
 get_user_email(session, user, directory_user) := v if {
 	v = object.get(directory_user, "email", "")
