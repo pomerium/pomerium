@@ -9,27 +9,67 @@ import (
 )
 
 func TestGetURL(t *testing.T) {
-	req := &envoy_service_auth_v3.CheckRequest{
-		Attributes: &envoy_service_auth_v3.AttributeContext{
-			Request: &envoy_service_auth_v3.AttributeContext_Request{
-				Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
-					Host:    "example.com:80",
-					Path:    "/some/path?a=b",
-					Scheme:  "http",
-					Method:  "GET",
-					Headers: map[string]string{"X-Request-Id": "CHECK-REQUEST-ID"},
-				},
+	t.Parallel()
+	for _, tc := range []struct {
+		in     *envoy_service_auth_v3.AttributeContext_HttpRequest
+		expect url.URL
+	}{
+		{
+			in: &envoy_service_auth_v3.AttributeContext_HttpRequest{
+				Host:    "example.com:80",
+				Path:    "/some/path?a=b",
+				Scheme:  "http",
+				Method:  "GET",
+				Headers: map[string]string{"X-Request-Id": "CHECK-REQUEST-ID"},
+			},
+			expect: url.URL{
+				Scheme:   "http",
+				Host:     "example.com",
+				Path:     "/some/path",
+				RawPath:  "/some/path",
+				RawQuery: "a=b",
 			},
 		},
+		{
+			in: &envoy_service_auth_v3.AttributeContext_HttpRequest{
+				Host:   "example.com",
+				Path:   "/admin/%zz",
+				Scheme: "http",
+				Method: "GET",
+			},
+			expect: url.URL{
+				Scheme:  "http",
+				Host:    "example.com",
+				Path:    "/admin/%zz",
+				RawPath: "/admin/%zz",
+			},
+		},
+		{
+			// a single invalid escape must not stop the valid ones from being decoded
+			in: &envoy_service_auth_v3.AttributeContext_HttpRequest{
+				Host:   "example.com",
+				Path:   "/my%20files/%61dmin/%zz?a=b",
+				Scheme: "http",
+				Method: "GET",
+			},
+			expect: url.URL{
+				Scheme:   "http",
+				Host:     "example.com",
+				Path:     "/my files/admin/%zz",
+				RawPath:  "/my%20files/%61dmin/%zz",
+				RawQuery: "a=b",
+			},
+		},
+	} {
+		out := GetURL(&envoy_service_auth_v3.CheckRequest{
+			Attributes: &envoy_service_auth_v3.AttributeContext{
+				Request: &envoy_service_auth_v3.AttributeContext_Request{
+					Http: tc.in,
+				},
+			},
+		})
+		assert.Equal(t, tc.expect, out)
 	}
-
-	assert.Equal(t, url.URL{
-		Scheme:   "http",
-		Host:     "example.com",
-		Path:     "/some/path",
-		RawPath:  "/some/path",
-		RawQuery: "a=b",
-	}, GetURL(req))
 }
 
 func TestGetHeaders(t *testing.T) {

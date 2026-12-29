@@ -43,8 +43,8 @@ require (
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/dave/jennifer v1.7.1
 	github.com/envoyproxy/go-control-plane v0.15.0
-	github.com/envoyproxy/go-control-plane/envoy v1.40.0
-	github.com/envoyproxy/protoc-gen-validate v1.3.3
+	github.com/envoyproxy/go-control-plane/envoy v1.40.1-0.20261014170222-9c4befd3c419
+	github.com/envoyproxy/protoc-gen-validate v1.3.4
 	github.com/ettle/strcase v0.2.0
 	github.com/exaring/otelpgx v0.13.0
 	github.com/fsnotify/fsnotify v1.10.1
@@ -146,7 +146,7 @@ require (
 	golang.org/x/time v0.16.0
 	google.golang.org/api v0.318.0
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972
-	google.golang.org/grpc v1.85.0
+	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/yaml.v3 v3.0.1
 	hegel.dev/go/hegel v0.10.4

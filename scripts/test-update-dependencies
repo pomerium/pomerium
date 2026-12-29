@@ -1,0 +1,109 @@
+#!/bin/bash
+set -euo pipefail
+
+updater="$(cd "$(dirname "$0")" && pwd)/update-dependencies"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+cd "$tmp"
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
+# Check the stable branch before asking GitHub to start any jobs.
+branches="$(printf '%s\n' main 0-10-0 0-8-0 0-9-0 | "$updater" release-branches 0-9-0)"
+[[ "$branches" == '["main","0-9-0","0-10-0"]' ]]
+if echo 0-10-0 | "$updater" release-branches 0-9-0 2>error; then
+	echo "Missing release branch went unnoticed" >&2
+	exit 1
+fi
+grep -q 'Missing release branch 0-9-0' error
+
+# Every lookup returns a different revision. The three modules must agree.
+git() {
+	if [[ "$1" != ls-remote ]]; then
+		command git "$@"
+		return
+	fi
+	echo "$2 $3" >>lookups
+	[[ "$3" != refs/heads/missing ]] || return 0
+	printf '%040d\t%s\n' "$(wc -l <lookups)" "$3"
+}
+go() {
+	if [[ "$1" == get ]]; then
+		printf '%s\n' "${GOPRIVATE-}" >>goprivate
+	fi
+	echo "$*" >>calls
+}
+export -f git go
+core=github.com/pomerium/pomerium
+"$updater" go-modules "$core@main" "$core/pkg/grpc/config@main" "$core/pkg/grpc/databroker@main"
+sha="$(printf '%040d' 1)"
+[[ "$(wc -l <lookups)" -eq 1 ]]
+[[ "$(head -1 calls)" == "get $core@$sha $core/pkg/grpc/config@$sha $core/pkg/grpc/databroker@$sha" ]]
+[[ "$(cat goprivate)" == *"$core,$core/pkg/grpc/config,$core/pkg/grpc/databroker" ]]
+[[ "$(tail -1 calls)" == 'mod tidy' ]]
+
+: >calls
+if "$updater" go-modules "$core@main" "$core@missing" 2>error; then
+	echo "Missing module revision went unnoticed" >&2
+	exit 1
+fi
+[[ ! -s calls ]]
+
+# Test in a disposable checkout. Only tracked Dockerfiles may change.
+git init -q
+mkdir scripts
+cp "$updater" scripts/
+echo 'FROM node:original AS ui' >Dockerfile
+cp Dockerfile Dockerfile.untracked
+git add Dockerfile
+printf 'golang 1.27.5\nnodejs 24.0.0\n' >.tool-versions
+mise() {
+	if [[ "$1" == current ]]; then
+		case "$2" in
+		golang) echo 1.27.5 ;;
+		nodejs) echo 24.0.0 ;;
+		protoc) echo 37.0 ;;
+		goreleaser) echo 2.20.6 ;;
+		esac
+		return
+	fi
+	echo "$*" >>mise-calls
+}
+docker() {
+	if [[ "$6" == node:* ]]; then
+		case "${REGISTRY-ok}" in
+		offline) return 1 ;;
+		invalid) echo '{"manifest":{"digest":"sha256:bad"}}'; return ;;
+		esac
+	fi
+	printf '{"manifest":{"digest":"sha256:%064d"}}\n' 1
+}
+export -f mise docker
+for mode in offline invalid; do
+	if REGISTRY="$mode" "$updater" docker 2>error; then
+		echo "Accepted $mode registry result" >&2
+		exit 1
+	fi
+	git diff --exit-code
+done
+if (cd scripts && "$updater" docker) 2>error; then
+	echo "Accepted a non-root working directory" >&2
+	exit 1
+fi
+echo 'golang 1.27.5' >.tool-versions
+if "$updater" docker 2>error; then
+	echo "Accepted a missing Node version" >&2
+	exit 1
+fi
+git diff --exit-code
+echo 'nodejs 24.0.0' >>.tool-versions
+"$updater" docker
+[[ "$(cat Dockerfile)" == "FROM node:24.0.0-bookworm@sha256:$(printf '%064d' 1) AS ui" ]]
+[[ "$(cat Dockerfile.untracked)" == 'FROM node:original AS ui' ]]
+
+# Tools stay on the branch's pinned line and skip tools absent from .tool-versions.
+if "$updater" tools 2>error; then
+	echo "Accepted empty tools argument list" >&2
+	exit 1
+fi
+"$updater" tools golang@minor nodejs@major protoc goreleaser@major
+[[ "$(cat mise-calls)" == 'upgrade --bump --pin golang@1.27 nodejs@24' ]]
