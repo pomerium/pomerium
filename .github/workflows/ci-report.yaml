@@ -44,7 +44,7 @@ jobs:
 
       - name: Post acceptance failure
         if: steps.report.outputs.ready == 'true' && github.event.workflow_run.conclusion != 'success'
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe
         with:
           header: acceptance-summary
           number_force: ${{ steps.report.outputs.number }}
@@ -56,7 +56,7 @@ jobs:
 
       - name: Hide resolved acceptance failure
         if: steps.report.outputs.ready == 'true' && github.event.workflow_run.conclusion == 'success'
-        uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88
+        uses: marocchino/sticky-pull-request-comment@c3e6139e1aa911ef0265c0fbefdcf036f68acdfe
         with:
           header: acceptance-summary
           number_force: ${{ steps.report.outputs.number }}
