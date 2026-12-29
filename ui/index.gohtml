@@ -157,7 +157,7 @@
   </head>
   <body>
     {{template "Header" .}}
-    <main class="sign-in-success">
+    <main class="sign-in">
       <h1>Sign in successful</h1>
       <p>You may now close this page</p>
       <details class="paper">
@@ -187,8 +187,84 @@
       </details>
       <div class="manage">
         Need to change users?
-        <a href="/.pomerium/session_binding_info">Manage client bindings</a>
+        <a class="button" href="/.pomerium/session_binding_info">Manage client bindings</a>
       </div>
+    </main>
+    {{template "Footer" .}}
+  </body>
+</html>
+{{end}}
+
+{{define "SignInVerify" -}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    {{template "Head" .}}
+  </head>
+  <body>
+    {{template "Header" .}}
+    <main class="sign-in">
+      <div class="paper">
+        <table>
+          <thead>
+            <tr>
+              <th>Field</th>
+              <th>Value</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Protocol</th>
+              <td>{{.Data.protocol}}</td>
+            </tr>
+            <tr>
+              <th scope="row">Issued at</th>
+              <td><time id="issued-at" datetime="{{.Data.issuedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.issuedAt.Format "Mon, 02 Jan 2006 15:04:05 MST"}}</time></td>
+            </tr>
+            <tr>
+              <th scope="row">Initiated from</th>
+              <td>{{.Data.sourceAddr}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="countdown" role="timer">
+        <span>Expires at</span>
+        <time id="expires-at" datetime="{{.Data.expiresAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.expiresAt.Format "15:04:05 MST"}}</time>
+      </div>
+      <div class="remember">
+        <label><input type="checkbox" name="create_id_binding" value="true" form="authorize-form" />Remember me</label>
+        <span class="tooltip" tabindex="0" aria-describedby="remember-tooltip">
+          {{template "IconInfo"}}
+          <span id="remember-tooltip" role="tooltip">When enabled, your client is persistently bound to your user. This can be undone later</span>
+        </span>
+      </div>
+      {{- /* These are separate forms so that denying never submits create_id_binding. */}}
+      <div class="actions">
+        <form method="post" action="{{.Data.redirectUrl}}">
+          <button class="button" name="confirm" value="false">Deny</button>
+        </form>
+        <form method="post" action="{{.Data.redirectUrl}}" id="authorize-form">
+          <button class="button" name="confirm" value="true">Authorize</button>
+        </form>
+      </div>
+      <script>
+        const issuedAt = document.getElementById("issued-at");
+        issuedAt.textContent = new Date(issuedAt.dateTime).toLocaleString();
+
+        const countdown = document.querySelector(".countdown");
+        const expiresAt = document.getElementById("expires-at");
+        const pad = (n) => String(n).padStart(2, "0");
+        function update() {
+          const secs = Math.max(0, Math.round((new Date(expiresAt.dateTime) - Date.now()) / 1000));
+          expiresAt.textContent = pad(Math.floor(secs / 60)) + ":" + pad(secs % 60);
+          countdown.classList.toggle("expired", secs === 0);
+          document.querySelectorAll(".actions button").forEach((b) => (b.disabled = secs === 0));
+        }
+        countdown.querySelector("span").textContent = "Expires in";
+        update();
+        setInterval(update, 1000);
+      </script>
     </main>
     {{template "Footer" .}}
   </body>
@@ -513,7 +589,7 @@
           }
         }
       }
-      .sign-in-success {
+      .sign-in {
         width: 100%;
         max-width: 588px;
         margin: 0 auto;
@@ -555,6 +631,10 @@
           rotate: 180deg;
         }
         table {
+          width: 100%;
+          margin: 0;
+        }
+        details table {
           width: calc(100% - 32px);
           margin: 0 16px;
         }
@@ -568,19 +648,92 @@
         .manage {
           margin-top: 32px;
         }
-        .manage a {
-          display: inline-block;
+        .manage .button {
           margin-left: 8px;
-          padding: 6px 16px;
+        }
+        .countdown {
+          display: inline-block;
+          margin: 16px 0 24px;
+          padding: 4px 16px;
           border-radius: 16px;
           background: var(--primary);
           color: white;
-          font-size: 0.8125rem;
-          text-decoration: none;
+          font-size: 0.875rem;
 
-          &:hover {
-            background: oklch(from var(--primary) calc(l - 0.1) c h);
+          time {
+            margin-left: 8px;
+            font-size: 1rem;
+            font-variant-numeric: tabular-nums;
           }
+          &.expired {
+            background: #d32f2f;
+          }
+        }
+        .remember {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          margin-bottom: 16px;
+
+          input {
+            width: 18px;
+            height: 18px;
+            margin: 0 8px 0 0;
+            accent-color: var(--accent);
+            vertical-align: -3px;
+          }
+        }
+        .actions {
+          display: flex;
+          justify-content: center;
+          gap: 16px;
+        }
+      }
+      .button {
+        display: inline-block;
+        padding: 6px 16px;
+        border: 0;
+        border-radius: 16px;
+        background: var(--primary);
+        color: white;
+        font: 0.8125rem / 1.5 "DM Sans", system-ui, sans-serif;
+        text-decoration: none;
+        cursor: pointer;
+
+        &:hover {
+          background: oklch(from var(--primary) calc(l - 0.1) c h);
+        }
+        &:disabled {
+          background: var(--divider);
+          color: var(--muted);
+          cursor: default;
+        }
+      }
+      .tooltip {
+        position: relative;
+
+        svg {
+          display: block;
+          width: 20px;
+          fill: var(--muted);
+        }
+        [role="tooltip"] {
+          position: absolute;
+          bottom: calc(100% + 8px);
+          left: 50%;
+          translate: -50%;
+          width: 220px;
+          padding: 4px 8px;
+          border-radius: 4px;
+          background: #616161;
+          color: white;
+          font-size: 0.75rem;
+          visibility: hidden;
+        }
+        &:hover [role="tooltip"],
+        &:focus [role="tooltip"] {
+          visibility: visible;
         }
       }
       dialog {
@@ -696,6 +849,10 @@
 
 {{define "IconExpand" -}}
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" /></svg>
+{{- end}}
+
+{{define "IconInfo" -}}
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8" /></svg>
 {{- end}}
 
 {{define "IconUser" -}}

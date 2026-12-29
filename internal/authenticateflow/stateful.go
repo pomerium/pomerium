@@ -271,7 +271,8 @@ func (s *Stateful) AuthenticatePendingSession(
 			return err
 		}
 		confirmed = r.Form.Get("confirm") == "true"
-		createIdentityBinding = r.Form.Get("create_id_binding") == "true"
+		// only remember the client if the request was authorized
+		createIdentityBinding = confirmed && r.Form.Get("create_id_binding") == "true"
 	default:
 		return httputil.NewError(http.StatusMethodNotAllowed, fmt.Errorf("method not allowed"))
 	}
