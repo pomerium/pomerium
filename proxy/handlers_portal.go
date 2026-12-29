@@ -29,6 +29,10 @@ func (p *Proxy) routesPortalHTML(w http.ResponseWriter, r *http.Request) error {
 	if mcpStatusError != "" {
 		m["mcp_status_error"] = mcpStatusError
 	}
+	// set by the MCP connect endpoint when it redirects back to the portal
+	if connectError := r.URL.Query().Get("connect_error"); connectError != "" {
+		m["connect_error"] = connectError
+	}
 	return ui.ServePage(w, r, "Routes", "Routes Portal", m)
 }
 

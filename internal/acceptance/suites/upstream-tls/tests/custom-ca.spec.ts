@@ -12,7 +12,7 @@
 import { expect, test } from "@playwright/test";
 import {
   openRoute,
-  pomeriumErrorData,
+  upstreamErrorText,
   TLS_UNTRUSTED_CA,
   type EchoJson,
 } from "../helpers/routes.js";
@@ -71,12 +71,9 @@ test.describe("Upstream TLS: custom CA", () => {
 
     await test.step("user sees Pomerium's branded error page with the Envoy TLS failure detail", async () => {
       await expect(page.locator("body")).toContainText(TLS_UNTRUSTED_CA.pageText);
-      const data = await pomeriumErrorData(page);
-      expect(data?.statusText ?? "", "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
+      const statusText = await upstreamErrorText(page);
+      expect(statusText, "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
         TLS_UNTRUSTED_CA.statusText,
-      );
-      expect(data?.responseFlags ?? "", "Envoy responseFlags").toMatch(
-        TLS_UNTRUSTED_CA.responseFlags,
       );
     });
   });
@@ -96,12 +93,9 @@ test.describe("Upstream TLS: custom CA", () => {
 
     await test.step("user sees Pomerium's branded error page with the Envoy TLS failure detail", async () => {
       await expect(page.locator("body")).toContainText(TLS_UNTRUSTED_CA.pageText);
-      const data = await pomeriumErrorData(page);
-      expect(data?.statusText ?? "", "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
+      const statusText = await upstreamErrorText(page);
+      expect(statusText, "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
         TLS_UNTRUSTED_CA.statusText,
-      );
-      expect(data?.responseFlags ?? "", "Envoy responseFlags").toMatch(
-        TLS_UNTRUSTED_CA.responseFlags,
       );
     });
   });

@@ -37,26 +37,35 @@ func RenderPage(page, title string, data map[string]any) ([]byte, error) {
 	data["page"] = page
 
 	switch page {
-	case "Error", "SignedOut", "SignInSuccess", "SignInVerify", "SignOutConfirm", "UpstreamError":
-		tpl, err := template.New("").Funcs(template.FuncMap{
-			"avatarURL": avatarURL,
-			"markdown":  renderMarkdown,
-		}).Parse(indexTemplate)
-		if err != nil {
-			return nil, err
-		}
-		var buf bytes.Buffer
-		err = tpl.ExecuteTemplate(&buf, page, map[string]any{
-			"Title": title,
-			"Data":  data,
-		})
-		return buf.Bytes(), err
+	case "DeviceEnrolled":
+		return renderTemplate("UserInfo", title, data)
+	case "Error", "MCPConsent", "Routes", "SessionBindingInfo", "SignedOut", "SignInSuccess", "SignInVerify",
+		"SignOutConfirm", "UpstreamError", "UserInfo", "WebAuthnRegistration":
+		return renderTemplate(page, title, data)
 	}
 
 	return renderIndex(map[string]any{
 		"Title": title,
 		"Data":  data,
 	})
+}
+
+var parseTemplates = sync.OnceValues(func() (*template.Template, error) {
+	return template.New("").Funcs(templateFuncs).Parse(indexTemplate)
+})
+
+func renderTemplate(name, title string, data map[string]any) ([]byte, error) {
+	tpl, err := parseTemplates()
+	if err != nil {
+		return nil, err
+	}
+
+	var buf bytes.Buffer
+	err = tpl.ExecuteTemplate(&buf, name, map[string]any{
+		"Title": title,
+		"Data":  data,
+	})
+	return buf.Bytes(), err
 }
 
 // ServePage serves the index.html page.

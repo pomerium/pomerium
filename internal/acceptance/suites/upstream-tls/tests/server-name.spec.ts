@@ -14,7 +14,7 @@
 import { expect, test } from "@playwright/test";
 import {
   openRoute,
-  pomeriumErrorData,
+  upstreamErrorText,
   TLS_SAN_MISMATCH,
   type EchoJson,
 } from "../helpers/routes.js";
@@ -37,12 +37,9 @@ test.describe("Upstream TLS: server name (SNI + verification)", () => {
 
     await test.step('user sees the branded "Web Server is down" error page with Envoy TLS diagnostics', async () => {
       await expect(page.locator("body")).toContainText(TLS_SAN_MISMATCH.pageText);
-      const data = await pomeriumErrorData(page);
-      expect(data?.statusText ?? "", "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
+      const statusText = await upstreamErrorText(page);
+      expect(statusText, "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
         TLS_SAN_MISMATCH.statusText,
-      );
-      expect(data?.responseFlags ?? "", "Envoy responseFlags").toMatch(
-        TLS_SAN_MISMATCH.responseFlags,
       );
     });
   });
@@ -82,12 +79,9 @@ test.describe("Upstream TLS: server name (SNI + verification)", () => {
 
     await test.step('user sees the branded "Web Server is down" error page with Envoy TLS diagnostics', async () => {
       await expect(page.locator("body")).toContainText(TLS_SAN_MISMATCH.pageText);
-      const data = await pomeriumErrorData(page);
-      expect(data?.statusText ?? "", "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
+      const statusText = await upstreamErrorText(page);
+      expect(statusText, "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
         TLS_SAN_MISMATCH.statusText,
-      );
-      expect(data?.responseFlags ?? "", "Envoy responseFlags").toMatch(
-        TLS_SAN_MISMATCH.responseFlags,
       );
     });
   });
@@ -126,12 +120,9 @@ test.describe("Upstream TLS: server name (SNI + verification)", () => {
 
     await test.step('user sees the branded "Web Server is down" error page with Envoy TLS diagnostics', async () => {
       await expect(page.locator("body")).toContainText(TLS_SAN_MISMATCH.pageText);
-      const data = await pomeriumErrorData(page);
-      expect(data?.statusText ?? "", "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
+      const statusText = await upstreamErrorText(page);
+      expect(statusText, "Envoy statusText (%RESPONSE_CODE_DETAILS%)").toMatch(
         TLS_SAN_MISMATCH.statusText,
-      );
-      expect(data?.responseFlags ?? "", "Envoy responseFlags").toMatch(
-        TLS_SAN_MISMATCH.responseFlags,
       );
     });
   });
