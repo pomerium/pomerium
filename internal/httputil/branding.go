@@ -23,6 +23,9 @@ func AddBrandingOptionsToMap(dst map[string]any, brandingOptions BrandingOptions
 	if brandingOptions.GetSecondaryColor() != "" {
 		dst["secondaryColor"] = brandingOptions.GetSecondaryColor()
 	}
+	if brandingOptions.GetDarkmodePrimaryColor() != "" {
+		dst["darkmodePrimaryColor"] = brandingOptions.GetDarkmodePrimaryColor()
+	}
 	if brandingOptions.GetLogoUrl() != "" {
 		dst["logoUrl"] = brandingOptions.GetLogoUrl()
 	}

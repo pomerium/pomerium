@@ -3,6 +3,7 @@ package ui
 
 import (
 	"bytes"
+	_ "embed"
 	"html/template"
 	"io"
 	"io/fs"
@@ -11,6 +12,9 @@ import (
 	"sync"
 	"time"
 )
+
+//go:embed index.gohtml
+var indexTemplate string
 
 // ServeFile serves a file.
 func ServeFile(w http.ResponseWriter, r *http.Request, filePath string) error {
@@ -31,6 +35,19 @@ func RenderPage(page, title string, data map[string]any) ([]byte, error) {
 		data = make(map[string]any)
 	}
 	data["page"] = page
+
+	if page == "Error" {
+		tpl, err := template.New("").Parse(indexTemplate)
+		if err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		err = tpl.ExecuteTemplate(&buf, page, map[string]any{
+			"Title": title,
+			"Data":  data,
+		})
+		return buf.Bytes(), err
+	}
 
 	return renderIndex(map[string]any{
 		"Title": title,
