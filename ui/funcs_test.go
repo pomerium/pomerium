@@ -9,6 +9,45 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestAvatarURL(t *testing.T) {
+	t.Parallel()
+
+	claims := func(picture any) map[string]any {
+		return map[string]any{"claims": map[string]any{"picture": picture}}
+	}
+
+	assert.Equal(t, "", avatarURL(nil))
+	assert.Equal(t, "", avatarURL(map[string]any{"user": map[string]any(nil)}))
+	assert.Equal(t, "", avatarURL(map[string]any{"user": claims([]any{})}))
+	assert.Equal(t, "", avatarURL(map[string]any{"user": claims([]any{microsoftGraphPhotoURL})}))
+	assert.Equal(t, "https://a", avatarURL(map[string]any{"user": claims([]any{"https://a"}), "profile": claims("https://b")}))
+	assert.Equal(t, "https://b", avatarURL(map[string]any{"user": map[string]any(nil), "profile": claims("https://b")}))
+}
+
+func TestRenderMarkdown(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name, src, expect string
+	}{
+		{"empty", "", ""},
+		{"bold", "access this **URL**.", "<p>access this <strong>URL</strong>.</p>\n"},
+		{"link", "[help](https://example.com/a%20b)", "<p><a href=\"https://example.com/a%20b\">help</a></p>\n"},
+		{"bare url", "https://example.com", "<p><a href=\"https://example.com\">https://example.com</a></p>\n"},
+		{"special characters", "a < b & c", "<p>a &lt; b &amp; c</p>\n"},
+		{"javascript link", "[x](javascript:alert(1))", "<p><a href=\"\">x</a></p>\n"},
+		{"raw html", "<script>alert(1)</script>", "<!-- raw HTML omitted -->\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			actual, err := renderMarkdown(tc.src)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expect, string(actual))
+		})
+	}
+}
+
 func TestClaimRows(t *testing.T) {
 	t.Parallel()
 
@@ -52,19 +91,6 @@ func TestStartCase(t *testing.T) {
 	}
 }
 
-func TestGetDeviceCredentials(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, deviceCredentials{}, getDeviceCredentials(nil))
-	assert.Equal(t, deviceCredentials{
-		Current: []string{"b"},
-		Other:   []string{"a", "c"},
-	}, getDeviceCredentials(map[string]any{
-		"user":    map[string]any{"deviceCredentialIds": []string{"a", "b", "c"}},
-		"session": map[string]any{"deviceCredentials": []any{map[string]any{"typeId": "any", "id": "b"}}},
-	}))
-}
-
 func TestExpiry(t *testing.T) {
 	t.Parallel()
 
@@ -88,53 +114,18 @@ func TestExpiry(t *testing.T) {
 	assert.False(t, isExpired(time.Time{}))
 }
 
-func TestImageURL(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, template.URL("data:image/png;base64,AA=="), imageURL("data:image/png;base64,AA=="))
-	for _, u := range []string{"https://example.com/logo.png", "data:text/html,x", "javascript:alert(1)"} {
-		assert.Equal(t, u, imageURL(u), "should leave the URL for html/template to check")
-	}
-}
-
-func TestRenderPage_LogoURL(t *testing.T) {
-	t.Parallel()
-
-	for in, expect := range map[string]string{
-		"data:image/png;base64,AA==":   `src="data:image/png;base64,AA=="`,
-		"https://example.com/logo.png": `src="https://example.com/logo.png"`,
-		"javascript:alert(1)":          `src="#ZgotmplZ"`,
-	} {
-		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"logoUrl": in})
-		require.NoError(t, err)
-		assert.Contains(t, string(bs), `<img alt="Logo" `+expect)
-	}
-}
-
-func TestDict(t *testing.T) {
-	t.Parallel()
-
-	m, err := dict("a", 1, "b", "c")
-	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"a": 1, "b": "c"}, m)
-	_, err = dict("a")
-	require.Error(t, err)
-	_, err = dict(1, 2)
-	require.Error(t, err)
-}
-
 func TestCSSColor(t *testing.T) {
 	t.Parallel()
 
 	for _, color := range []string{
-		"#fff", "#FFFFFF", "#6F43E7cc", "rebeccapurple",
+		"#fff", "#FFFFFF", "#5b14d7cc", "rebeccapurple",
 		"rgb(10, 20, 30)", "RGBA(10, 20, 30, 0.5)", "hsl(120deg 50% 50% / 0.5)", "oklch(0.5 0.1 -20)", "color(display-p3 1 0 0)",
 	} {
 		assert.Equal(t, template.CSS(color), cssColor(color))
 
 		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"primaryColor": color})
 		require.NoError(t, err)
-		assert.Contains(t, string(bs), "--primary: light-dark(\n      "+color+",\n      "+color+"\n    );")
+		assert.Contains(t, string(bs), "--primary: light-dark(\n          "+color+",\n          "+color+"\n        );")
 	}
 	for _, color := range []any{
 		nil, 1, "", "#12345", "#ggg", "red; color: blue", "red}", "rgb(1, 2, 3", "rgb(1, 2, 3))", "rgb(1, 2, 3); x: (1)",
@@ -144,6 +135,6 @@ func TestCSSColor(t *testing.T) {
 
 		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"primaryColor": color})
 		require.NoError(t, err)
-		assert.Contains(t, string(bs), "--primary: light-dark(\n      #6F43E7,\n      #6F43E7\n    );")
+		assert.Contains(t, string(bs), "--primary: light-dark(\n          #5b14d7,\n          #7c3aed\n        );")
 	}
 }

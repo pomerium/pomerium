@@ -1,555 +1,1091 @@
+{{define "Layout" -}}
+{{- $sidebar := eq .Page "DeviceEnrolled" "Routes" "SessionBindingInfo" "UserInfo" -}}
+{{- $signIn := eq .Page "SignInSuccess" "SignInVerify" "MCPConsent" -}}
+{{- $routesPortal := or (not .Data.runtimeFlags) .Data.runtimeFlags.routes_portal -}}
+{{- $dashboard := "/.pomerium/"}}{{if eq .Page "UserInfo" "DeviceEnrolled"}}{{$dashboard = ""}}{{end -}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>{{.Title}}</title>
+    <link rel="icon" href="{{if .Data.faviconUrl}}{{imageURL .Data.faviconUrl}}{{else}}data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgLTQ1IDI3OCAyNzgiIGZpbGw9IiM2RjQzRTciPjxwYXRoIGQ9Ik01LjY3LDM1LjQ3djI1Ljk1YzAuMTQtMC4wMiwwLjI4LTAuMDMsMC40Mi0wLjA1YzE4LjY4LTIuMiwzNS4xMSwxMi40LDM1LjExLDMxLjIxdjg4Ljc5aDI1LjczVjgxLjIgYzAtMTUuMzUsMTEuNjYtMjguMjMsMjctMjkuNjljMTQuMy0xLjM3LDI2LjAzLDkuNjksMjYuMDMsMjQuMDV2MTA1LjhoMjUuNzNWNzguNTFjMC0xOC43MSwxNC4xLTM0LjQyLDMyLjcyLTM2LjQzIGMxNy4zOC0xLjg3LDMyLjQ0LDEyLjA1LDMyLjQ0LDI5LjUzdjEwOS43NWgyNS43M1Y3MS43M2MwLTIwLjQ3LDE1LjI0LTM3LjY1LDM1LjUzLTQwLjExVjUuNzNMNS42NywzNS40N3oiLz48L3N2Zz4={{end}}" />
+    {{- with .Data.encryptedBuildInformation}}
+    <meta name="encrypted-build-information" {{base64Content .}} />
+    {{- end}}
+    <style>
+      * { box-sizing: border-box; }
+      :root {
+        --primary: light-dark(
+          {{or (cssColor .Data.primaryColor) "#5b14d7"}},
+          {{or (cssColor .Data.darkmodePrimaryColor) (cssColor .Data.primaryColor) "#7c3aed"}}
+        );
+        /* white, or black when the contrast of white on the primary color would be less than 3:1 */
+        --on-primary: color(from var(--primary) xyz-d65
+          calc(0.9505 * clamp(0, (0.3 - y) * 1e6, 1)) clamp(0, (0.3 - y) * 1e6, 1) calc(1.089 * clamp(0, (0.3 - y) * 1e6, 1)));
+        --accent: light-dark(
+          oklch(from var(--primary) min(l, 0.48) c h),
+          oklch(from var(--primary) max(l, 0.80) min(c, 0.13) h)
+        );
+        --error: light-dark(#cc1f3e, #eb7a8f);
+        --success: light-dark(#0f8a56, #17d888);
+        --warning: light-dark(#b45309, #ffad33);
+        --text: light-dark(#111113, #f4f4f5);
+        --muted: light-dark(#52525b, #a1a1aa);
+        --bg: light-dark(#f8f8fa, #09090b);
+        --surface: light-dark(#ffffff, #141417);
+        --subtle: light-dark(#f1f1f4, #1f1f23);
+        --divider: light-dark(#e4e4e7, rgb(255 255 255 / 0.1));
+        --font-mono: ui-monospace, "Cascadia Code", "Source Code Pro", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+        --pad: 24px;
+        @media (width < 600px) { --pad: 16px; }
+        color-scheme: light dark;
+        accent-color: var(--accent);
+        scrollbar-color: var(--divider) transparent;
+        -webkit-font-smoothing: antialiased;
+      }
+      @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+      body {
+        display: grid;
+        grid-template: auto 1fr auto / minmax(0, 1fr);
+        min-height: 100dvh;
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font: 0.9375rem / 1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-optical-sizing: auto;
+        text-rendering: optimizeLegibility;
+        overflow-wrap: anywhere;
+      }
+      ::selection { background: #caff2c; color: #0a0a0a; }
+      :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+      h1, h2, h3 { font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; text-wrap: balance; }
+      a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+      a { text-underline-offset: 0.2em; }
+      button { font: inherit; }
+      summary {
+        cursor: pointer;
+        list-style: none;
+        &::-webkit-details-marker { display: none; }
+      }
+      code {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--subtle);
+        font: 0.8125rem / 1.4 var(--font-mono);
+      }
+      .paper, .card, dialog, .menu nav {
+        border: 1px solid var(--divider);
+        border-radius: 8px;
+        background: var(--surface);
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        min-height: 52px;
+        padding: 8px var(--pad);
+        border-top: 2px solid var(--primary);
+        border-bottom: 1px solid var(--divider);
+        background: var(--surface);
+        color: var(--text);
+
+        .icon-button {
+          margin-left: -6px;
+          @media (width >= 900px) { display: none; }
+        }
+        .logo { color: light-dark(var(--accent), {{if or .Data.darkmodePrimaryColor .Data.primaryColor}}var(--text){{else}}#caff2c{{end}}); }
+        .logo > * { display: block; width: auto; height: 22px; }
+      }
+      footer {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 32px;
+        padding: 14px var(--pad);
+        border-top: 1px solid var(--divider);
+        background: var(--bg);
+        color: var(--muted);
+        font-size: 0.8125rem;
+
+        a {
+          color: inherit;
+          text-decoration: none;
+          &:hover { color: var(--text); text-decoration: underline; }
+        }
+      }
+      .menu {
+        position: relative;
+        margin-left: auto;
+
+        summary {
+          display: flex;
+          align-items: center;
+          padding: 6px;
+          border-radius: 50%;
+          &:hover { background: rgb(from currentColor r g b / 0.14); }
+        }
+        img { display: block; width: 32px; height: 32px; margin: -4px; border-radius: 50%; }
+        nav {
+          position: absolute;
+          right: 0;
+          top: calc(100% + 6px);
+          min-width: 160px;
+          padding: 6px;
+          box-shadow: 0 8px 20px rgb(0 0 0 / 0.16);
+        }
+        a {
+          display: block;
+          padding: 7px 12px;
+          border-radius: 5px;
+          color: var(--text);
+          font-size: 0.875rem;
+          text-decoration: none;
+          white-space: nowrap;
+          &:hover { background: var(--subtle); }
+        }
+      }
+      .icon {
+        display: block;
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.85;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .icon-fill { fill: currentColor; stroke: none; }
+      .success { color: var(--success); }
+      .muted { color: var(--muted); }
+      .error { color: var(--error); }
+      .markdown {
+        > :first-child { margin-top: 0; }
+        > :last-child { margin-bottom: 0; }
+        a { color: var(--accent); }
+        img { max-width: 100%; }
+        code { font-size: 0.875em; }
+        pre {
+          overflow-x: auto;
+          padding: 12px;
+          border-radius: 8px;
+          background: var(--subtle);
+          code { padding: 0; background: none; }
+        }
+      }
+      main {
+        padding: 36px var(--pad);
+        @media (width < 600px) { padding-block: 24px; }
+      }
+      .paper {
+        display: grid;
+        max-width: 920px;
+        margin: 0 auto;
+        grid-template-columns: minmax(0, 1fr);
+        overflow: clip;
+      }
+      .alert {
+        --color: var(--error);
+        display: grid;
+        grid-template-columns: 20px 1fr;
+        align-items: start;
+        gap: 12px;
+        padding: 14px 16px;
+        border-radius: 6px;
+        background: rgb(from var(--color) r g b / 0.09);
+        color: light-dark(
+          oklch(from var(--color) 0.34 min(c, 0.1) h),
+          oklch(from var(--color) 0.88 min(c, 0.06) h)
+        );
+        font-size: 0.875rem;
+
+        svg { width: 20px; height: 20px; margin-top: 1px; fill: var(--color); }
+        a { color: inherit; font-weight: 500; }
+      }
+      .alert-success { --color: var(--success); }
+      .alert-info { --color: light-dark(#0284c7, #38bdf8); }
+      .alert-warning { --color: var(--warning); }
+      div.paper:not(.upstream-error) > .alert { margin: 20px var(--pad) 0; }
+      div.paper:not(.upstream-error) > .alert:is(:last-child, :has(+ .section-footer)) { margin-bottom: 20px; }
+      main > .alert { max-width: 560px; margin: 0 auto; }
+      .alert-title { font-size: 1rem; font-weight: 600; letter-spacing: -0.01em; }
+      .message { max-width: 68ch; padding: 20px var(--pad); color: var(--muted); font-size: 0.9375rem; }
+      table {
+        width: calc(100% - var(--pad) * 2);
+        margin: 0 var(--pad);
+        border-collapse: collapse;
+        font-size: 0.875rem;
+        font-variant-numeric: tabular-nums;
+      }
+      thead th {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--divider);
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        text-align: left;
+        overflow-wrap: normal;
+      }
+      tbody th, tbody td {
+        padding: 12px;
+        border-bottom: 1px solid var(--divider);
+        text-align: left;
+        vertical-align: top;
+      }
+      tbody th { color: var(--muted); font-weight: 500; overflow-wrap: normal; }
+      tbody tr:last-child > * { border-bottom: 0; }
+      @media (width < 600px) {
+        thead th, tbody th, tbody td { padding: 10px 8px; }
+      }
+      .traces {
+        margin: 4px var(--pad) 12px;
+        td:first-child { width: 44px; padding-top: 13px; }
+      }
+      .upstream-error {
+        .alert { padding: 20px var(--pad); border-bottom: 1px solid var(--divider); border-radius: 0; }
+        h1, h2, h3, p { margin: 0; }
+        h1 { font-size: 1.375rem; }
+        h2 { margin-bottom: 8px; font-size: 1rem; letter-spacing: -0.01em; }
+        h3 { font-size: 0.875rem; letter-spacing: 0; color: var(--text); }
+        p + h3 { margin-top: 14px; }
+        section { margin: 0 var(--pad); padding: 24px 0; border-top: 1px solid var(--divider); font-size: 0.875rem; }
+        p { max-width: 68ch; color: var(--muted); }
+        .diagnostics {
+          display: grid;
+          gap: 8px;
+          margin-top: 16px;
+          padding: 14px 16px;
+          border-radius: 6px;
+          background: var(--subtle);
+          font-size: 0.8125rem;
+          p { max-width: none; color: var(--text); }
+        }
+        a {
+          color: var(--accent);
+          font-weight: 500;
+          text-decoration: none;
+          &:hover { text-decoration: underline; }
+        }
+      }
+      .hops {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 0;
+        padding: 28px var(--pad);
+        list-style: none;
+
+        li { display: flex; align-items: center; gap: 12px; color: var(--accent); font-size: 0.875rem; font-weight: 500; }
+        li:not(:last-child) {
+          flex: 1;
+          &::after { content: ""; flex: 1; min-width: 24px; margin: 0 8px; border-top: 2px solid; opacity: 0.45; }
+        }
+        li:nth-child(2)::after { border-top-style: dashed; color: var(--divider); opacity: 1; }
+        .failed { color: var(--error); }
+        svg { width: 28px; height: 28px; flex-shrink: 0; fill: currentColor; }
+        small { display: block; color: var(--muted); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+        @media (width < 720px) {
+          flex-direction: column;
+          align-items: stretch;
+          li::after { display: none; }
+        }
+      }
+      .sign-in {
+        width: 100%;
+        max-width: 540px;
+        margin: 0 auto;
+        text-align: center;
+
+        .status-icon {
+          display: inline-grid;
+          place-items: center;
+          width: 44px;
+          height: 44px;
+          margin-bottom: 12px;
+          border-radius: 50%;
+          background: rgb(from var(--success) r g b / 0.12);
+          color: var(--success);
+          svg { width: 24px; height: 24px; fill: currentColor; }
+        }
+        h1 { margin: 0 0 8px; font-size: 1.375rem; }
+        p { margin: 0 auto 24px; max-width: 52ch; color: var(--muted); }
+        details {
+          display: block;
+          text-align: left;
+          &[open] { padding-bottom: 8px; }
+        }
+        summary {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          padding: 12px 16px;
+          font-size: 0.875rem;
+          font-weight: 500;
+          svg { width: 20px; fill: var(--muted); }
+        }
+        [open] summary svg { rotate: 180deg; }
+        table { width: 100%; margin: 0; }
+        .paper + .actions { margin-top: 24px; }
+        tbody th, tbody td { padding: 10px 16px; }
+        tbody td { overflow-wrap: break-word; }
+        [scope="row"] { width: 34%; white-space: nowrap; }
+        .manage { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin-top: 28px; color: var(--muted); font-size: 0.875rem; }
+        .countdown {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          margin: 16px 0 20px;
+          padding: 5px 12px;
+          border: 1px solid var(--divider);
+          border-radius: 6px;
+          background: var(--surface);
+          color: var(--muted);
+          font-size: 0.8125rem;
+          font-weight: 500;
+          time { color: var(--text); font-size: 0.875rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+          &.expired {
+            border-color: rgb(from var(--error) r g b / 0.3);
+            background: rgb(from var(--error) r g b / 0.08);
+            color: var(--error);
+            time { color: var(--error); }
+          }
+        }
+        .remember {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 6px;
+          margin-bottom: 20px;
+          font-size: 0.875rem;
+          label { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+          input { width: 16px; height: 16px; margin: 0; }
+        }
+        .actions { display: flex; justify-content: center; gap: 12px; }
+      }
+      .button, dialog button, dialog [role="button"] {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 7px 15px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: var(--primary);
+        color: var(--on-primary);
+        font-size: 0.875rem;
+        font-weight: 500;
+        line-height: 1.25;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        &:hover { background: color-mix(in oklab, var(--primary), black 14%); }
+      }
+      .button.outlined, dialog button:not(form button), .bindings .button:not(:disabled) {
+        border-color: var(--divider);
+        background: var(--surface);
+        color: var(--text);
+        &:hover { background: var(--subtle); }
+      }
+      .button.danger {
+        border-color: rgb(from var(--error) r g b / 0.35);
+        background: var(--surface);
+        color: var(--error);
+      }
+      .button.danger:hover, .bindings .button:not(:disabled):hover {
+        border-color: rgb(from var(--error) r g b / 0.45);
+        background: rgb(from var(--error) r g b / 0.08);
+        color: var(--error);
+      }
+      .button:disabled {
+        border-color: var(--divider);
+        background: var(--subtle);
+        color: var(--muted);
+        opacity: 0.65;
+        cursor: default;
+      }
+      .tooltip {
+        anchor-name: --tooltip;
+        anchor-scope: --tooltip;
+        display: inline-flex;
+        vertical-align: middle;
+
+        svg { display: block; width: 16px; height: 16px; fill: var(--muted); }
+        [role="tooltip"] {
+          position: fixed;
+          position-anchor: --tooltip;
+          position-area: top;
+          position-try-fallbacks: flip-block, flip-inline;
+          z-index: 20;
+          width: 240px;
+          margin: 8px;
+          padding: 6px 10px;
+          border-radius: 6px;
+          background: #27272a;
+          color: #fafafa;
+          font-size: 0.75rem;
+          font-weight: normal;
+          letter-spacing: 0;
+          text-transform: none;
+          white-space: normal;
+          visibility: hidden;
+          @supports not (position-area: top) { inset: auto 16px 16px auto; }
+        }
+        &:hover [role="tooltip"], &:focus [role="tooltip"] { visibility: visible; }
+      }
+      dialog {
+        width: min(420px, 100vw - 32px);
+        padding: 24px;
+        color: var(--text);
+        box-shadow: 0 16px 32px -8px rgb(0 0 0 / 0.35);
+
+        &:modal { overscroll-behavior: contain; }
+        &:focus { outline: none; }
+        &::backdrop { overflow: hidden; overscroll-behavior: contain; background: rgb(0 0 0 / 0.5); backdrop-filter: blur(4px); }
+        h1 { margin: 0 0 8px; font-size: 1.125rem; letter-spacing: -0.01em; }
+        p { margin: 0 0 24px; color: var(--muted); }
+        .alert { margin-bottom: 16px; }
+        .actions { display: flex; justify-content: flex-end; gap: 10px; }
+      }
+      .sidebar-page {
+        display: grid;
+        grid-template-columns: 232px minmax(0, 1fr);
+        padding: 0;
+        @media (width < 900px) { grid-template-columns: minmax(0, 1fr); }
+      }
+      .sidebar {
+        inset: 0 auto 0 0;
+        width: 248px;
+        height: 100dvh;
+        margin: 0;
+        padding: 0 0 16px;
+        border: 0;
+        border-right: 1px solid var(--divider);
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: 4px 0 24px rgb(0 0 0 / 0.25);
+
+        &::backdrop { background: rgb(0 0 0 / 0.55); backdrop-filter: blur(2px); }
+        .sidebar-header {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          min-height: 52px;
+          margin-bottom: 8px;
+          padding: 8px 12px 8px 20px;
+          border-top: 2px solid var(--primary);
+          border-bottom: 1px solid var(--divider);
+          font-size: 0.875rem;
+          font-weight: 600;
+        }
+        @media (width >= 900px) {
+          display: block;
+          position: static;
+          width: 232px;
+          height: auto;
+          padding: 16px 0;
+          overflow: visible;
+          background: var(--bg);
+          box-shadow: none;
+          .sidebar-header { display: none; }
+          > div { position: sticky; top: 68px; }
+        }
+        a {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          margin: 2px 12px;
+          padding: 8px 12px;
+          border-radius: 6px;
+          color: var(--muted);
+          font-size: 0.875rem;
+          font-weight: 500;
+          text-decoration: none;
+          &:hover { background: var(--subtle); color: var(--text); }
+        }
+      }
+      .sidebar [aria-current],
+      .sidebar-page:not(:has(:target)) .sidebar .default,
+      .sidebar-page:has(#user:target) [href$="#user"],
+      .sidebar-page:has(#groups:target) [href$="#groups"],
+      .sidebar-page:has(#devices:target) [href$="#devices"] {
+        background: rgb(from var(--accent) r g b / 0.12);
+        color: var(--accent);
+      }
+      .sections, .subpage { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 28px; }
+      .sections {
+        padding: 28px 32px;
+
+        .paper, .route-section, > .alert, .subpage > .alert { width: 100%; max-width: 1120px; margin: 0 auto; }
+        section.paper > .alert { margin: 0 var(--pad); }
+        @media (width < 600px) { padding: 20px var(--pad); }
+      }
+      .subpage {
+        /* keep the page at the top when it is the target */
+        scroll-margin-top: 100dvh;
+        &:not(:target, .default), .sections:has(:target) &:not(:target) { display: none; }
+      }
+      section.paper {
+        padding: 24px 0 16px;
+
+        > h1, > p, .section-header h1 { margin: 0 var(--pad); }
+        > h1, .section-header h1 { font-size: 1.1875rem; }
+        > :first-child:not(:last-child) { margin-bottom: 16px; }
+      }
+      .route-section > h1 { margin: 0 0 12px; font-size: 1rem; letter-spacing: -0.01em; }
+      .section-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px 0;
+        > .icon { margin-right: auto; }
+      }
+      .webauthn {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 0 var(--pad);
+      }
+      .claims th { width: 22%; min-width: 130px; }
+      .claims :is(th, td) { padding: 9px 12px; }
+      .claims td code { display: inline-block; margin: 1px 0; }
+      .groups :last-child { min-width: 120px; }
+      .credentials td:last-child { width: 1px; text-align: right; }
+      .table-scroll { overflow-x: auto; }
+      .bindings {
+        overflow-wrap: normal;
+        thead th, tbody th, tbody td { padding: 10px 6px; vertical-align: middle; }
+        thead th, :is(th, td):first-child, td:has(form) { white-space: nowrap; }
+        .fingerprint {
+          display: flex;
+          align-items: center;
+          gap: 4px;
+          min-width: 155px;
+          max-width: 210px;
+          code { overflow-wrap: anywhere; font-size: 0.75rem; }
+        }
+        .addr { font: 0.8125rem var(--font-mono); white-space: nowrap; }
+        .timestamp { min-width: 105px; color: var(--muted); font-size: 0.8125rem; line-height: 1.35; }
+      }
+      .bindings .button, .card-actions .button { padding: 5px 11px; font-size: 0.8125rem; }
+      .icon-button {
+        padding: 5px;
+        border: 0;
+        border-radius: 6px;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+
+        svg:not(.icon) { display: block; width: 16px; height: 16px; fill: var(--muted); }
+        &:hover { background: rgb(from currentColor r g b / 0.1); }
+      }
+      .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 12px; }
+      .card {
+        display: flex;
+        flex-direction: column;
+        align-items: stretch;
+        gap: 10px;
+        padding: 16px;
+        color: inherit;
+        font-size: 0.875rem;
+        overflow-wrap: anywhere;
+        text-align: left;
+        text-decoration: none;
+
+        &:is(a, button) {
+          cursor: pointer;
+          &:hover {
+            border-color: light-dark(#a1a1aa, #3f3f46);
+            background: light-dark(#ffffff, #1a1a1f);
+            .card-header > .icon { color: var(--text); }
+          }
+        }
+        .card-title { font-weight: 600; color: var(--text); }
+        .card-desc { color: var(--muted); font-size: 0.8125rem; line-height: 1.45; }
+        code { display: block; width: 100%; padding: 7px 10px; border-radius: 4px; font-size: 0.75rem; overflow-wrap: break-word; }
+        .alert[hidden] { display: none; }
+        small { color: var(--muted); font-size: 0.75rem; line-height: 1.5; }
+      }
+      .card-header {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        > * { flex-shrink: 0; }
+        > :nth-child(2) { flex: 1; min-width: 0; }
+        > img, .mcp-logo { width: 34px; height: 34px; border-radius: 6px; object-fit: scale-down; }
+        > .icon { width: 16px; height: 16px; color: var(--muted); }
+      }
+      .card-icon {
+        display: grid;
+        place-items: center;
+        min-width: 2.25rem;
+        height: 2.25rem;
+        padding: 0 0.35rem;
+        border: 1px solid var(--divider);
+        border-radius: 6px;
+        background: var(--subtle);
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding-top: 4px; }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 4px;
+        padding: 2px 7px;
+        border-radius: 5px;
+        background: var(--subtle);
+        color: var(--muted);
+        font-size: 0.75rem;
+        font-weight: 500;
+        svg { width: 13px; height: 13px; }
+      }
+      .chip-success { background: rgb(from var(--success) r g b / 0.12); color: var(--success); }
+      .chip-warning { background: rgb(from var(--warning) r g b / 0.14); color: var(--warning); }
+      .toast {
+        inset: auto 24px 24px auto;
+        margin: 0;
+        padding: 10px 16px;
+        border: 0;
+        border-radius: 6px;
+        background: light-dark(#18181b, #f4f4f5);
+        color: light-dark(#ffffff, #18181b);
+        font-size: 0.875rem;
+        font-weight: 500;
+        box-shadow: 0 8px 20px rgb(0 0 0 / 0.2);
+      }
+      .section-footer {
+        padding: 14px var(--pad);
+        border-top: 1px solid var(--divider);
+        background: var(--subtle);
+        color: var(--muted);
+        font-size: 0.8125rem;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        a, button, .card, .card-header > .icon, summary, summary svg {
+          transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out, rotate 150ms ease-out;
+        }
+      }
+      @media (pointer: coarse) {
+        .button, .sidebar a, .icon-button { min-height: 44px; min-width: 44px; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      {{if $sidebar -}}
+        <button class="icon-button" popovertarget="sidebar" aria-label="Open navigation">{{template "IconMenu"}}</button>
+      {{- end}}
+      <a class="logo" href="/.pomerium">
+        {{if .Data.logoUrl}}<img alt="Logo" src="{{imageURL .Data.logoUrl}}" />{{else}}{{template "Logo"}}{{end}}
+      </a>
+      {{if and (ne .Page "SignOutConfirm") (ne .Page "SignedOut") -}}
+        <details class="menu">
+          <summary aria-label="Account menu">{{with avatarURL .Data}}<img alt="" src="{{imageURL .}}" />{{else}}{{template "IconUser"}}{{end}}</summary>
+          <nav>
+            <a href="/.pomerium/" target="_blank">User Info</a>
+            {{if $routesPortal -}}
+              <a href="/.pomerium/routes" target="_blank">Routes</a>
+            {{- end}}
+            <a href="/.pomerium/sign_out">Logout</a>
+          </nav>
+        </details>
+      {{- end}}
+    </header>
+    <main{{if $sidebar}} class="sidebar-page"{{else if $signIn}} class="sign-in"{{end}}>
+      {{if $sidebar -}}
+        {{- /* Always visible on large screens, and a popover opened from the header on small ones. */ -}}
+        <nav id="sidebar" class="sidebar" popover aria-label="Dashboard" onclick="if (event.target.closest('a')) this.hidePopover()">
+          <div class="sidebar-header">
+            <span>Navigation</span>
+            <button type="button" class="icon-button" popovertarget="sidebar" popovertargetaction="hide" aria-label="Close navigation">{{template "IconClose"}}</button>
+          </div>
+          <div>
+            <a href="{{$dashboard}}#user"{{if eq .Page "UserInfo"}} class="default"{{end}}>{{template "IconUser"}} User</a>
+            <a href="{{$dashboard}}#groups">{{template "IconUsers"}} Groups</a>
+            <a href="{{$dashboard}}#devices"{{if eq .Page "DeviceEnrolled"}} class="default"{{end}}>{{template "IconDevices"}} Devices</a>
+            {{if $routesPortal -}}
+              <a href="/.pomerium/routes"{{if eq .Page "Routes"}} aria-current="page"{{end}}>{{template "IconLink"}} Routes</a>
+            {{- end}}
+            <a href="/.pomerium/session_binding_info"{{if eq .Page "SessionBindingInfo"}} aria-current="page"{{end}}>{{template "IconLock"}} Client Bindings</a>
+          </div>
+        </nav>
+      {{- end}}
+      {{.Body}}
+    </main>
+    <footer>
+      <a href="https://pomerium.com/">Home</a>
+      <a href="https://pomerium.com/docs">Docs</a>
+      <a href="https://discuss.pomerium.com">Support</a>
+    </footer>
+    {{if or (eq .Page "SignOutConfirm") (eq .Page "DeviceEnrolled") -}}
+      <script>const d = document.querySelector("dialog"); d.close(); d.showModal();</script>
+    {{- end}}
+  </body>
+</html>
+{{end}}
+
 {{define "Error" -}}
 {{- $status := printf "%v" (or .Data.status 500) -}}
 {{- /* status may be a non-numeric placeholder, so compare it as a string */ -}}
 {{- $success := and (eq (len $status) 3) (eq (slice $status 0 1) "2") -}}
 {{- $hasTraces := false -}}
 {{- range .Data.policyEvaluationTraces}}{{if .ID}}{{$hasTraces = true}}{{end}}{{end -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main>
-      <div class="paper">
-        <div class="alert{{if $success}} alert-success{{end}}" role="alert">
-          {{if $success}}{{template "IconAlertSuccess"}}{{else}}{{template "IconAlertError"}}{{end}}
-          <div>
-            <div class="alert-title">{{$status}} {{or .Data.statusText "Internal Server Error"}}</div>
-            {{with .Data.description}}<div class="markdown">{{markdown .}}</div>{{end}}
-          </div>
-        </div>
-        {{with .Data.errorMessageFirstParagraph}}
-          <div class="message markdown">{{markdown .}}</div>
+<div class="paper">
+  <div class="alert{{if $success}} alert-success{{end}}" role="alert">
+    {{if $success}}{{template "IconAlertSuccess"}}{{else}}{{template "IconAlertError"}}{{end}}
+    <div>
+      <div class="alert-title">{{$status}} {{or .Data.statusText "Internal Server Error"}}</div>
+      {{with .Data.description}}<div class="markdown">{{markdown .}}</div>{{end}}
+    </div>
+  </div>
+  {{with .Data.errorMessageFirstParagraph}}
+    <div class="message markdown">{{markdown .}}</div>
+  {{end}}
+  {{if $hasTraces}}
+    <table class="traces">
+      <thead>
+        <tr>
+          <th>Outcome</th>
+          <th>Explanation</th>
+          <th>Remediation</th>
+        </tr>
+      </thead>
+      <tbody>
+        {{range .Data.policyEvaluationTraces}}
+          {{if .ID}}
+            <tr>
+              <td>
+                {{if .Deny}}{{template "IconXCircle"}}{{else if .Allow}}{{template "IconCheckCircle"}}{{else}}{{template "IconMinusCircle"}}{{end}}
+              </td>
+              <td class="markdown">{{if .Explanation}}{{markdown .Explanation}}{{else}}Policy ID {{.ID}}{{end}}</td>
+              <td class="markdown">{{if or .Deny (not .Allow)}}{{markdown .Remediation}}{{end}}</td>
+            </tr>
+          {{end}}
         {{end}}
-        {{if $hasTraces}}
-          <table>
-            <thead>
-              <tr>
-                <th>Outcome</th>
-                <th>Explanation</th>
-                <th>Remediation</th>
-              </tr>
-            </thead>
-            <tbody>
-              {{range .Data.policyEvaluationTraces}}
-                {{if .ID}}
-                  <tr>
-                    <td>
-                      {{if .Deny}}{{template "IconXCircle"}}{{else if .Allow}}{{template "IconCheckCircle"}}{{else}}{{template "IconMinusCircle"}}{{end}}
-                    </td>
-                    <td class="markdown">{{if .Explanation}}{{markdown .Explanation}}{{else}}Policy ID {{.ID}}{{end}}</td>
-                    <td class="markdown">{{if or .Deny (not .Allow)}}{{markdown .Remediation}}{{end}}</td>
-                  </tr>
-                {{end}}
-              {{end}}
-            </tbody>
-          </table>
-        {{end}}
-        {{with .Data.requestId}}
-          <div class="section-footer">
-            If you should have access, contact your administrator with your request id {{.}}.
-          </div>
-        {{end}}
-      </div>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+      </tbody>
+    </table>
+  {{end}}
+  {{with .Data.requestId}}
+    <div class="section-footer">
+      If you should have access, contact your administrator with request ID <code>{{.}}</code>.
+    </div>
+  {{end}}
+</div>
+{{- end}}
 
 {{define "UpstreamError" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main>
-      <div class="paper upstream-error">
-        <div class="alert" role="alert">
-          {{template "IconAlertError"}}
-          <div>
-            <h1>Error {{or .Data.status 500}}</h1>
-            Web Server is down
-          </div>
-        </div>
-        <ol class="hops">
-          <li>{{template "IconHopWorking"}}<div><small>You (Browser)</small>Working</div></li>
-          <li>{{template "IconHopWorking"}}<div><small>Pomerium</small>Working</div></li>
-          <li class="failed">{{template "IconHopFailed"}}<div><small>Upstream Host</small>Error</div></li>
-        </ol>
-        <section>
-          <h2>What happened?</h2>
-          <p>The web server is not returning a connection. As a result, the webpage is not displaying.</p>
-        </section>
-        <section>
-          <h2>What can I do?</h2>
-          <h3>If you are a visitor of this website:</h3>
-          <p>Please try again in a few minutes.</p>
-          <h3>If you are the owner of this website:</h3>
-          <p>Contact your hosting provider letting them know your web server is not responding.</p>
-          {{with .Data.statusText}}<p>Error Text: {{.}}</p>{{end}}
-          {{with .Data.requestId}}<p>Request ID: <code>{{.}}</code></p>{{end}}
-          <a href="https://www.pomerium.com/docs/troubleshooting#envoy-error-messages" target="_blank">Additional troubleshooting information.</a>
-        </section>
-      </div>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+<div class="paper upstream-error">
+  <div class="alert" role="alert">
+    {{template "IconAlertError"}}
+    <div>
+      <h1>Error {{or .Data.status 500}}</h1>
+      Web Server is down
+    </div>
+  </div>
+  <ol class="hops">
+    <li>{{template "IconHopWorking"}}<div><small>You (Browser)</small>Working</div></li>
+    <li>{{template "IconHopWorking"}}<div><small>Pomerium</small>Working</div></li>
+    <li class="failed">{{template "IconHopFailed"}}<div><small>Upstream Host</small>Error</div></li>
+  </ol>
+  <section>
+    <h2>What happened?</h2>
+    <p>The web server did not return a connection, so the page cannot be displayed.</p>
+  </section>
+  <section>
+    <h2>What can I do?</h2>
+    <h3>If you are a visitor</h3>
+    <p>Try again in a few minutes.</p>
+    <h3>If you manage this service</h3>
+    <p>Check that the upstream server is reachable and accepting connections.</p>
+    <div class="diagnostics">
+      {{with .Data.statusText}}<p>Error Text: {{.}}</p>{{end}}
+      {{with .Data.requestId}}<p>Request ID: <code>{{.}}</code></p>{{end}}
+      <a href="https://www.pomerium.com/docs/troubleshooting#envoy-error-messages" target="_blank">Troubleshooting guide</a>
+    </div>
+  </section>
+</div>
+{{- end}}
 
 {{define "SignOutConfirm" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main>
-      <dialog open tabindex="-1" closedby="none" aria-labelledby="dialog-title">
-        <h1 id="dialog-title">Logout?</h1>
-        <p>Are you sure you want to logout?</p>
-        <div class="actions">
-          <button type="button" onclick="document.referrer ? location.href = document.referrer : history.back()">Cancel</button>
-          <a role="button" href="{{.Data.url}}">Logout</a>
-        </div>
-      </dialog>
-      <script>
-        // reopen the dialog as a modal, focusing it instead of the first button
-        const dialog = document.querySelector("dialog");
-        dialog.close();
-        dialog.showModal();
-        dialog.focus();
-      </script>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+<dialog open closedby="none" aria-labelledby="dialog-title">
+  <h1 id="dialog-title">Sign out?</h1>
+  <p>Are you sure you want to logout?</p>
+  <div class="actions">
+    <button type="button" autofocus onclick="document.referrer ? location.href = document.referrer : history.back()">Cancel</button>
+    <a role="button" href="{{.Data.url}}">Logout</a>
+  </div>
+</dialog>
+{{- end}}
 
 {{define "SignedOut" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main>
-      <div class="alert alert-info" role="alert">
-        {{template "IconAlertSuccess"}}
-        User has been logged out.
-      </div>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+<div class="alert alert-info" role="alert">{{template "IconAlertSuccess"}} User has been logged out.</div>
+{{- end}}
 
 {{define "SignInSuccess" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sign-in">
-      <h1>Sign in successful</h1>
-      <p>You may now close this page</p>
-      <details class="paper">
-        <summary>Session details {{template "IconExpand"}}</summary>
-        <table>
-          <thead>
-            <tr>
-              <th>Field</th>
-              <th>Value</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">Name</th>
-              <td>{{with .Data.user}}{{with .name}}{{.}}{{end}}{{end}}</td>
-            </tr>
-            <tr>
-              <th scope="row">Protocol</th>
-              <td>{{.Data.protocol}}</td>
-            </tr>
-            <tr>
-              <th scope="row">Expiry date</th>
-              <td>{{.Data.expiresAt}}</td>
-            </tr>
-          </tbody>
-        </table>
-      </details>
-      <div class="manage">
-        Need to change users?
-        <a class="button" href="/.pomerium/session_binding_info">Manage client bindings</a>
-      </div>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+<div class="status-icon">{{template "IconAlertSuccess"}}</div>
+<h1>Sign in successful</h1>
+<p>You may now close this page.</p>
+<details class="paper">
+  <summary>Session details {{template "IconExpand"}}</summary>
+  <table>
+    <tbody>
+      <tr><th scope="row">Name</th><td>{{with .Data.user}}{{with .name}}{{.}}{{end}}{{end}}</td></tr>
+      <tr><th scope="row">Protocol</th><td>{{.Data.protocol}}</td></tr>
+      <tr><th scope="row">Expires</th><td>{{.Data.expiresAt}}</td></tr>
+    </tbody>
+  </table>
+</details>
+<div class="manage">
+  Need to switch accounts?
+  <a class="button outlined" href="/.pomerium/session_binding_info">Manage client bindings</a>
+</div>
+{{- end}}
 
 {{define "SignInVerify" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sign-in">
-      <div class="paper">
-        <table>
+<h1>Authorize this sign-in?</h1>
+<p>Approve only if you initiated this session from the address below.</p>
+<div class="paper">
+  <table>
+    <tbody>
+      <tr><th scope="row">Protocol</th><td>{{.Data.protocol}}</td></tr>
+      <tr><th scope="row">Issued at</th><td><time id="issued-at" datetime="{{.Data.issuedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.issuedAt.Format "Mon, 02 Jan 2006 15:04:05 MST"}}</time></td></tr>
+      <tr><th scope="row">Initiated from</th><td>{{.Data.sourceAddr}}</td></tr>
+    </tbody>
+  </table>
+</div>
+<div class="countdown" role="timer">
+  <span>Expires at</span>
+  <time id="expires-at" datetime="{{.Data.expiresAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.expiresAt.Format "15:04:05 MST"}}</time>
+</div>
+<div class="remember">
+  <label><input type="checkbox" name="create_id_binding" value="true" form="authorize-form" />Remember this client</label>
+  {{template "Tooltip" (dict "id" "remember-tooltip" "text" "Persistently bind this client to your account. You can revoke it later in Client Bindings.")}}
+</div>
+{{- /* These are separate forms so that denying never submits create_id_binding. */}}
+<div class="actions">
+  <form method="post" action="{{.Data.redirectUrl}}"><button class="button outlined" name="confirm" value="false">Deny</button></form>
+  <form method="post" action="{{.Data.redirectUrl}}" id="authorize-form"><button class="button" name="confirm" value="true">Authorize</button></form>
+</div>
+<script>
+  const issuedAt = document.getElementById("issued-at");
+  issuedAt.textContent = new Date(issuedAt.dateTime).toLocaleString();
+
+  const countdown = document.querySelector(".countdown");
+  const expiresAt = document.getElementById("expires-at");
+  const pad = (n) => String(n).padStart(2, "0");
+  function update() {
+    const secs = Math.max(0, Math.round((new Date(expiresAt.dateTime) - Date.now()) / 1000));
+    expiresAt.textContent = pad(Math.floor(secs / 60)) + ":" + pad(secs % 60);
+    countdown.classList.toggle("expired", secs === 0);
+    document.querySelectorAll(".actions button").forEach((b) => (b.disabled = secs === 0));
+  }
+  countdown.querySelector("span").textContent = "Expires in";
+  update();
+  setInterval(update, 1000);
+</script>
+{{- end}}
+
+{{define "MCPConsent" -}}
+<h1>Authorize this MCP client?</h1>
+<p>This client will access the MCP server on your behalf. Approve only if you started the request and recognize the redirect address.</p>
+<div class="paper">
+  <table aria-label="client details">
+    <tbody>
+      <tr><th scope="row">Client</th><td>{{or .Data.clientName "(unnamed)"}}</td></tr>
+      <tr><th scope="row">Client ID</th><td>{{.Data.clientId}}</td></tr>
+      <tr><th scope="row">Redirects to</th><td>{{.Data.redirectUri}}</td></tr>
+      <tr><th scope="row">MCP server</th><td>{{.Data.routeUrl}}</td></tr>
+      {{with .Data.scopes}}<tr><th scope="row">Scopes</th><td>{{range $i, $scope := .}}{{if $i}} {{end}}{{$scope}}{{end}}</td></tr>{{end}}
+    </tbody>
+  </table>
+</div>
+<form class="actions" method="post">
+  <input type="hidden" name="auth_req_id" value="{{.Data.authReqId}}" />
+  <button class="button outlined" name="confirm" value="false">Deny</button>
+  <button class="button" name="confirm" value="true">Authorize</button>
+</form>
+{{- end}}
+
+{{define "SessionBindingInfo" -}}
+{{- $hasSSH := false -}}
+{{- range .Data.sessionBindings}}{{if eq .Protocol "ssh"}}{{$hasSSH = true}}{{end}}{{end -}}
+<div class="sections">
+  <section class="paper">
+    <h1>Client bindings</h1>
+    {{if $hasSSH}}
+      <div class="table-scroll">
+        <table class="bindings">
           <thead>
             <tr>
-              <th>Field</th>
-              <th>Value</th>
+              <th>Protocol</th>
+              <th>Fingerprint {{template "Tooltip" (dict "id" "fingerprint-tooltip" "text" "Run `ssh-keygen -l -f <client-pub-key>` to verify this fingerprint.")}}</th>
+              <th>Initiated From</th>
+              <th>Issued</th>
+              <th>Expires</th>
+              <th>Session</th>
+              <th>Persistent binding {{template "Tooltip" (dict "id" "remember-tooltip" "text" "Revoking removes the persistent binding created when Remember this client was enabled.")}}</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
-              <th scope="row">Protocol</th>
-              <td>{{.Data.protocol}}</td>
-            </tr>
-            <tr>
-              <th scope="row">Issued at</th>
-              <td><time id="issued-at" datetime="{{.Data.issuedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.issuedAt.Format "Mon, 02 Jan 2006 15:04:05 MST"}}</time></td>
-            </tr>
-            <tr>
-              <th scope="row">Initiated from</th>
-              <td>{{.Data.sourceAddr}}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="countdown" role="timer">
-        <span>Expires at</span>
-        <time id="expires-at" datetime="{{.Data.expiresAt.Format "2006-01-02T15:04:05Z07:00"}}">{{.Data.expiresAt.Format "15:04:05 MST"}}</time>
-      </div>
-      <div class="remember">
-        <label><input type="checkbox" name="create_id_binding" value="true" form="authorize-form" />Remember me</label>
-        <span class="tooltip" tabindex="0" aria-describedby="remember-tooltip">
-          {{template "IconInfo"}}
-          <span id="remember-tooltip" role="tooltip">When enabled, your client is persistently bound to your user. This can be undone later</span>
-        </span>
-      </div>
-      {{- /* These are separate forms so that denying never submits create_id_binding. */}}
-      <div class="actions">
-        <form method="post" action="{{.Data.redirectUrl}}">
-          <button class="button" name="confirm" value="false">Deny</button>
-        </form>
-        <form method="post" action="{{.Data.redirectUrl}}" id="authorize-form">
-          <button class="button" name="confirm" value="true">Authorize</button>
-        </form>
-      </div>
-      <script>
-        const issuedAt = document.getElementById("issued-at");
-        issuedAt.textContent = new Date(issuedAt.dateTime).toLocaleString();
-
-        const countdown = document.querySelector(".countdown");
-        const expiresAt = document.getElementById("expires-at");
-        const pad = (n) => String(n).padStart(2, "0");
-        function update() {
-          const secs = Math.max(0, Math.round((new Date(expiresAt.dateTime) - Date.now()) / 1000));
-          expiresAt.textContent = pad(Math.floor(secs / 60)) + ":" + pad(secs % 60);
-          countdown.classList.toggle("expired", secs === 0);
-          document.querySelectorAll(".actions button").forEach((b) => (b.disabled = secs === 0));
-        }
-        countdown.querySelector("span").textContent = "Expires in";
-        update();
-        setInterval(update, 1000);
-      </script>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
-
-{{define "MCPConsent" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sign-in">
-      <h1>Authorize this MCP client?</h1>
-      <p>The client will be able to use the MCP server on your behalf. Authorize it only if you started this request and recognize where it redirects to.</p>
-      <div class="paper">
-        <table aria-label="client details">
-          <tbody>
-            <tr>
-              <th scope="row">Client</th>
-              <td>{{or .Data.clientName "(unnamed)"}}</td>
-            </tr>
-            <tr>
-              <th scope="row">Client ID</th>
-              <td>{{.Data.clientId}}</td>
-            </tr>
-            <tr>
-              <th scope="row">Redirects to</th>
-              <td>{{.Data.redirectUri}}</td>
-            </tr>
-            <tr>
-              <th scope="row">MCP server</th>
-              <td>{{.Data.routeUrl}}</td>
-            </tr>
-            {{with .Data.scopes}}
-              <tr>
-                <th scope="row">Scopes</th>
-                <td>{{range $i, $scope := .}}{{if $i}} {{end}}{{$scope}}{{end}}</td>
-              </tr>
+            {{range .Data.sessionBindings}}
+              {{if eq .Protocol "ssh"}}
+                <tr>
+                  <td>{{.Protocol}}</td>
+                  <th scope="row">
+                    <span class="fingerprint">
+                      <code>{{.DetailsSSH.FingerprintID}}</code>
+                      <button class="icon-button" data-copy="{{.DetailsSSH.FingerprintID}}" aria-label="Copy fingerprint">{{template "IconCopy"}}</button>
+                    </span>
+                  </th>
+                  <td class="addr">{{.DetailsSSH.SourceAddress}}</td>
+                  <td class="timestamp">{{.IssuedAt}}</td>
+                  <td class="timestamp">{{.ExpiresAt}}</td>
+                  <td>
+                    <form method="post" action="{{.RevokeSessionBindingURL}}">
+                      <input type="hidden" name="sessionBindingID" value="{{.SessionBindingID}}" />
+                      <button class="button">Revoke</button>
+                    </form>
+                  </td>
+                  <td>
+                    <form method="post" action="{{.RevokeIdentityBindingURL}}">
+                      <input type="hidden" name="sessionBindingID" value="{{.SessionBindingID}}" />
+                      <button class="button"{{if not .HasIdentityBinding}} disabled{{end}}>Revoke</button>
+                    </form>
+                  </td>
+                </tr>
+              {{end}}
             {{end}}
           </tbody>
         </table>
       </div>
-      <form class="actions" method="post">
-        <input type="hidden" name="auth_req_id" value="{{.Data.authReqId}}" />
-        <button class="button outlined" name="confirm" value="false">Deny</button>
-        <button class="button" name="confirm" value="true">Authorize</button>
-      </form>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
-
-{{define "SessionBindingInfo" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sidebar-page">
-      {{template "Sidebar" .}}
-      <div class="sections">
-        <section class="paper">
-          <h1>Client bindings</h1>
-          <div class="table-scroll">
-            <table class="bindings">
-              <thead>
-                <tr>
-                  <th>Protocol</th>
-                  <th>
-                    Fingerprint
-                    <span class="tooltip" tabindex="0" aria-describedby="fingerprint-tooltip">
-                      {{template "IconInfo"}}
-                      <span id="fingerprint-tooltip" role="tooltip">Run `ssh-keygen -l -f &lt;client-pub-key&gt;` to check against your fingerprint</span>
-                    </span>
-                  </th>
-                  <th>Initiated From</th>
-                  <th>Issued At</th>
-                  <th>Expires At</th>
-                  <th>Actions</th>
-                  <th>
-                    Remember me?
-                    <span class="tooltip" tabindex="0" aria-describedby="remember-tooltip">
-                      {{template "IconInfo"}}
-                      <span id="remember-tooltip" role="tooltip">When enabled, your client is persistently bound to your user. Revoking removes this persistent binding.</span>
-                    </span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {{range .Data.sessionBindings}}
-                  {{if eq .Protocol "ssh"}}
-                    <tr>
-                      <td>{{.Protocol}}</td>
-                      <th scope="row">
-                        <code>{{.DetailsSSH.FingerprintID}}</code>&nbsp;<button class="icon-button" data-copy="{{.DetailsSSH.FingerprintID}}" aria-label="Copy fingerprint">{{template "IconCopy"}}</button>
-                      </th>
-                      <td>{{.DetailsSSH.SourceAddress}}</td>
-                      <td>{{.IssuedAt}}</td>
-                      <td>{{.ExpiresAt}}</td>
-                      <td>
-                        <form method="post" action="{{.RevokeSessionBindingURL}}">
-                          <input type="hidden" name="sessionBindingID" value="{{.SessionBindingID}}" />
-                          <button class="button">Revoke</button>
-                        </form>
-                      </td>
-                      <td>
-                        <form method="post" action="{{.RevokeIdentityBindingURL}}">
-                          <input type="hidden" name="sessionBindingID" value="{{.SessionBindingID}}" />
-                          <button class="button"{{if not .HasIdentityBinding}} disabled{{end}}>Revoke</button>
-                        </form>
-                      </td>
-                    </tr>
-                  {{end}}
-                {{end}}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-      {{template "CopyScript"}}
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+    {{else}}
+      <div class="alert alert-info">{{template "IconInfo"}} No active client bindings.</div>
+    {{end}}
+  </section>
+</div>
+{{template "CopyScript"}}
+{{- end}}
 
 {{define "DeviceEnrolled"}}{{template "UserInfo" .}}{{end}}
 
 {{define "UserInfo" -}}
-{{- $enrolled := eq .Data.page "DeviceEnrolled" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sidebar-page">
-      {{template "Sidebar" .}}
-      {{- /* CSS shows the subpage in the URL fragment, or the default one. */}}
-      <div class="sections">
-        <div id="user" class="subpage{{if not $enrolled}} default{{end}}">{{template "UserDetails" .}}</div>
-        <div id="groups" class="subpage">{{template "Groups" .}}</div>
-        <div id="devices" class="subpage{{if $enrolled}} default{{end}}">{{template "Devices" .}}</div>
+{{- $enrolled := eq .Page "DeviceEnrolled" -}}
+{{- $session := .Data.session -}}
+{{- $profile := .Data.profile -}}
+{{- $sessionID := ""}}{{with $session}}{{$sessionID = .id}}{{end -}}
+{{- /* CSS shows the subpage in the URL fragment, or the default one. */ -}}
+<div class="sections">
+  <div id="user" class="subpage{{if not $enrolled}} default{{end}}">
+    {{if or $sessionID $profile}}
+      <section class="paper">
+        <h1>User Details</h1>
+        <table class="claims">
+          <tbody>
+            {{with $sessionID}}<tr><th scope="row">Session ID</th><td><code>{{.}}</code></td></tr>{{end}}
+            <tr><th scope="row">User ID</th><td><code>{{if and $session $session.userId}}{{$session.userId}}{{else if and $profile $profile.claims}}{{$profile.claims.sub}}{{end}}</code></td></tr>
+            {{with $session}}
+              <tr><th scope="row">Expires At</th><td>{{.expiresAt.Format "2006-01-02T15:04:05Z07:00"}}</td></tr>
+              {{template "ClaimRows" .claims}}
+            {{end}}
+            {{with $profile}}{{template "ClaimRows" .claims}}{{end}}
+          </tbody>
+        </table>
+      </section>
+    {{else}}
+      <div class="alert alert-warning" role="alert">
+        {{template "IconAlertWarning"}}
+        <div>
+          <div class="alert-title">User Details Not Available</div>
+          Sign in to view your session details. <a href="/">Sign in</a>.
+        </div>
       </div>
-      {{if $enrolled}}
-        <dialog id="device-enrolled" open tabindex="-1" aria-labelledby="dialog-title">
-          <h1 id="dialog-title">Device Enrolled</h1>
-          <p>Device Successfully Enrolled</p>
-          <form class="actions" method="dialog"><button>OK</button></form>
-        </dialog>
-        <script>
-          // reopen the dialog as a modal
-          const enrolled = document.getElementById("device-enrolled");
-          enrolled.close();
-          enrolled.showModal();
-        </script>
-      {{end}}
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
-
-{{define "UserDetails"}}
-{{$session := .Data.session}}
-{{$profile := .Data.profile}}
-{{$sessionID := ""}}
-{{with $session}}{{$sessionID = .id}}{{end}}
-{{if or $sessionID $profile}}
-  <section class="paper">
-    <h1>User Details</h1>
-    <table class="claims">
-      <tbody>
-        {{with $sessionID}}
-          <tr>
-            <th scope="row">Session ID</th>
-            <td><code>{{.}}</code></td>
-          </tr>
-        {{end}}
-        <tr>
-          <th scope="row">User ID</th>
-          <td><code>{{if and $session $session.userId}}{{$session.userId}}{{else if and $profile $profile.claims}}{{$profile.claims.sub}}{{end}}</code></td>
-        </tr>
-        {{with $session}}
-          <tr>
-            <th scope="row">Expires At</th>
-            <td>{{.expiresAt.Format "2006-01-02T15:04:05Z07:00"}}</td>
-          </tr>
-          {{template "ClaimRows" .claims}}
-        {{end}}
-        {{with $profile}}{{template "ClaimRows" .claims}}{{end}}
-      </tbody>
-    </table>
-  </section>
-{{else}}
-  <div class="alert alert-warning" role="alert">
-    {{template "IconAlertWarning"}}
-    <div>
-      <div class="alert-title">User Details Not Available</div>
-      Have you signed in yet? <a href="/">Sign in</a>.
-    </div>
+    {{end}}
   </div>
+  <div id="groups" class="subpage">
+    <section class="paper">
+      <h1>Groups</h1>
+      {{if not .Data.isEnterprise}}
+        <div class="alert alert-info">
+          {{template "IconInfo"}}
+          <div>Groups via directory sync are available in <a href="https://www.pomerium.com/enterprise-sales/">Pomerium Enterprise</a>.</div>
+        </div>
+      {{else if .Data.directoryGroups}}
+        <table class="groups">
+          <thead><tr><th>ID</th><th>Name</th></tr></thead>
+          <tbody>
+            {{range .Data.directoryGroups}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td></tr>{{end}}
+          </tbody>
+        </table>
+      {{else}}
+        <div class="alert alert-info">{{template "IconInfo"}} No directory groups found for this user.</div>
+      {{end}}
+    </section>
+  </div>
+  <div id="devices" class="subpage{{if $enrolled}} default{{end}}">
+    {{if and .Data.session .Data.user .Data.webAuthnCreationOptions .Data.webAuthnRequestOptions .Data.webAuthnUrl}}
+      {{$credentials := deviceCredentials .Data}}
+      <section class="paper">
+        <div class="section-header">
+          <h1>Current Session Device Credentials</h1>
+          {{template "WebAuthnButtons" (dict "creationOptions" .Data.webAuthnCreationOptions "requestOptions" .Data.webAuthnRequestOptions "url" .Data.webAuthnUrl)}}
+        </div>
+        {{template "DeviceCredentials" (dict "ids" $credentials.Current "url" .Data.webAuthnUrl)}}
+      </section>
+      {{with $credentials.Other}}
+        <section class="paper">
+          <h1>Other Device Credentials</h1>
+          {{template "DeviceCredentials" (dict "ids" . "url" $.Data.webAuthnUrl)}}
+        </section>
+      {{end}}
+    {{else}}
+      <div class="alert alert-warning" role="alert">
+        {{template "IconAlertWarning"}}
+        <div>
+          <div class="alert-title">Device Credentials Not Available</div>
+          Sign in to manage registered devices. <a href="/">Sign in</a>.
+        </div>
+      </div>
+    {{end}}
+  </div>
+</div>
+{{if $enrolled}}
+  <dialog open aria-labelledby="dialog-title">
+    <h1 id="dialog-title">Device Enrolled</h1>
+    <p>Device Successfully Enrolled</p>
+    <form class="actions" method="dialog"><button autofocus>OK</button></form>
+  </dialog>
 {{end}}
-{{end}}
+{{- end}}
 
-{{define "ClaimRows"}}
+{{define "Tooltip" -}}
+<span class="tooltip" tabindex="0" aria-describedby="{{.id}}">{{template "IconInfo"}}<span id="{{.id}}" role="tooltip">{{.text}}</span></span>
+{{- end}}
+
+{{define "ClaimRows" -}}
 {{range claimRows .}}
   <tr>
     <th scope="row">{{.Label}}</th>
     <td>{{$isID := .IsID}}{{range $i, $v := .Values}}{{if $i}}<br />{{end}}{{if $isID}}<code>{{$v}}</code>{{else}}{{$v}}{{end}}{{end}}</td>
   </tr>
 {{end}}
-{{end}}
+{{- end}}
 
-{{define "Groups"}}
-<section class="paper">
-  <h1>Groups</h1>
-  {{if .Data.isEnterprise}}
-    <table class="groups">
-      <thead>
-        <tr>
-          <th>ID</th>
-          <th>Name</th>
-        </tr>
-      </thead>
-      <tbody>
-        {{range .Data.directoryGroups}}
-          <tr>
-            <td><code>{{.ID}}</code></td>
-            <td>{{.Name}}</td>
-          </tr>
-        {{end}}
-      </tbody>
-    </table>
-  {{else}}
-    <div class="alert alert-info">
-      {{template "IconInfo"}}
-      <div>Groups via directory sync are available in <a href="https://www.pomerium.com/enterprise-sales/">Pomerium Enterprise</a>.</div>
-    </div>
-  {{end}}
-</section>
-{{end}}
-
-{{define "Devices"}}
-{{if and .Data.session .Data.user .Data.webAuthnCreationOptions .Data.webAuthnRequestOptions .Data.webAuthnUrl}}
-  {{$credentials := deviceCredentials .Data}}
-  <section class="paper">
-    <div class="section-header">
-      <h1>Current Session Device Credentials</h1>
-      {{template "WebAuthnButtons" (dict "creationOptions" .Data.webAuthnCreationOptions "requestOptions" .Data.webAuthnRequestOptions "url" .Data.webAuthnUrl)}}
-    </div>
-    {{template "DeviceCredentials" (dict "ids" $credentials.Current "url" .Data.webAuthnUrl)}}
-  </section>
-  {{with $credentials.Other}}
-    <section class="paper">
-      <h1>Other Device Credentials</h1>
-      {{template "DeviceCredentials" (dict "ids" . "url" $.Data.webAuthnUrl)}}
-    </section>
-  {{end}}
-{{else}}
-  <div class="alert alert-warning" role="alert">
-    {{template "IconAlertWarning"}}
-    <div>
-      <div class="alert-title">Device Credentials Not Available</div>
-      Have you signed in yet? <a href="/">Sign in</a>.
-    </div>
-  </div>
-{{end}}
-{{end}}
-
-{{define "DeviceCredentials"}}
+{{define "DeviceCredentials" -}}
 {{if .ids}}
   <table class="credentials">
     <thead>
       <tr>
-        <th>ID</th>
+        <th>Credential ID</th>
         <th></th>
       </tr>
     </thead>
@@ -561,7 +1097,7 @@
             <form method="post" action="{{$.url}}">
               <input type="hidden" name="action" value="unregister" />
               <input type="hidden" name="pomerium_device_credential_id" value="{{.}}" />
-              <button class="button">Delete</button>
+              <button class="button danger">Delete</button>
             </form>
           </td>
         </tr>
@@ -571,119 +1107,134 @@
 {{else}}
   <div class="alert alert-warning">{{template "IconAlertWarning"}} No device credentials found.</div>
 {{end}}
-{{end}}
+{{- end}}
 
 {{define "Routes" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main class="sidebar-page">
-      {{template "Sidebar" .}}
-      <div class="sections">
-        {{with .Data.connect_error}}
-          <div class="alert alert-warning" role="alert">{{template "IconAlertWarning"}} Connection failed: {{.}}</div>
-          <script>
-            // clean the URL so the error doesn't persist on refresh
-            const url = new URL(location.href);
-            url.searchParams.delete("connect_error");
-            history.replaceState(null, "", url);
-          </script>
-        {{end}}
-        {{with .Data.mcp_status_error}}
-          <div class="alert alert-warning" role="alert">{{template "IconAlertWarning"}} {{.}}</div>
-        {{end}}
-        {{if .Data.routes}}
-          {{template "RoutesSection" (dict "title" "HTTP Routes" "type" "http" "routes" .Data.routes)}}
-          {{if and .Data.runtimeFlags .Data.runtimeFlags.mcp}}
-            {{template "RoutesSection" (dict "title" "MCP Servers" "type" "mcp" "routes" .Data.routes)}}
-          {{end}}
-          {{template "RoutesSection" (dict "title" "TCP Routes" "type" "tcp" "routes" .Data.routes)}}
-          {{template "RoutesSection" (dict "title" "UDP Routes" "type" "udp" "routes" .Data.routes)}}
-        {{else}}
-          <section class="paper"><p>No accessible routes found</p></section>
-        {{end}}
-      </div>
-      {{template "CopyScript"}}
-      <script>
-        document.addEventListener("click", async (evt) => {
-          const button = evt.target.closest("[data-mcp-action]");
-          if (!button) return;
+<div class="sections">
+  {{with .Data.connect_error}}
+    <div class="alert alert-warning" role="alert">{{template "IconAlertWarning"}} Connection failed: {{.}}</div>
+    <script>
+      // clean the URL so the error doesn't persist on refresh
+      const url = new URL(location.href);
+      url.searchParams.delete("connect_error");
+      history.replaceState(null, "", url);
+    </script>
+  {{end}}
+  {{with .Data.mcp_status_error}}
+    <div class="alert alert-warning" role="alert">{{template "IconAlertWarning"}} {{.}}</div>
+  {{end}}
+  {{if .Data.routes}}
+    {{template "RoutesSection" (dict "title" "HTTP Routes" "type" "http" "routes" .Data.routes)}}
+    {{if and .Data.runtimeFlags .Data.runtimeFlags.mcp}}
+      {{template "RoutesSection" (dict "title" "MCP Servers" "type" "mcp" "routes" .Data.routes)}}
+    {{end}}
+    {{template "RoutesSection" (dict "title" "TCP Routes" "type" "tcp" "routes" .Data.routes)}}
+    {{template "RoutesSection" (dict "title" "UDP Routes" "type" "udp" "routes" .Data.routes)}}
+  {{else}}
+    <section class="paper"><p>No accessible routes found</p></section>
+  {{end}}
+</div>
+{{template "CopyScript"}}
+<script>
+  document.addEventListener("click", async (evt) => {
+    const button = evt.target.closest("[data-mcp-action]");
+    if (!button) return;
 
-          const card = button.closest(".card");
-          const { route } = card.dataset;
-          const action = button.dataset.mcpAction;
-          card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    const card = button.closest(".card");
+    const { route } = card.dataset;
+    const action = button.dataset.mcpAction;
+    card.querySelectorAll("button").forEach((b) => (b.disabled = true));
 
-          let error;
-          try {
-            const res = await fetch("/.pomerium/mcp/routes/" + action, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ routes: [route] }),
-            });
-            error = res.ok
-              ? (await res.json()).errors?.[route]
-              : "(" + res.status + ") " + ((await res.text()) || "unknown error");
-          } catch (e) {
-            error = e.message;
-          }
+    let error;
+    try {
+      const res = await fetch("/.pomerium/mcp/routes/" + action, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ routes: [route] }),
+      });
+      error = res.ok
+        ? (await res.json()).errors?.[route]
+        : "(" + res.status + ") " + ((await res.text()) || "unknown error");
+    } catch (e) {
+      error = e.message;
+    }
 
-          // the action may change the status even if it fails, so always get the current card
-          let current = card;
-          try {
-            const res = await fetch(location.href);
-            const page = new DOMParser().parseFromString(await res.text(), "text/html");
-            const updated = page.getElementById(card.id);
-            if (updated) {
-              current = document.adoptNode(updated);
-              card.replaceWith(current);
-            }
-          } catch {}
-          current.querySelectorAll("button").forEach((b) => (b.disabled = false));
+    // the action may change the status even if it fails, so always get the current card
+    let current = card;
+    try {
+      const res = await fetch(location.href);
+      const page = new DOMParser().parseFromString(await res.text(), "text/html");
+      const updated = page.getElementById(card.id);
+      if (updated) {
+        current = document.adoptNode(updated);
+        card.replaceWith(current);
+      }
+    } catch {}
+    current.querySelectorAll("button").forEach((b) => (b.disabled = false));
 
-          const alert = current.querySelector(".alert");
-          alert.hidden = !error;
-          alert.querySelector("span").textContent = "Failed to " + action + ": " + error;
-        });
-      </script>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+    const alert = current.querySelector(".alert");
+    alert.hidden = !error;
+    alert.querySelector("span").textContent = "Failed to " + action + ": " + error;
+  });
+</script>
+{{- end}}
 
-{{define "RoutesSection"}}
+{{define "RoutesSection" -}}
 {{$found := false}}
 {{range .routes}}{{if eq .Type $.type}}{{$found = true}}{{end}}{{end}}
 {{if $found}}
-  <section class="paper">
+  <section class="route-section">
     <h1>{{.title}}</h1>
     <div class="cards">
       {{range .routes}}
         {{if eq .Type $.type}}
-          {{if eq .Type "mcp"}}{{template "MCPRouteCard" .}}{{else}}{{template "RouteCard" .}}{{end}}
+          {{if eq .Type "mcp"}}
+            <div class="card" id="route-{{.ID}}" data-route="{{.From}}">
+              <div class="card-header">
+                {{if .LogoURL}}<img alt="" src="{{imageURL .LogoURL}}" />{{else}}{{template "IconMCP"}}{{end}}
+                <div>
+                  <div class="card-title">{{.Name}}</div>
+                  {{if not .MCPConnected}}
+                    <span class="chip">{{template "IconWifiOff"}} Not Connected</span>
+                  {{else if isExpired .MCPTokenExpiresAt}}
+                    <span class="chip chip-warning">{{template "IconWifiOff"}} Expired</span>
+                  {{else}}
+                    <span class="chip chip-success">{{template "IconWifi"}} Connected</span>
+                  {{end}}
+                </div>
+              </div>
+              {{with .Description}}<span class="card-desc">{{.}}</span>{{end}}
+              {{if .MCPConnected}}
+                <small>
+                  Access token: {{describeExpiry .MCPTokenExpiresAt}}<br />
+                  <span{{if not .MCPRefreshTokenAvailable}} class="error"{{end}}>Refresh token: {{if .MCPRefreshTokenAvailable}}available{{else}}not available{{end}}</span>
+                </small>
+              {{end}}
+              <div class="alert" role="alert" hidden>{{template "IconAlertError"}}<span></span></div>
+              <div class="card-actions">
+                {{if .MCPConnected}}
+                  {{if .MCPRefreshTokenAvailable}}<button class="button outlined" data-mcp-action="refresh">Refresh</button>{{end}}
+                  <button class="button danger" data-mcp-action="disconnect">Disconnect</button>
+                {{else if .MCPConnectURL}}
+                  <a class="button" href="{{.MCPConnectURL}}">Connect</a>
+                {{end}}
+              </div>
+            </div>
+          {{else if .ConnectCommand}}
+            <button class="card" data-copy="{{.ConnectCommand}}" title="Copy Command">
+              {{template "RouteCardContent" .}}
+            </button>
+          {{else}}
+            <a class="card" href="{{.From}}" target="_blank">
+              {{template "RouteCardContent" .}}
+            </a>
+          {{end}}
         {{end}}
       {{end}}
     </div>
   </section>
 {{end}}
-{{end}}
-
-{{define "RouteCard"}}
-{{if .ConnectCommand}}
-  <button class="card" data-copy="{{.ConnectCommand}}" title="Copy Command">
-    {{template "RouteCardContent" .}}
-  </button>
-{{else}}
-  <a class="card" href="{{.From}}" target="_blank">
-    {{template "RouteCardContent" .}}
-  </a>
-{{end}}
-{{end}}
+{{- end}}
 
 {{define "RouteCardContent" -}}
 <span class="card-header">
@@ -692,68 +1243,22 @@
   {{else}}
     <span class="card-icon">{{if eq .Type "tcp"}}TCP{{else if eq .Type "udp"}}UDP{{else}}{{template "IconLink"}}{{end}}</span>
   {{end}}
-  <span>{{.Name}}</span>
+  <span class="card-title">{{.Name}}</span>
   {{if .ConnectCommand}}{{template "IconClipboard"}}{{end}}
 </span>
-{{with .Description}}<span>{{.}}</span>{{end}}
+{{with .Description}}<span class="card-desc">{{.}}</span>{{end}}
 {{with .ConnectCommand}}<code>{{.}}</code>{{end}}
 {{- end}}
 
-{{define "MCPRouteCard"}}
-<div class="card" id="route-{{.ID}}" data-route="{{.From}}">
-  <div class="card-header">
-    {{if .LogoURL}}<img alt="" src="{{imageURL .LogoURL}}" />{{else}}{{template "IconMCP"}}{{end}}
-    <div>
-      {{.Name}}
-      {{if not .MCPConnected}}
-        <span class="chip">{{template "IconWifiOff"}} Not Connected</span>
-      {{else if isExpired .MCPTokenExpiresAt}}
-        <span class="chip chip-warning">{{template "IconWifiOff"}} Expired</span>
-      {{else}}
-        <span class="chip chip-success">{{template "IconWifi"}} Connected</span>
-      {{end}}
-    </div>
-  </div>
-  {{with .Description}}<span>{{.}}</span>{{end}}
-  {{if .MCPConnected}}
-    <small>
-      Access token: {{describeExpiry .MCPTokenExpiresAt}}<br />
-      <span{{if not .MCPRefreshTokenAvailable}} class="error"{{end}}>Refresh token: {{if .MCPRefreshTokenAvailable}}available{{else}}not available{{end}}</span>
-    </small>
-  {{end}}
-  <div class="alert" role="alert" style="margin: 0" hidden>{{template "IconAlertError"}}<span></span></div>
-  <div class="card-actions">
-    {{if .MCPConnected}}
-      {{if .MCPRefreshTokenAvailable}}<button class="text-button" data-mcp-action="refresh">Refresh</button>{{end}}
-      <button class="text-button error" data-mcp-action="disconnect">Disconnect</button>
-    {{else if .MCPConnectURL}}
-      <a class="text-button" href="{{.MCPConnectURL}}">Connect</a>
-    {{end}}
-  </div>
-</div>
-{{end}}
-
 {{define "WebAuthnRegistration" -}}
-<!DOCTYPE html>
-<html lang="en">
-  <head>
-    {{template "Head" .}}
-  </head>
-  <body>
-    {{template "Header" .}}
-    <main>
-      <section class="paper">
-        <div class="section-header">
-          <h1>WebAuthn Registration</h1>
-          {{template "IconExperimental"}}
-        </div>
-        {{template "WebAuthnButtons" (dict "creationOptions" .Data.creationOptions "requestOptions" .Data.requestOptions "url" .Data.selfUrl)}}
-      </section>
-    </main>
-    {{template "Footer" .}}
-  </body>
-</html>
-{{end}}
+<section class="paper">
+  <div class="section-header">
+    <h1>WebAuthn Registration</h1>
+    {{template "IconExperimental"}}
+  </div>
+  {{template "WebAuthnButtons" (dict "creationOptions" .Data.creationOptions "requestOptions" .Data.requestOptions "url" .Data.selfUrl)}}
+</section>
+{{- end}}
 
 {{define "WebAuthnButtons" -}}
 <div class="webauthn">
@@ -765,12 +1270,12 @@
   <form method="post" action="{{.url}}" id="webauthn-authenticate">
     <input type="hidden" name="action" value="authenticate" />
     <input type="hidden" name="authenticate_response" />
-    <button class="button"{{if not .requestOptions.AllowCredentials}} disabled{{end}}>Authenticate Existing Device</button>
+    <button class="button outlined"{{if not .requestOptions.AllowCredentials}} disabled{{end}}>Authenticate Existing Device</button>
   </form>
 </div>
 <dialog id="webauthn-error" aria-labelledby="webauthn-error-title">
   <h1 id="webauthn-error-title">Error</h1>
-  <div class="alert" role="alert" style="margin: 0 0 16px">{{template "IconAlertError"}}<span></span></div>
+  <div class="alert" role="alert">{{template "IconAlertError"}}<span></span></div>
   <form class="actions" method="dialog"><button>OK</button></form>
 </dialog>
 <script>
@@ -835,22 +1340,6 @@
 </script>
 {{- end}}
 
-{{define "Sidebar" -}}
-{{- /* This is always visible on large screens, and a popover opened from the header on small ones. */ -}}
-{{- $dashboard := "/.pomerium/"}}{{if eq .Data.page "UserInfo" "DeviceEnrolled"}}{{$dashboard = ""}}{{end -}}
-<nav id="sidebar" class="sidebar" popover aria-label="Dashboard" onclick="this.hidePopover()">
-  <div>
-    <a href="{{$dashboard}}#user"{{if eq .Data.page "UserInfo"}} class="default"{{end}}>{{template "IconUser"}} User</a>
-    <a href="{{$dashboard}}#groups">{{template "IconUsers"}} Groups Info</a>
-    <a href="{{$dashboard}}#devices"{{if eq .Data.page "DeviceEnrolled"}} class="default"{{end}}>{{template "IconDevices"}} Devices Info</a>
-    {{if or (not .Data.runtimeFlags) .Data.runtimeFlags.routes_portal -}}
-      <a href="/.pomerium/routes"{{if eq .Data.page "Routes"}} aria-current="page"{{end}}>{{template "IconLink"}} Routes</a>
-    {{- end}}
-    <a href="/.pomerium/session_binding_info"{{if eq .Data.page "SessionBindingInfo"}} aria-current="page"{{end}}>{{template "IconLock"}} Client Bindings</a>
-  </div>
-</nav>
-{{- end}}
-
 {{define "CopyScript" -}}
 <div id="toast" class="toast" popover="manual" role="status">Copied to Clipboard</div>
 <script>
@@ -867,1002 +1356,29 @@
 </script>
 {{- end}}
 
-{{define "Head" -}}
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>{{.Title}}</title>
-<link rel="icon" href="{{if .Data.faviconUrl}}{{imageURL .Data.faviconUrl}}{{else}}data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgLTQ1IDI3OCAyNzgiIGZpbGw9IiM2RjQzRTciPjxwYXRoIGQ9Ik01LjY3LDM1LjQ3djI1Ljk1YzAuMTQtMC4wMiwwLjI4LTAuMDMsMC40Mi0wLjA1YzE4LjY4LTIuMiwzNS4xMSwxMi40LDM1LjExLDMxLjIxdjg4Ljc5aDI1LjczVjgxLjIgYzAtMTUuMzUsMTEuNjYtMjguMjMsMjctMjkuNjljMTQuMy0xLjM3LDI2LjAzLDkuNjksMjYuMDMsMjQuMDV2MTA1LjhoMjUuNzNWNzguNTFjMC0xOC43MSwxNC4xLTM0LjQyLDMyLjcyLTM2LjQzIGMxNy4zOC0xLjg3LDMyLjQ0LDEyLjA1LDMyLjQ0LDI5LjUzdjEwOS43NWgyNS43M1Y3MS43M2MwLTIwLjQ3LDE1LjI0LTM3LjY1LDM1LjUzLTQwLjExVjUuNzNMNS42NywzNS40N3oiLz48L3N2Zz4={{end}}" />
-{{- with .Data.encryptedBuildInformation}}
-<meta name="encrypted-build-information" {{base64Content .}} />
-{{- end}}
-{{template "Style" .}}
-{{- end}}
-
-{{define "Style" -}}
-<style>
-  * {
-    box-sizing: border-box;
-  }
-  html {
-    color-scheme: light dark;
-  }
-  body {
-    --primary: light-dark(
-      {{or (cssColor .Data.primaryColor) "#6F43E7"}},
-      {{or (cssColor .Data.darkmodePrimaryColor) (cssColor .Data.primaryColor) "#6F43E7"}}
-    );
-    /* white, or black when the contrast of white on the primary color would be less than 3:1 */
-    --on-primary: color(from var(--primary) xyz-d65
-      calc(0.9505 * clamp(0, (0.3 - y) * 1e6, 1)) clamp(0, (0.3 - y) * 1e6, 1) calc(1.089 * clamp(0, (0.3 - y) * 1e6, 1)));
-    --accent: light-dark(oklch(from var(--primary) min(l, 0.7) c h), oklch(from var(--primary) 0.75 c h));
-    --error: light-dark(#d32f2f, #f44336);
-    --text: light-dark(#212121, white);
-    --muted: light-dark(#667085, #b0b0b0);
-    --surface: light-dark(white, #2c2c2c);
-    --subtle: light-dark(#f3f3f3, #383838);
-    --divider: light-dark(#e0e0e0, #4a4a4a);
-    display: grid;
-    grid-template: auto 1fr auto / minmax(0, 1fr);
-    min-height: 100dvh;
-    margin: 0;
-    background: light-dark(#fbfbfb, #1a1a1a);
-    color: var(--text);
-    font: 1rem / 1.5 "DM Sans", system-ui, sans-serif;
-    overflow-wrap: anywhere;
-  }
-  header,
-  footer {
-    position: sticky;
-    z-index: 1;
-    display: flex;
-    align-items: center;
-    padding: 8px 24px;
-    background: var(--primary);
-    color: var(--on-primary);
-    box-shadow: 0 0 4px rgb(0 0 0 / 0.3);
-  }
-  header {
-    top: 0;
-    gap: 16px;
-    min-height: 56px;
-
-    .icon-button {
-      margin-left: -4px;
-
-      @media (width >= 900px) {
-        display: none;
-      }
-    }
-
-    .logo {
-      color: inherit;
-    }
-    .logo > * {
-      display: block;
-      width: auto;
-      height: 30px;
-    }
-  }
-  footer {
-    bottom: 0;
-    justify-content: center;
-    gap: min(64px, 10vw);
-
-    a {
-      color: inherit;
-      font-size: 1.25rem;
-      font-weight: bold;
-      text-decoration: none;
-
-      &:hover {
-        text-decoration: underline;
-      }
-    }
-  }
-  .menu {
-    position: relative;
-    margin-left: auto;
-
-    summary {
-      padding: 8px;
-      cursor: pointer;
-      list-style: none;
-
-      &::-webkit-details-marker {
-        display: none;
-      }
-    }
-    img {
-      display: block;
-      width: 40px;
-      height: 40px;
-      margin: -8px;
-      border-radius: 50%;
-    }
-    nav {
-      position: absolute;
-      right: 0;
-      padding: 8px 0;
-      border-radius: 16px;
-      background: var(--surface);
-      box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
-    }
-    a {
-      display: block;
-      padding: 6px 16px;
-      color: var(--text);
-      text-decoration: none;
-      white-space: nowrap;
-
-      &:hover {
-        background: var(--subtle);
-      }
-    }
-  }
-  .icon {
-    display: block;
-    width: 24px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 2;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-  }
-  .markdown {
-    > :first-child {
-      margin-top: 0;
-    }
-    > :last-child {
-      margin-bottom: 0;
-    }
-    a {
-      color: var(--accent);
-    }
-    img {
-      max-width: 100%;
-    }
-    code {
-      font: 0.875em "DM Mono", monospace;
-    }
-    pre {
-      overflow-x: auto;
-    }
-  }
-
-  main {
-    padding: 40px 24px;
-  }
-  .paper {
-    display: grid;
-    max-width: 960px;
-    margin: 0 auto;
-    grid-template-columns: minmax(0, 1fr);
-    overflow: clip;
-    border-radius: 16px;
-    background: var(--surface);
-    box-shadow: 0 0 0 1px light-dark(rgb(0 0 0 / 0.05), transparent), 0 1px 2px rgb(0 0 0 / 0.15);
-  }
-  .alert {
-    --color: var(--error);
-    display: grid;
-    grid-template-columns: 22px 1fr;
-    gap: 12px;
-    margin: 16px;
-    padding: 14px 16px;
-    border-radius: 16px;
-    background: rgb(from var(--color) r g b / 0.1);
-    color: light-dark(
-      oklch(from var(--color) 0.33 min(c, 0.09) h),
-      oklch(from var(--color) 0.88 min(c, 0.05) h)
-    );
-    font-size: 0.875rem;
-
-    svg {
-      fill: var(--color);
-    }
-  }
-  .alert-success {
-    --color: light-dark(#2e7d32, #66bb6a);
-  }
-  .alert-info {
-    --color: light-dark(#0288d1, #29b6f6);
-  }
-  .alert-warning {
-    --color: light-dark(#ed6c02, #ffa726);
-  }
-  .alert a {
-    color: inherit;
-  }
-  main > .alert {
-    max-width: 960px;
-    margin: 0 auto;
-  }
-  .alert-title {
-    font-size: 1rem;
-  }
-  .message {
-    padding: 32px;
-  }
-  table {
-    margin: 0 24px;
-    border-collapse: collapse;
-    font-size: 0.875rem;
-  }
-  th,
-  td {
-    padding: 16px;
-    border-bottom: 1px solid var(--divider);
-    text-align: left;
-  }
-  th {
-    font-weight: 600;
-    overflow-wrap: normal;
-  }
-  @media (width < 600px) {
-    table {
-      margin: 0 16px;
-    }
-    th,
-    td {
-      padding: 12px 8px;
-    }
-  }
-  .upstream-error {
-    .alert {
-      margin: 0;
-      border-bottom: 1px solid var(--divider);
-      border-radius: 0;
-    }
-    h1,
-    h2,
-    h3,
-    p {
-      margin: 0;
-    }
-    h1,
-    h2 {
-      font-weight: normal;
-    }
-    h1 {
-      font-size: 1.953rem;
-      line-height: 1.2;
-    }
-    h2 {
-      margin-bottom: 8px;
-      font-size: 1.25rem;
-    }
-    h3 {
-      font-size: inherit;
-    }
-    p + h3 {
-      margin-top: 16px;
-    }
-    section {
-      margin: 0 24px;
-      padding: 32px 0;
-      border-top: 1px solid var(--divider);
-      font-size: 0.875rem;
-    }
-    p {
-      color: var(--muted);
-    }
-    a {
-      color: var(--accent);
-      text-decoration: none;
-
-      &:hover {
-        text-decoration: underline;
-      }
-    }
-    code {
-      font: 0.75rem "DM Mono", monospace;
-    }
-  }
-  .hops {
-    display: flex;
-    gap: 16px;
-    margin: 0;
-    padding: 40px 24px;
-    list-style: none;
-
-    li {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      color: var(--accent);
-      font-size: 0.875rem;
-    }
-    li:not(:last-child) {
-      flex: 1;
-
-      &::after {
-        content: "";
-        width: 32px;
-        margin: 0 auto;
-        border-top: 2px solid;
-      }
-    }
-    li:nth-child(2)::after {
-      color: var(--divider);
-    }
-    .failed {
-      color: var(--error);
-    }
-    svg {
-      width: 35px;
-      fill: currentColor;
-    }
-    small {
-      display: block;
-      color: var(--text);
-      font-size: 0.75rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-    }
-
-    @media (width < 720px) {
-      flex-direction: column;
-
-      li::after {
-        display: none;
-      }
-    }
-  }
-  .sign-in {
-    width: 100%;
-    max-width: 588px;
-    margin: 0 auto;
-    text-align: center;
-
-    h1 {
-      margin: 0 0 8px;
-      font-size: 1.25rem;
-    }
-    p {
-      margin: 0 0 24px;
-      font-size: 0.875rem;
-    }
-    details {
-      display: block;
-
-      &[open] {
-        padding-bottom: 16px;
-      }
-    }
-    summary {
-      display: flex;
-      justify-content: center;
-      padding: 12px 16px;
-      cursor: pointer;
-
-      svg {
-        width: 24px;
-        margin-left: auto;
-        fill: var(--muted);
-      }
-      &::before {
-        content: "";
-        width: 24px;
-        margin-right: auto;
-      }
-    }
-    [open] summary svg {
-      rotate: 180deg;
-    }
-    table {
-      width: 100%;
-      margin: 0;
-    }
-    .paper + .actions {
-      margin-top: 24px;
-    }
-    details table {
-      width: calc(100% - 32px);
-      margin: 0 16px;
-    }
-    th,
-    td {
-      padding: 6px 16px;
-    }
-    [scope="row"] {
-      font-weight: normal;
-      white-space: nowrap;
-    }
-    .manage {
-      margin-top: 32px;
-    }
-    .manage .button {
-      margin-left: 8px;
-    }
-    .countdown {
-      display: inline-block;
-      margin: 16px 0 24px;
-      padding: 4px 16px;
-      border-radius: 16px;
-      background: var(--primary);
-      color: var(--on-primary);
-      font-size: 0.875rem;
-
-      time {
-        margin-left: 8px;
-        font-size: 1rem;
-        font-variant-numeric: tabular-nums;
-      }
-      &.expired {
-        background: #d32f2f;
-      }
-    }
-    .remember {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      margin-bottom: 16px;
-
-      input {
-        width: 18px;
-        height: 18px;
-        margin: 0 8px 0 0;
-        accent-color: var(--accent);
-        vertical-align: -3px;
-      }
-    }
-    .actions {
-      display: flex;
-      justify-content: center;
-      gap: 16px;
-    }
-  }
-  .button {
-    display: inline-block;
-    padding: 6px 16px;
-    border: 0;
-    border-radius: 16px;
-    background: var(--primary);
-    color: var(--on-primary);
-    font: 0.8125rem / 1.5 "DM Sans", system-ui, sans-serif;
-    text-decoration: none;
-    white-space: nowrap;
-    cursor: pointer;
-
-    &:hover {
-      background: oklch(from var(--primary) calc(l - 0.1) c h);
-    }
-    &.outlined {
-      background: none;
-      box-shadow: inset 0 0 0 1px;
-      color: var(--accent);
-
-      &:hover {
-        background: rgb(from var(--accent) r g b / 0.08);
-      }
-    }
-    &:disabled {
-      background: var(--divider);
-      color: var(--muted);
-      cursor: default;
-    }
-  }
-  .tooltip {
-    anchor-name: --tooltip;
-    anchor-scope: --tooltip;
-
-    svg {
-      display: block;
-      width: 20px;
-      fill: var(--muted);
-    }
-    [role="tooltip"] {
-      position: fixed;
-      position-anchor: --tooltip;
-      position-area: top;
-      z-index: 2;
-      width: 220px;
-      margin: 8px;
-      padding: 4px 8px;
-      border-radius: 4px;
-      background: #616161;
-      color: white;
-      font-size: 0.75rem;
-      font-weight: normal;
-      white-space: normal;
-      visibility: hidden;
-    }
-    &:hover [role="tooltip"],
-    &:focus [role="tooltip"] {
-      visibility: visible;
-    }
-  }
-  dialog {
-    max-width: min(600px, 100vw - 64px);
-    padding: 16px;
-    border: 0;
-    border-radius: 16px;
-    background: var(--surface);
-    color: var(--text);
-    box-shadow: 0 16px 28px -8px rgb(0 0 0 / 0.25);
-
-    &:focus {
-      outline: none;
-    }
-    &::backdrop {
-      background: rgb(68 56 102 / 0.8);
-    }
-    h1 {
-      margin: 0 0 16px;
-      font-size: 1rem;
-      font-weight: normal;
-    }
-    p {
-      margin: 0 0 32px;
-      color: var(--muted);
-    }
-    .actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 8px;
-    }
-    button,
-    [role="button"] {
-      padding: 6px 8px;
-      border: 0;
-      border-radius: 16px;
-      background: none;
-      color: var(--accent);
-      font: 0.875rem / 1.75 "DM Sans", system-ui, sans-serif;
-      letter-spacing: 0.03em;
-      text-decoration: none;
-      text-transform: uppercase;
-      cursor: pointer;
-
-      &:hover {
-        background: rgb(from var(--accent) r g b / 0.08);
-      }
-    }
-  }
-  code {
-    font: 0.75rem "DM Mono", monospace;
-  }
-  .sidebar-page {
-    display: grid;
-    grid-template-columns: 256px minmax(0, 1fr);
-    padding: 0;
-
-    @media (width < 900px) {
-      grid-template-columns: minmax(0, 1fr);
-    }
-  }
-  .sidebar {
-    inset: 0 auto 0 0;
-    width: 256px;
-    height: 100dvh;
-    margin: 0;
-    padding: 16px 0;
-    border: 0;
-    border-right: 1px solid var(--divider);
-    background: var(--surface);
-    color: var(--text);
-
-    @media (width >= 900px) {
-      display: block;
-      position: static;
-      height: auto;
-      overflow: visible;
-
-      > div {
-        position: sticky;
-        top: 72px;
-      }
-    }
-    a {
-      display: flex;
-      gap: 16px;
-      padding: 10px 24px;
-      color: inherit;
-      text-decoration: none;
-
-      &:hover {
-        background: var(--subtle);
-      }
-    }
-  }
-  .sidebar [aria-current],
-  .sidebar-page:not(:has(:target)) .sidebar .default,
-  .sidebar-page:has(#user:target) [href$="#user"],
-  .sidebar-page:has(#groups:target) [href$="#groups"],
-  .sidebar-page:has(#devices:target) [href$="#devices"] {
-    background: rgb(from var(--accent) r g b / 0.12);
-    color: var(--accent);
-  }
-  .sections,
-  .subpage {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    gap: 24px;
-  }
-  .sections {
-    padding: 40px 24px;
-
-    .paper {
-      width: 100%;
-      max-width: 1200px;
-    }
-    .paper .alert {
-      margin: 0 24px;
-    }
-    > .alert,
-    .subpage > .alert {
-      width: 100%;
-      max-width: 1200px;
-      margin: 0 auto;
-    }
-    @media (width < 600px) {
-      padding: 24px 16px;
-
-      .paper .alert {
-        margin: 0 16px;
-      }
-    }
-  }
-  .subpage {
-    /* keep the page at the top when it is the target */
-    scroll-margin-top: 100dvh;
-
-    &:not(:target, .default),
-    .sections:has(:target) &:not(:target) {
-      display: none;
-    }
-  }
-  section.paper {
-    padding: 24px 0;
-
-    > h1,
-    > p,
-    .section-header h1 {
-      margin: 0 24px;
-    }
-    > h1,
-    .section-header h1 {
-      font-size: 1.563rem;
-      font-weight: 550;
-      line-height: 1.2;
-    }
-    > :first-child:not(:last-child) {
-      margin-bottom: 24px;
-    }
-    tr:last-child > * {
-      border-bottom: 0;
-    }
-  }
-  .section-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px 0;
-
-    > .icon {
-      margin-right: auto;
-    }
-  }
-  .webauthn {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px;
-    margin: 0 24px;
-  }
-  .claims th {
-    width: 18%;
-    min-width: 110px;
-  }
-  .claims :is(th, td) {
-    padding: 6px 16px;
-    vertical-align: top;
-  }
-  .groups :last-child {
-    min-width: 100px;
-  }
-  .credentials td:last-child {
-    width: 1px;
-  }
-  .table-scroll {
-    overflow-x: auto;
-  }
-  .bindings {
-    overflow-wrap: normal;
-
-    thead th {
-      white-space: nowrap;
-    }
-    th,
-    td {
-      min-width: 110px;
-      padding: 8px 12px;
-    }
-    :is(th, td):first-child,
-    td:has(form) {
-      min-width: 0;
-    }
-    [scope="row"] {
-      min-width: 220px;
-    }
-    code {
-      overflow-wrap: anywhere;
-    }
-    .tooltip,
-    .icon-button {
-      display: inline-block;
-      vertical-align: middle;
-    }
-  }
-  .icon-button {
-    padding: 4px;
-    border: 0;
-    border-radius: 50%;
-    background: none;
-    color: inherit;
-    cursor: pointer;
-
-    svg:not(.icon) {
-      display: block;
-      width: 20px;
-      fill: var(--muted);
-    }
-    &:hover {
-      background: rgb(from currentColor r g b / 0.1);
-    }
-  }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, min(300px, 100%));
-    justify-content: center;
-    gap: 16px;
-    margin: 0 24px;
-  }
-  .card {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    padding: 16px;
-    border: 1px solid var(--divider);
-    border-radius: 16px;
-    background: none;
-    box-shadow: 0 2px 6px rgb(0 0 0 / 0.12);
-    color: inherit;
-    font: 0.875rem / 1.5 "DM Sans", system-ui, sans-serif;
-    overflow-wrap: anywhere;
-    text-align: left;
-    text-decoration: none;
-
-    &:is(a, button) {
-      cursor: pointer;
-
-      &:hover {
-        background: var(--subtle);
-      }
-    }
-    .alert[hidden] {
-      display: none;
-    }
-    small {
-      color: var(--muted);
-      font-size: 0.75rem;
-    }
-    .error {
-      color: var(--error);
-    }
-  }
-  .card-header {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-
-    > * {
-      flex-shrink: 0;
-    }
-    > :nth-child(2) {
-      flex: 1;
-    }
-    > img,
-    .mcp-logo {
-      width: 40px;
-      height: 40px;
-      object-fit: scale-down;
-    }
-  }
-  .card-icon {
-    display: grid;
-    place-items: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 50%;
-    background: light-dark(#757575, #616161);
-    color: white;
-  }
-  .card-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: auto;
-  }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: fit-content;
-    margin-top: 4px;
-    padding: 1px 8px;
-    border: 1px solid;
-    border-radius: 16px;
-    color: var(--muted);
-    font-size: 0.75rem;
-
-    svg {
-      width: 14px;
-    }
-  }
-  .chip-success {
-    color: light-dark(#2e7d32, #66bb6a);
-  }
-  .chip-warning {
-    color: light-dark(#b45309, #ffa726);
-  }
-  .text-button {
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 16px;
-    background: none;
-    color: var(--accent);
-    font: 0.8125rem / 1.75 "DM Sans", system-ui, sans-serif;
-    text-decoration: none;
-    cursor: pointer;
-
-    &:hover {
-      background: rgb(from currentColor r g b / 0.08);
-    }
-    &:disabled {
-      opacity: 0.5;
-      cursor: default;
-    }
-  }
-  .toast {
-    inset: auto 24px 72px auto;
-    margin: 0;
-    padding: 12px 16px;
-    border: 0;
-    border-radius: 8px;
-    background: light-dark(#323232, #f3f3f3);
-    color: light-dark(white, #212121);
-    font-size: 0.875rem;
-  }
-  .section-footer {
-    padding: 24px;
-    background: var(--subtle);
-    font-size: 0.75rem;
-  }
-</style>
-{{- end}}
-
-{{define "Header" -}}
-<header>
-  {{if eq .Data.page "DeviceEnrolled" "Routes" "SessionBindingInfo" "UserInfo" -}}
-    <button class="icon-button" popovertarget="sidebar" aria-label="Open navigation">{{template "IconMenu"}}</button>
-  {{- end}}
-  <a class="logo" href="/.pomerium">
-    {{if .Data.logoUrl}}<img alt="Logo" src="{{imageURL .Data.logoUrl}}" />{{else}}{{template "Logo"}}{{end}}
-  </a>
-  {{if and (ne .Data.page "SignOutConfirm") (ne .Data.page "SignedOut") -}}
-    <details class="menu">
-      <summary aria-label="Account menu">{{with avatarURL .Data}}<img alt="" src="{{imageURL .}}" />{{else}}{{template "IconUser"}}{{end}}</summary>
-      <nav>
-        <a href="/.pomerium/" target="_blank">User Info</a>
-        {{if or (not .Data.runtimeFlags) .Data.runtimeFlags.routes_portal -}}
-          <a href="/.pomerium/routes" target="_blank">Routes</a>
-        {{- end}}
-        <a href="/.pomerium/sign_out">Logout</a>
-      </nav>
-    </details>
-  {{- end}}
-</header>
-{{- end}}
-
-{{define "Footer" -}}
-<footer>
-  <a href="https://pomerium.com/">Home</a>
-  <a href="https://pomerium.com/docs">Docs</a>
-  <a href="https://discuss.pomerium.com">Support</a>
-</footer>
-{{- end}}
-
-{{define "IconAlertError" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 15h2v2h-2zm0-8h2v6h-2zm.99-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" /></svg>
-{{- end}}
-
-{{define "IconAlertSuccess" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.76,4 13.5,4.11 14.2,4.31L15.77,2.74C14.61,2.26 13.34,2 12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12M7.91,10.08L6.5,11.5L11,16L21,6L19.59,4.58L11,13.17L7.91,10.08Z" /></svg>
-{{- end}}
-
-{{define "IconCheckCircle" -}}
-<svg class="icon" viewBox="0 0 24 24" style="color: light-dark(green, #66bb6a)" role="img" aria-label="Allowed"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>
-{{- end}}
-
-{{define "IconMinusCircle" -}}
-<svg class="icon" viewBox="0 0 24 24" style="color: light-dark(gray, #bdbdbd)" role="img" aria-label="Not matched"><circle cx="12" cy="12" r="10" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
-{{- end}}
-
-{{define "IconXCircle" -}}
-<svg class="icon" viewBox="0 0 24 24" style="color: light-dark(red, #f44336)" role="img" aria-label="Denied"><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>
-{{- end}}
-
-{{define "IconHopWorking" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2M9.29 16.29 5.7 12.7a.996.996 0 0 1 0-1.41c.39-.39 1.02-.39 1.41 0L10 14.17l6.88-6.88c.39-.39 1.02-.39 1.41 0s.39 1.02 0 1.41l-7.59 7.59c-.38.39-1.02.39-1.41 0" /></svg>
-{{- end}}
-
-{{define "IconHopFailed" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>
-{{- end}}
-
-{{define "IconExpand" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" /></svg>
-{{- end}}
-
-{{define "IconInfo" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8" /></svg>
-{{- end}}
-
-{{define "IconAlertWarning" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.99L19.53 19H4.47L12 5.99M12 2L1 21h22L12 2zm1 14h-2v2h2v-2zm0-6h-2v4h2v-4z" /></svg>
-{{- end}}
-
-{{define "IconClipboard" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" ry="1" /></svg>
-{{- end}}
-
-{{define "IconCopy" -}}
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2m0 16H8V7h11z" /></svg>
-{{- end}}
-
-{{define "IconDevices" -}}
-<svg class="icon" viewBox="0 0 24 24" style="fill: currentColor; stroke: none" aria-hidden="true"><path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1m-1 9h-4v-7h4z" /></svg>
-{{- end}}
-
-{{define "IconExperimental" -}}
-<svg class="icon" viewBox="0 0 20 20" style="fill: var(--muted); stroke: none" role="img" aria-label="Experimental"><path transform="scale(.83333)" d="M20.5 19.34 16.14 12a1 1 0 0 1-.14-.51V2.5a.5.5 0 0 1 .5-.5H18a1 1 0 0 0 0-2H6a1 1 0 0 0 0 2h1.5a.5.5 0 0 1 .5.5v9a1 1 0 0 1-.14.51l-4.32 7.27A3 3 0 0 0 6 24h12a3 3 0 0 0 2.49-4.66ZM8.67 16a.5.5 0 0 1-.43-.25.5.5 0 0 1 0-.5l1.62-2.74A1 1 0 0 0 10 12V2.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v2.75a.5.5 0 0 1-.5.5h-1.32a.75.75 0 0 0 0 1.5h1.32a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1.32a.75.75 0 0 0 0 1.5h1.32a.5.5 0 0 1 .5.5V12a1 1 0 0 0 .14.51l1.61 2.74a.47.47 0 0 1 0 .5.52.52 0 0 1-.44.25Zm.82 5.82a1.5 1.5 0 1 1 1.5-1.5 1.5 1.5 0 0 1-1.5 1.5Zm4.22-3a1 1 0 0 1 0-2 1 1 0 0 1 0 2Zm2.49 3.09a1 1 0 1 1 1-1 1 1 0 0 1-1 .98Z" /></svg>
-{{- end}}
-
-{{define "IconLink" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>
-{{- end}}
-
-{{define "IconLock" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>
-{{- end}}
-
-{{define "IconMCP" -}}
-<svg class="mcp-logo" viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="100" fill="#fff" /><g transform="translate(27,5) scale(0.95)" fill="none" stroke="#000" stroke-width="12" stroke-linecap="round"><path d="M25 97.8528L92.8822 29.9706C102.255 20.598 117.451 20.598 126.823 29.9706V29.9706C136.196 39.3431 136.196 54.5391 126.823 63.9117L75.5581 115.177" /><path d="M76.2652 114.47L126.823 63.9117C136.196 54.5391 151.392 54.5391 160.765 63.9117L161.118 64.2652C170.491 73.6378 170.491 88.8338 161.118 98.2063L99.7248 159.6C96.6006 162.724 96.6006 167.789 99.7248 170.913L112.331 183.52" /><path d="M109.853 46.9411L59.6482 97.1457C50.2756 106.518 50.2756 121.714 59.6482 131.087V131.087C69.0208 140.459 84.2167 140.459 93.5893 131.087L143.794 80.8822" /></g></svg>
-{{- end}}
-
-{{define "IconMenu" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" /></svg>
-{{- end}}
-
-{{define "IconUsers" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-{{- end}}
-
-{{define "IconWifi" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" /></svg>
-{{- end}}
-
-{{define "IconWifiOff" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" /></svg>
-{{- end}}
-
-{{define "IconUser" -}}
-<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>
-{{- end}}
+{{define "IconAlertError"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 15h2v2h-2zm0-8h2v6h-2zm.99-5C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z" /></svg>{{end}}
+{{define "IconAlertSuccess"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20,12A8,8 0 0,1 12,20A8,8 0 0,1 4,12A8,8 0 0,1 12,4C12.76,4 13.5,4.11 14.2,4.31L15.77,2.74C14.61,2.26 13.34,2 12,2A10,10 0 0,0 2,12A10,10 0 0,0 12,22A10,10 0 0,0 22,12M7.91,10.08L6.5,11.5L11,16L21,6L19.59,4.58L11,13.17L7.91,10.08Z" /></svg>{{end}}
+{{define "IconCheckCircle"}}<svg class="icon success" viewBox="0 0 24 24" role="img" aria-label="Allowed"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>{{end}}
+{{define "IconMinusCircle"}}<svg class="icon muted" viewBox="0 0 24 24" role="img" aria-label="Not matched"><circle cx="12" cy="12" r="10" /><line x1="8" y1="12" x2="16" y2="12" /></svg>{{end}}
+{{define "IconXCircle"}}<svg class="icon error" viewBox="0 0 24 24" role="img" aria-label="Denied"><circle cx="12" cy="12" r="10" /><line x1="15" y1="9" x2="9" y2="15" /><line x1="9" y1="9" x2="15" y2="15" /></svg>{{end}}
+{{define "IconHopWorking"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2M9.29 16.29 5.7 12.7a.996.996 0 0 1 0-1.41c.39-.39 1.02-.39 1.41 0L10 14.17l6.88-6.88c.39-.39 1.02-.39 1.41 0s.39 1.02 0 1.41l-7.59 7.59c-.38.39-1.02.39-1.41 0" /></svg>{{end}}
+{{define "IconHopFailed"}}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /></svg>{{end}}
+{{define "IconExpand"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.59 8.59 12 13.17 7.41 8.59 6 10l6 6 6-6z" /></svg>{{end}}
+{{define "IconInfo"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2m0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8" /></svg>{{end}}
+{{define "IconAlertWarning"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.99L19.53 19H4.47L12 5.99M12 2L1 21h22L12 2zm1 14h-2v2h2v-2zm0-6h-2v4h2v-4z" /></svg>{{end}}
+{{define "IconClipboard"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" /><rect x="8" y="2" width="8" height="4" rx="1" ry="1" /></svg>{{end}}
+{{define "IconClose"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>{{end}}
+{{define "IconCopy"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2m0 16H8V7h11z" /></svg>{{end}}
+{{define "IconDevices"}}<svg class="icon icon-fill" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h18V4H4c-1.1 0-2 .9-2 2v11H0v3h14v-3H4zm19 2h-6c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h6c.55 0 1-.45 1-1V9c0-.55-.45-1-1-1m-1 9h-4v-7h4z" /></svg>{{end}}
+{{define "IconExperimental"}}<svg class="icon icon-fill muted" viewBox="0 0 20 20" role="img" aria-label="Experimental"><path transform="scale(.83333)" d="M20.5 19.34 16.14 12a1 1 0 0 1-.14-.51V2.5a.5.5 0 0 1 .5-.5H18a1 1 0 0 0 0-2H6a1 1 0 0 0 0 2h1.5a.5.5 0 0 1 .5.5v9a1 1 0 0 1-.14.51l-4.32 7.27A3 3 0 0 0 6 24h12a3 3 0 0 0 2.49-4.66ZM8.67 16a.5.5 0 0 1-.43-.25.5.5 0 0 1 0-.5l1.62-2.74A1 1 0 0 0 10 12V2.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 .5.5v2.75a.5.5 0 0 1-.5.5h-1.32a.75.75 0 0 0 0 1.5h1.32a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-1.32a.75.75 0 0 0 0 1.5h1.32a.5.5 0 0 1 .5.5V12a1 1 0 0 0 .14.51l1.61 2.74a.47.47 0 0 1 0 .5.52.52 0 0 1-.44.25Zm.82 5.82a1.5 1.5 0 1 1 1.5-1.5 1.5 1.5 0 0 1-1.5 1.5Zm4.22-3a1 1 0 0 1 0-2 1 1 0 0 1 0 2Zm2.49 3.09a1 1 0 1 1 1-1 1 1 0 0 1-1 .98Z" /></svg>{{end}}
+{{define "IconLink"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></svg>{{end}}
+{{define "IconLock"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2" /><path d="M7 11V7a5 5 0 0 1 10 0v4" /></svg>{{end}}
+{{define "IconMCP"}}<svg class="mcp-logo" viewBox="0 0 200 200" aria-hidden="true"><rect width="200" height="200" rx="48" fill="var(--subtle)" /><g transform="translate(27,5) scale(0.95)" fill="none" stroke="var(--text)" stroke-width="12" stroke-linecap="round"><path d="M25 97.8528L92.8822 29.9706C102.255 20.598 117.451 20.598 126.823 29.9706V29.9706C136.196 39.3431 136.196 54.5391 126.823 63.9117L75.5581 115.177" /><path d="M76.2652 114.47L126.823 63.9117C136.196 54.5391 151.392 54.5391 160.765 63.9117L161.118 64.2652C170.491 73.6378 170.491 88.8338 161.118 98.2063L99.7248 159.6C96.6006 162.724 96.6006 167.789 99.7248 170.913L112.331 183.52" /><path d="M109.853 46.9411L59.6482 97.1457C50.2756 106.518 50.2756 121.714 59.6482 131.087V131.087C69.0208 140.459 84.2167 140.459 93.5893 131.087L143.794 80.8822" /></g></svg>{{end}}
+{{define "IconMenu"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18" /></svg>{{end}}
+{{define "IconUsers"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>{{end}}
+{{define "IconWifi"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.55a11 11 0 0 1 14.08 0M1.42 9a16 16 0 0 1 21.16 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" /></svg>{{end}}
+{{define "IconWifiOff"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" /></svg>{{end}}
+{{define "IconUser"}}<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" /><circle cx="12" cy="7" r="4" /></svg>{{end}}
 
 {{define "Logo" -}}
 <svg role="img" aria-label="Logo" width="161" height="24" viewBox="0 0 1258.58 187.09" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
