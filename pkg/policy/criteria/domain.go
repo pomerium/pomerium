@@ -12,6 +12,11 @@ import (
 	"github.com/pomerium/pomerium/pkg/policy/rules"
 )
 
+// EmailDomainFunction is a rego function that returns the domain of an email address.
+//
+// Generated policies no longer use it: they use the get_email_domain rego rule so that they also work
+// in older versions of Pomerium. It is only kept so that rego which was already generated and distributed
+// by Zero or Console with calls to pomerium.email_domain continues to compile.
 var EmailDomainFunction = rego.Function1(&rego.Function{
 	Name: "pomerium.email_domain",
 	Decl: types.NewFunction(types.Args(types.S), types.S),
@@ -47,7 +52,7 @@ var domainBody = ast.Body{
 		directory_user := get_directory_user(session)
 	`),
 	ast.MustParseExpr(`
-		domain := pomerium.email_domain(get_user_email(session, user, directory_user))
+		domain := get_email_domain(get_user_email(session, user, directory_user))
 	`),
 }
 
@@ -81,6 +86,7 @@ func (c domainCriterion) GenerateRule(_ string, data parser.Value) (*ast.Rule, [
 		rules.GetUser(),
 		rules.GetUserEmail(),
 		rules.GetDirectoryUser(),
+		rules.GetEmailDomain(),
 	}, nil
 }
 
