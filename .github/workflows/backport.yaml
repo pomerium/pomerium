@@ -69,6 +69,7 @@ jobs:
           token: ${{ steps.generate_token.outputs.token }}
 
       - name: Backport
+        id: backport
         uses: korthout/backport-action@ad272ff24e4a8593bf18a951a154ae6af93b26b8 # v5.0.0
         with:
           github_token: ${{ steps.generate_token.outputs.token }}
@@ -79,3 +80,11 @@ jobs:
           pull_description: "Backport of #${pull_number} to `${target_branch}`."
           # backport labels are excluded automatically
           copy_labels_pattern: ".*"
+
+      - name: Fail when a backport did not arrive
+        if: steps.backport.outputs.was_successful == 'false'
+        env:
+          RESULT: ${{ steps.backport.outputs.was_successful_by_target }}
+        run: |
+          echo "::error::backport failed: ${RESULT//$'\n'/ }"
+          exit 1
