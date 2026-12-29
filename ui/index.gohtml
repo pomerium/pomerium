@@ -17,11 +17,11 @@
           {{if $success}}{{template "IconAlertSuccess"}}{{else}}{{template "IconAlertError"}}{{end}}
           <div>
             <div class="alert-title">{{$status}} {{or .Data.statusText "Internal Server Error"}}</div>
-            {{with .Data.description}}<div class="text">{{.}}</div>{{end}}
+            {{with .Data.description}}<div class="markdown">{{markdown .}}</div>{{end}}
           </div>
         </div>
         {{with .Data.errorMessageFirstParagraph}}
-        <div class="message text">{{.}}</div>
+        <div class="message markdown">{{markdown .}}</div>
         {{end}}
         {{if $hasTraces}}
         <table>
@@ -38,8 +38,8 @@
               <td>
                 {{if .Deny}}{{template "IconXCircle"}}{{else if .Allow}}{{template "IconCheckCircle"}}{{else}}{{template "IconMinusCircle"}}{{end}}
               </td>
-              <td class="text">{{if .Explanation}}{{.Explanation}}{{else}}Policy ID {{.ID}}{{end}}</td>
-              <td class="text">{{if or .Deny (not .Allow)}}{{.Remediation}}{{end}}</td>
+              <td class="markdown">{{if .Explanation}}{{markdown .Explanation}}{{else}}Policy ID {{.ID}}{{end}}</td>
+              <td class="markdown">{{if or .Deny (not .Allow)}}{{markdown .Remediation}}{{end}}</td>
             </tr>
             {{end}}{{end}}
           </tbody>
@@ -216,8 +216,25 @@
         stroke-linecap: round;
         stroke-linejoin: round;
       }
-      .text {
-        white-space: pre-line;
+      .markdown {
+        > :first-child {
+          margin-top: 0;
+        }
+        > :last-child {
+          margin-bottom: 0;
+        }
+        a {
+          color: var(--accent);
+        }
+        img {
+          max-width: 100%;
+        }
+        code {
+          font: 0.875em "DM Mono", monospace;
+        }
+        pre {
+          overflow-x: auto;
+        }
       }
 
       main {
@@ -277,11 +294,20 @@
         overflow-wrap: normal;
       }
       .upstream-error {
+        .alert {
+          margin: 0;
+          border-bottom: 1px solid var(--divider);
+          border-radius: 0;
+        }
         h1,
         h2,
         h3,
         p {
           margin: 0;
+        }
+        h1,
+        h2 {
+          font-weight: normal;
         }
         h1 {
           font-size: 1.953rem;
@@ -294,8 +320,7 @@
         h3 {
           font-size: inherit;
         }
-        p + h3,
-        p + a {
+        p + h3 {
           margin-top: 16px;
         }
         section {
@@ -308,8 +333,12 @@
           color: var(--muted);
         }
         a {
-          display: inline-block;
           color: var(--accent);
+          text-decoration: none;
+
+          &:hover {
+            text-decoration: underline;
+          }
         }
         code {
           font: 0.75rem "DM Mono", monospace;
@@ -317,10 +346,9 @@
       }
       .hops {
         display: flex;
-        flex-wrap: wrap;
-        gap: 24px 48px;
+        gap: 16px;
         margin: 0;
-        padding: 24px 24px 40px;
+        padding: 40px 24px;
         list-style: none;
 
         li {
@@ -330,11 +358,15 @@
           color: var(--accent);
           font-size: 0.875rem;
         }
-        li:not(:last-child)::after {
-          content: "";
-          width: 32px;
-          margin-left: 32px;
-          border-top: 2px solid;
+        li:not(:last-child) {
+          flex: 1;
+
+          &::after {
+            content: "";
+            width: 32px;
+            margin: 0 auto;
+            border-top: 2px solid;
+          }
         }
         li:nth-child(2)::after {
           color: var(--divider);
@@ -352,6 +384,14 @@
           font-size: 0.75rem;
           letter-spacing: 0.08em;
           text-transform: uppercase;
+        }
+
+        @media (width < 720px) {
+          flex-direction: column;
+
+          li::after {
+            display: none;
+          }
         }
       }
       .section-footer {

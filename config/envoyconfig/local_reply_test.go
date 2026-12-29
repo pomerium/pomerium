@@ -61,7 +61,7 @@ func Test_BuildLocalReplyConfig(t *testing.T) {
 
 	errorPage := string(htmlMappers[1].GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes())
 	assert.Contains(t, errorPage, "%RESPONSE_CODE% %RESPONSE_CODE_DETAILS%")
-	assert.Contains(t, errorPage, "It&#39;s 100%% broken.")
+	assert.Contains(t, errorPage, "<p>It's 100%% broken.</p>")
 
 	for _, page := range []string{upstreamPage, errorPage} {
 		assert.Contains(t, page, "%STREAM_ID%")
