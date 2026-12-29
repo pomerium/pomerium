@@ -100,6 +100,35 @@
 </html>
 {{end}}
 
+{{define "SignOutConfirm" -}}
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    {{template "Head" .}}
+  </head>
+  <body>
+    {{template "Header" .}}
+    <main>
+      <dialog open closedby="none" aria-labelledby="dialog-title">
+        <h1 id="dialog-title">Logout?</h1>
+        <p>Are you sure you want to logout?</p>
+        <div class="actions">
+          <button type="button" onclick="document.referrer ? location.href = document.referrer : history.back()">Cancel</button>
+          <a role="button" href="{{.Data.url}}">Logout</a>
+        </div>
+      </dialog>
+      <script>
+        // reopen the dialog as a modal
+        const dialog = document.querySelector("dialog");
+        dialog.close();
+        dialog.showModal();
+      </script>
+    </main>
+    {{template "Footer" .}}
+  </body>
+</html>
+{{end}}
+
 {{define "Head" -}}
 <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -394,6 +423,50 @@
           }
         }
       }
+      dialog {
+        max-width: min(600px, 100vw - 64px);
+        padding: 16px;
+        border: 0;
+        border-radius: 16px;
+        background: var(--surface);
+        color: var(--text);
+        box-shadow: 0 16px 28px -8px rgb(0 0 0 / 0.25);
+
+        &::backdrop {
+          background: rgb(68 56 102 / 0.8);
+        }
+        h1 {
+          margin: 0 0 16px;
+          font-size: 1rem;
+          font-weight: normal;
+        }
+        p {
+          margin: 0 0 32px;
+          color: var(--muted);
+        }
+        .actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 8px;
+        }
+        button,
+        [role="button"] {
+          padding: 6px 8px;
+          border: 0;
+          border-radius: 16px;
+          background: none;
+          color: var(--accent);
+          font: 0.875rem / 1.75 "DM Sans", system-ui, sans-serif;
+          letter-spacing: 0.03em;
+          text-decoration: none;
+          text-transform: uppercase;
+          cursor: pointer;
+
+          &:hover {
+            background: rgb(from var(--accent) r g b / 0.08);
+          }
+        }
+      }
       .section-footer {
         padding: 24px;
         background: var(--subtle);
@@ -407,6 +480,7 @@
       <a class="logo" href="/.pomerium">
         {{if .Data.logoUrl}}<img alt="Logo" src="{{.Data.logoUrl}}" />{{else}}{{template "Logo"}}{{end}}
       </a>
+      {{if ne .Data.page "SignOutConfirm" -}}
       <details class="menu">
         <summary aria-label="Account menu">{{template "IconUser"}}</summary>
         <nav>
@@ -415,6 +489,7 @@
           <a href="/.pomerium/sign_out">Logout</a>
         </nav>
       </details>
+      {{- end}}
     </header>
 {{- end}}
 

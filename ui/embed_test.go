@@ -1,0 +1,24 @@
+package ui
+
+import (
+	"html"
+	"regexp"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestRenderPage_SignOutConfirm(t *testing.T) {
+	t.Parallel()
+
+	// the URL is signed, so it must not be changed
+	signOutURL := "https://authenticate.example.com/.pomerium/sign_out?pomerium_redirect_uri=https%3A%2F%2Fexample.com%2Fa%3Fb%3Dc%2Bd&pomerium_signature=ab-_%3D%3D"
+	bs, err := RenderPage("SignOutConfirm", "Confirm Sign Out", map[string]any{"url": signOutURL})
+	require.NoError(t, err)
+
+	m := regexp.MustCompile(`<a role="button" href="([^"]*)">Logout</a>`).FindSubmatch(bs)
+	require.NotNil(t, m)
+	assert.Equal(t, signOutURL, html.UnescapeString(string(m[1])))
+	assert.NotContains(t, string(bs), `class="menu"`, "should hide the account menu")
+}
