@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,10 +24,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/natefinch/atomic"
 	"github.com/rs/zerolog"
-	"github.com/shirou/gopsutil/v3/process"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/pomerium/pomerium/config"
@@ -73,6 +72,14 @@ type ServerOptions struct {
 	exitGracePeriod       time.Duration
 	adminAddress          netutil.InternalAddress
 	dynamicExtensionPaths []string
+}
+
+func (o *ServerOptions) equal(other ServerOptions) bool {
+	return o.logLevel == other.logLevel &&
+		o.exitGracePeriod == other.exitGracePeriod &&
+		o.adminAddress == other.adminAddress &&
+		slices.Equal(o.extraEnvVars, other.extraEnvVars) &&
+		slices.Equal(o.dynamicExtensionPaths, other.dynamicExtensionPaths)
 }
 
 func (o *ServerOptions) ExitGracePeriod() time.Duration {
@@ -274,7 +281,7 @@ func (srv *Server) update(ctx context.Context, cfg *config.Config) {
 	opts.logLevel = firstNonEmpty(cfg.Options.ProxyLogLevel, cfg.Options.LogLevel, config.LogLevelDebug)
 	opts.adminAddress = cfg.EnvoyAdminInternalAddress
 	opts.dynamicExtensionPaths = cfg.Options.EnvoyDynamicExtensions.Or([]string{})
-	if cmp.Equal(srv.ServerOptions, opts, cmp.AllowUnexported(ServerOptions{})) {
+	if srv.ServerOptions.equal(opts) {
 		log.Ctx(ctx).Debug().Str("service", "envoy").Msg("envoy: no config changes detected")
 		return
 	}
@@ -374,7 +381,7 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 
 	go func() {
 		pid := cmd.Process.Pid
-		err := srv.monitorProcess(monitorProcessCtx, int32(pid))
+		err := srv.monitorProcess(monitorProcessCtx, pid)
 		if err != nil && ctx.Err() == nil && !srv.closing.Load() {
 			// If the envoy subprocess exits and ctx is not done (or waiting for envoy
 			// to gracefully stop), issue a fatal error. If ctx is done, the server is
@@ -545,16 +552,16 @@ func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
 	}
 }
 
-func (srv *Server) monitorProcess(ctx context.Context, pid int32) error {
+func (srv *Server) monitorProcess(ctx context.Context, pid int) error {
 	log.Ctx(ctx).Debug().
-		Int32("pid", pid).
+		Int("pid", pid).
 		Msg("envoy: start monitoring subprocess")
 
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 
 	for {
-		exists, err := process.PidExistsWithContext(ctx, pid)
+		exists, err := pidExists(pid)
 		if err != nil {
 			return fmt.Errorf("envoy: error retrieving subprocess information: %w", err)
 		} else if !exists {
@@ -568,6 +575,20 @@ func (srv *Server) monitorProcess(ctx context.Context, pid int32) error {
 		case <-ticker.C:
 		}
 	}
+}
+
+func pidExists(pid int) (bool, error) {
+	if pid <= 0 {
+		return false, fmt.Errorf("invalid pid %d", pid)
+	}
+	err := syscall.Kill(pid, 0)
+	if err == nil || errors.Is(err, syscall.EPERM) {
+		return true, nil
+	}
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	return false, err
 }
 
 func preserveRlimitNofile() error {

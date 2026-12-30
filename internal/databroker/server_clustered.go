@@ -3,10 +3,10 @@ package databroker
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"connectrpc.com/connect"
-	"github.com/google/go-cmp/cmp"
 	"github.com/rs/zerolog"
 	"github.com/volatiletech/null/v9"
 	"go.opentelemetry.io/otel/attribute"
@@ -654,5 +654,14 @@ func (srv *clusteredServer) updateServerLocked() {
 }
 
 func dataBrokerOptionsAreEqual(o1, o2 config.DataBrokerOptions) bool {
-	return cmp.Equal(o1, o2)
+	return o1.ClusterLeaderID == o2.ClusterLeaderID &&
+		o1.ClusterNodeID == o2.ClusterNodeID &&
+		slices.Equal(o1.ClusterNodes, o2.ClusterNodes) &&
+		o1.InternalServiceURL == o2.InternalServiceURL &&
+		o1.RaftBindAddress == o2.RaftBindAddress &&
+		o1.ServiceURL == o2.ServiceURL &&
+		slices.Equal(o1.ServiceURLs, o2.ServiceURLs) &&
+		o1.StorageConnectionString == o2.StorageConnectionString &&
+		o1.StorageConnectionStringFile == o2.StorageConnectionStringFile &&
+		o1.StorageType == o2.StorageType
 }

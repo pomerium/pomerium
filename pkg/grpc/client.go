@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
@@ -70,6 +69,10 @@ type OutboundOptions struct {
 	SignedJWTKey []byte
 }
 
+func (o *OutboundOptions) equal(other *OutboundOptions) bool {
+	return o.OutboundPort == other.OutboundPort && bytes.Equal(o.SignedJWTKey, other.SignedJWTKey)
+}
+
 // newOutboundGRPCClientConn gets a new outbound gRPC client.
 func newOutboundGRPCClientConn(ctx context.Context, opts *OutboundOptions, other ...grpc.DialOption) (*grpc.ClientConn, error) {
 	dialOptions := append([]grpc.DialOption{
@@ -106,7 +109,7 @@ func (cache *CachedOutboundGRPClientConn) Get(ctx context.Context, opts *Outboun
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 
-	if cache.current != nil && cmp.Equal(cache.opts, opts) {
+	if cache.current != nil && cache.opts.equal(opts) {
 		return cache.current, nil
 	}
 	if cache.current == nil {

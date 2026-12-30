@@ -44,11 +44,11 @@ func New(options ...ReporterOption) Reporter {
 	}
 }
 
-func (r *reporter) CreatePosthogEvent(ctx context.Context, cfg *config.Config, sessionCount, userCount int) posthog.Capture {
+func (r *reporter) CreatePosthogEvent(_ context.Context, cfg *config.Config, sessionCount, userCount int) posthog.Capture {
 	evt := posthog.Capture{
 		DistinctId: r.getDistinctID(cfg),
 		Event:      "core_periodic_analytics",
-		Properties: r.CreatePosthogProperties(ctx, cfg, sessionCount, userCount),
+		Properties: r.CreatePosthogProperties(cfg, sessionCount, userCount),
 	}
 	if cfg.Options.InstallationID != "" {
 		evt.Groups = make(posthog.Groups)

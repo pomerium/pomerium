@@ -9,9 +9,6 @@ import (
 	"time"
 
 	"github.com/posthog/posthog-go"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/volatiletech/null/v9"
@@ -53,28 +50,13 @@ func TestCreatePosthogPropertiesForCertificates(t *testing.T) {
 	}, p)
 }
 
-func TestCreatePosthogPropertiesForCPU(t *testing.T) {
-	t.Parallel()
-	p := New().(*reporter).CreatePosthogPropertiesForCPU([]cpu.InfoStat{
-		{VendorID: "GenuineIntel", Family: "6", Model: "197", ModelName: "Intel(R) Core(TM) Ultra 9 285H", Cores: 1},
-		{VendorID: "GenuineIntel", Family: "6", Model: "197", ModelName: "Intel(R) Core(TM) Ultra 9 285H", Cores: 1},
-	})
-	assert.Equal(t, posthog.Properties{
-		"cpu_count": 2,
-	}, p)
-}
-
 func TestCreatePosthogPropertiesForHost(t *testing.T) {
 	t.Parallel()
 	p := New().(*reporter).CreatePosthogPropertiesForHost(
-		&host.InfoStat{
-			HostID:               "example",
-			Hostname:             "example",
+		hostInfo{
 			OS:                   "linux",
 			Platform:             "ubuntu",
-			PlatformFamily:       "debian",
 			PlatformVersion:      "26.04",
-			KernelVersion:        "7.0.0-38-generic",
 			KernelArch:           "x86_64",
 			VirtualizationSystem: "kvm",
 		},
@@ -90,21 +72,15 @@ func TestCreatePosthogPropertiesForHost(t *testing.T) {
 
 func TestCreatePosthogPropertiesForMemory(t *testing.T) {
 	t.Parallel()
-	p := New().(*reporter).CreatePosthogPropertiesForMemory(
-		&mem.VirtualMemoryStat{
-			Total:     34_359_738_368,
-			Available: 7_321_200_400,
-			Used:      34_359_738_368 - 7_321_200_400,
-		},
-	)
+	p := New().(*reporter).CreatePosthogPropertiesForMemory(34_359_738_368)
 	assert.Equal(t, posthog.Properties{
 		"mem_total_gib": 32.,
 	}, p)
 
 	// rounded to the nearest GiB
-	p = New().(*reporter).CreatePosthogPropertiesForMemory(&mem.VirtualMemoryStat{Total: 16_642_998_272}) // ~15.5 GiB
+	p = New().(*reporter).CreatePosthogPropertiesForMemory(16_642_998_272) // ~15.5 GiB
 	assert.Equal(t, posthog.Properties{"mem_total_gib": 16.}, p)
-	p = New().(*reporter).CreatePosthogPropertiesForMemory(&mem.VirtualMemoryStat{Total: 16_106_127_360}) // 15 GiB
+	p = New().(*reporter).CreatePosthogPropertiesForMemory(16_106_127_360) // 15 GiB
 	assert.Equal(t, posthog.Properties{"mem_total_gib": 15.}, p)
 }
 
@@ -527,6 +503,18 @@ func TestChangedSettingsRules(t *testing.T) {
 		actual := getChangedSettingsName(field)
 		assert.Equal(t, expected, actual, field)
 	}
+}
+
+func TestParseOSRelease(t *testing.T) {
+	t.Parallel()
+	platform, ver := parseOSRelease(`
+# comment
+NAME="Ubuntu"
+ID=Ubuntu
+VERSION_ID="26.04"
+`)
+	assert.Equal(t, "ubuntu", platform)
+	assert.Equal(t, "26.04", ver)
 }
 
 func mustParsePPL(t testing.TB, raw string) *config.PPLPolicy {

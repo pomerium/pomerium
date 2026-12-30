@@ -1,14 +1,12 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"strings"
 	"sync"
 	"sync/atomic"
-
-	"github.com/google/go-cmp/cmp"
-	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
@@ -16,11 +14,6 @@ import (
 )
 
 var _ = config.Source(new(source))
-
-var cmpOpts = []cmp.Option{
-	cmpopts.IgnoreUnexported(config.Options{}),
-	cmpopts.EquateEmpty(),
-}
 
 type source struct {
 	cfg atomic.Pointer[config.Config]
@@ -59,7 +52,7 @@ func (src *source) UpdateBootstrap(ctx context.Context, cfg cluster_api.Bootstra
 	incoming := current.Clone()
 	applyBootstrapConfig(incoming, &cfg)
 
-	if cmp.Equal(incoming, current, cmpOpts...) {
+	if bootstrapFieldsEqual(incoming, current) {
 		return false
 	}
 
@@ -87,6 +80,15 @@ func (src *source) notifyListeners(ctx context.Context, cfg *config.Config) {
 	for _, l := range listeners {
 		l(ctx, cfg)
 	}
+}
+
+func bootstrapFieldsEqual(a, b *config.Config) bool {
+	return a.Options.SharedKey == b.Options.SharedKey &&
+		a.Options.DataBroker.StorageType == b.Options.DataBroker.StorageType &&
+		a.Options.DataBroker.StorageConnectionString == b.Options.DataBroker.StorageConnectionString &&
+		a.ZeroClusterID == b.ZeroClusterID &&
+		a.ZeroOrganizationID == b.ZeroOrganizationID &&
+		bytes.Equal(a.ZeroPseudonymizationKey, b.ZeroPseudonymizationKey)
 }
 
 func applyBootstrapConfig(dst *config.Config, src *cluster_api.BootstrapConfig) {

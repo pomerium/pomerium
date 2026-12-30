@@ -1,27 +1,21 @@
 package analytics
 
 import (
-	stdcmp "cmp"
-	"context"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
-	"github.com/google/go-cmp/cmp"
 	"github.com/hashicorp/go-set/v3"
 	"github.com/posthog/posthog-go"
-	"github.com/shirou/gopsutil/v4/cpu"
-	"github.com/shirou/gopsutil/v4/host"
-	"github.com/shirou/gopsutil/v4/mem"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/pomerium/pomerium/config"
@@ -30,20 +24,16 @@ import (
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
-func (r *reporter) CreatePosthogProperties(ctx context.Context, cfg *config.Config, sessionCount, userCount int) posthog.Properties {
+func (r *reporter) CreatePosthogProperties(cfg *config.Config, sessionCount, userCount int) posthog.Properties {
 	p := posthog.NewProperties()
 	p.Set("session_count", sessionCount).
-		Set("user_count", userCount)
+		Set("user_count", userCount).
+		Set("cpu_count", runtime.NumCPU())
 	p.Merge(r.CreatePosthogPropertiesForBuild())
 	p.Merge(r.CreatePosthogPropertiesForCertificates(cfg))
-	if infos, err := cpu.InfoWithContext(ctx); err == nil {
-		p.Merge(r.CreatePosthogPropertiesForCPU(infos))
-	}
-	if info, err := host.InfoWithContext(ctx); err == nil {
-		p.Merge(r.CreatePosthogPropertiesForHost(info))
-	}
-	if info, err := mem.VirtualMemoryWithContext(ctx); err == nil {
-		p.Merge(r.CreatePosthogPropertiesForMemory(info))
+	p.Merge(r.CreatePosthogPropertiesForHost(getHostInfo()))
+	if totalMem := getTotalMemoryBytes(); totalMem > 0 {
+		p.Merge(r.CreatePosthogPropertiesForMemory(totalMem))
 	}
 	p.Merge(r.CreatePosthogPropertiesForPolicies(cfg))
 	p.Merge(r.CreatePosthogPropertiesForProduct(cfg, os.Args))
@@ -70,13 +60,7 @@ func (r *reporter) CreatePosthogPropertiesForCertificates(cfg *config.Config) po
 	return p
 }
 
-func (r *reporter) CreatePosthogPropertiesForCPU(infos []cpu.InfoStat) posthog.Properties {
-	p := posthog.NewProperties()
-	p["cpu_count"] = len(infos)
-	return p
-}
-
-func (r *reporter) CreatePosthogPropertiesForHost(info *host.InfoStat) posthog.Properties {
+func (r *reporter) CreatePosthogPropertiesForHost(info hostInfo) posthog.Properties {
 	p := posthog.NewProperties()
 	p["os"] = info.OS
 	p["platform"] = info.Platform
@@ -86,9 +70,9 @@ func (r *reporter) CreatePosthogPropertiesForHost(info *host.InfoStat) posthog.P
 	return p
 }
 
-func (r *reporter) CreatePosthogPropertiesForMemory(info *mem.VirtualMemoryStat) posthog.Properties {
+func (r *reporter) CreatePosthogPropertiesForMemory(totalBytes uint64) posthog.Properties {
 	p := posthog.NewProperties()
-	p["mem_total_gib"] = math.Round(float64(info.Total) / (1024 * 1024 * 1024))
+	p["mem_total_gib"] = math.Round(float64(totalBytes) / (1024 * 1024 * 1024))
 	return normalizePropertyTypes(p)
 }
 
@@ -348,7 +332,7 @@ func (r *reporter) CreatePosthogPropertiesForSettings(cfg *config.Config) postho
 		p["log_level"] = lvl.ToZerolog().String()
 	}
 	// envoy uses the proxy log level, falling back to the log level and then debug
-	if lvl := stdcmp.Or(cfg.Options.ProxyLogLevel, cfg.Options.LogLevel, config.LogLevelDebug); config.ValidateLogLevel(lvl) == nil {
+	if lvl := cmp.Or(cfg.Options.ProxyLogLevel, cfg.Options.LogLevel, config.LogLevelDebug); config.ValidateLogLevel(lvl) == nil {
 		p["proxy_log_level"] = lvl.ToEnvoy()
 	}
 	switch {
@@ -398,40 +382,17 @@ func normalizePropertyTypes(p posthog.Properties) posthog.Properties {
 // getChangedFields returns the names of the top-level protobuf fields that
 // differ between x and y.
 func getChangedFields(x, y proto.Message) []string {
-	changed := set.New[string](0)
-	cmp.Equal(x, y, protocmp.Transform(),
-		cmp.Reporter(&cmpReporter{callback: func(path cmp.Path, result cmp.Result) {
-			if result.Equal() {
-				return
-			}
-			// the first map index is the top-level field name
-			for _, step := range path {
-				if field, ok := step.(cmp.MapIndex); ok {
-					if key, ok := reflect.TypeAssert[string](field.Key()); ok {
-						changed.Insert(key)
-					}
-					return
-				}
-			}
-		}}))
-	return changed.Slice()
-}
-
-type cmpReporter struct {
-	path     cmp.Path
-	callback func(path cmp.Path, result cmp.Result)
-}
-
-func (r *cmpReporter) PushStep(step cmp.PathStep) {
-	r.path = append(r.path, step)
-}
-
-func (r *cmpReporter) PopStep() {
-	r.path = r.path[:len(r.path)-1]
-}
-
-func (r *cmpReporter) Report(result cmp.Result) {
-	r.callback(r.path, result)
+	rx, ry := x.ProtoReflect(), y.ProtoReflect()
+	fields := rx.Descriptor().Fields()
+	var changed []string
+	for i := range fields.Len() {
+		fd := fields.Get(i)
+		hasX, hasY := rx.Has(fd), ry.Has(fd)
+		if hasX != hasY || (hasX && !rx.Get(fd).Equal(ry.Get(fd))) {
+			changed = append(changed, string(fd.Name()))
+		}
+	}
+	return changed
 }
 
 // changedSettingsRules map settings protobuf field names to the name reported

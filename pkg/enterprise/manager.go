@@ -1,6 +1,7 @@
 package enterprise
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -15,7 +16,6 @@ import (
 	"time"
 
 	"github.com/cenkalti/backoff/v4"
-	"github.com/google/go-cmp/cmp"
 	"github.com/rs/zerolog"
 
 	"github.com/pomerium/pomerium/config"
@@ -33,7 +33,7 @@ type Manager struct {
 
 	mu             sync.RWMutex
 	cfg            *config.Config
-	options        map[string]any
+	optionsJSON    []byte
 	process        *os.Process
 	restartBackoff *backoff.ExponentialBackOff
 }
@@ -85,11 +85,20 @@ func (mgr *Manager) updateLocked() error {
 		return fmt.Errorf("error building enterprise options: %w", err)
 	}
 
+	var optionsJSON []byte
+	if enabled {
+		optionsJSON, err = json.Marshal(options)
+		if err != nil {
+			return fmt.Errorf("error marshaling enterprise console options: %w", err)
+		}
+	}
+
 	// stop the current process
-	if mgr.process != nil && (!enabled || !cmp.Equal(mgr.options, options)) {
+	if mgr.process != nil && (!enabled || !bytes.Equal(mgr.optionsJSON, optionsJSON)) {
 		log.Info().Msg("enterprise: stopping console process")
 		err := mgr.process.Kill()
 		mgr.process = nil
+		mgr.optionsJSON = nil
 		if err != nil {
 			return fmt.Errorf("error killing enterprise console process: %w", err)
 		}
@@ -109,11 +118,7 @@ func (mgr *Manager) updateLocked() error {
 		}
 
 		// write the config file
-		bs, err := json.Marshal(options)
-		if err != nil {
-			return fmt.Errorf("error marshaling enterprise console options: %w", err)
-		}
-		if err := os.WriteFile(path.Join(dataDir, "config.yaml"), bs, 0o600); err != nil {
+		if err := os.WriteFile(path.Join(dataDir, "config.yaml"), optionsJSON, 0o600); err != nil {
 			return fmt.Errorf("error writing enterprise console config: %w", err)
 		}
 
@@ -142,7 +147,7 @@ func (mgr *Manager) updateLocked() error {
 		go mgr.watchStartedCommand(cmd)
 	}
 
-	mgr.options = options
+	mgr.optionsJSON = optionsJSON
 	return nil
 }
 

@@ -7,11 +7,8 @@ import (
 	"maps"
 	"slices"
 
-	"github.com/google/go-cmp/cmp"
 	lru "github.com/hashicorp/golang-lru/v2"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/config"
@@ -20,7 +17,6 @@ import (
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/ssh/common"
-	"github.com/pomerium/protoutil/messages"
 )
 
 type streamAuthenticatedEvent struct {
@@ -656,24 +652,14 @@ func (i *InMemoryPolicyIndexer) Run(ctx context.Context) error {
 	}
 }
 
-var sessionAccessedAtField = func() protoreflect.FieldDescriptor {
-	f := messages.FieldByName[*session.Session]("accessed_at")
-	if f == nil {
-		panic("could not find field 'accessed_at' in session.Session")
-	}
-	return f
-}()
-
-var sessionVersionField = func() protoreflect.FieldDescriptor {
-	f := messages.FieldByName[*session.Session]("version")
-	if f == nil {
-		panic("could not find field 'version' in session.Session")
-	}
-	return f
-}()
-
-func sessionsEquivalent(a *session.Session, b *session.Session) bool {
-	return cmp.Equal(a, b, protocmp.Transform(), protocmp.IgnoreDescriptors(sessionAccessedAtField, sessionVersionField))
+func sessionsEquivalent(a, b *session.Session) bool {
+	ac := proto.CloneOf(a)
+	ac.AccessedAt = nil
+	ac.Version = ""
+	bc := proto.CloneOf(b)
+	bc.AccessedAt = nil
+	bc.Version = ""
+	return proto.Equal(ac, bc)
 }
 
 func (i *InMemoryPolicyIndexer) Shutdown() {
