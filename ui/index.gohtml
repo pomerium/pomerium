@@ -801,7 +801,7 @@
       <a href="https://discuss.pomerium.com">Support</a>
     </footer>
     {{if or (eq .Page "SignOutConfirm") (eq .Page "DeviceEnrolled") -}}
-      <script>const d = document.querySelector("dialog"); d.close(); d.showModal();</script>
+      <script>const d = document.querySelector("dialog[open]"); d.close(); d.showModal();</script>
     {{- end}}
   </body>
 </html>
