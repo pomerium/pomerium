@@ -7,7 +7,6 @@ import (
 	"path"
 	"strings"
 
-	"github.com/gorilla/mux"
 	"github.com/rs/cors"
 	"github.com/shogo82148/go-sfv"
 )
@@ -200,19 +199,24 @@ func getMetadataHandler[T any](fn func(r *http.Request, prefix string, dcrEnable
 		AllowedOrigins: []string{"*"},
 		AllowedHeaders: []string{"mcp-protocol-version"},
 	})
-	r := mux.NewRouter()
-	r.Use(c.Handler)
-	r.Methods(http.MethodGet).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
+	h := c.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
 
-		meta := fn(r, prefix, dcrEnabled)
-		_ = json.NewEncoder(w).Encode(meta)
-	})
-	r.Methods(http.MethodOptions).HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	})
-	return http.HandlerFunc(r.ServeHTTP)
+			if r.Method == http.MethodGet {
+				meta := fn(r, prefix, dcrEnabled)
+				_ = json.NewEncoder(w).Encode(meta)
+			}
+		case http.MethodOptions:
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		}
+	}))
+	return h.ServeHTTP
 }
 
 func ProtectedResourceMetadataURL(host, requestPath string) string {

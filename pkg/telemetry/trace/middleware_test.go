@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -22,19 +21,85 @@ import (
 func TestHTTPMiddleware(t *testing.T) {
 	t.Parallel()
 
-	router := mux.NewRouter()
-	tp := sdktrace.NewTracerProvider()
-	router.Use(trace.NewHTTPMiddleware(
-		otelhttp.WithTracerProvider(tp),
-	))
-	router.Path("/foo").HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		span := oteltrace.SpanFromContext(r.Context())
-		assert.Equal(t, "Server: GET /foo", span.(interface{ Name() string }).Name())
-	}).Methods(http.MethodGet)
-	w := httptest.NewRecorder()
-	ctx, span := tp.Tracer("test").Start(t.Context(), "test")
-	router.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/foo", nil))
-	span.End()
+	t.Run("mux patterns", func(t *testing.T) {
+		t.Parallel()
+
+		cases := []struct {
+			name     string
+			pattern  string
+			target   string
+			wantSpan string
+		}{
+			{
+				name:     "path",
+				pattern:  "GET /foo",
+				target:   "/foo",
+				wantSpan: "Server: GET /foo",
+			},
+			{
+				name:     "exact root",
+				pattern:  "GET /{$}",
+				target:   "/",
+				wantSpan: "Server: GET /",
+			},
+			{
+				name:     "host qualified",
+				pattern:  "GET example.com/bar",
+				target:   "http://example.com/bar",
+				wantSpan: "Server: GET /bar",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				tp := sdktrace.NewTracerProvider()
+				mux := http.NewServeMux()
+				called := false
+				mux.HandleFunc(tc.pattern, func(w http.ResponseWriter, r *http.Request) {
+					called = true
+					span := oteltrace.SpanFromContext(r.Context())
+					assert.Equal(t, tc.wantSpan, span.(interface{ Name() string }).Name())
+					w.WriteHeader(http.StatusOK)
+				})
+
+				handler := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(tp))(mux)
+				w := httptest.NewRecorder()
+				ctx, span := tp.Tracer("test").Start(t.Context(), "test")
+				handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, tc.target, nil))
+				span.End()
+
+				assert.True(t, called)
+				assert.Equal(t, http.StatusOK, w.Code)
+			})
+		}
+	})
+
+	t.Run("leaf handler with pattern from outer mux", func(t *testing.T) {
+		t.Parallel()
+
+		tp := sdktrace.NewTracerProvider()
+		mw := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(tp))
+		called := false
+		leaf := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			span := oteltrace.SpanFromContext(r.Context())
+			assert.Equal(t, "Server: GET /leaf/{id}", span.(interface{ Name() string }).Name())
+			w.WriteHeader(http.StatusOK)
+		})
+
+		mux := http.NewServeMux()
+		mux.Handle("GET /leaf/{id}", mw(leaf))
+
+		w := httptest.NewRecorder()
+		ctx, span := tp.Tracer("test").Start(t.Context(), "test")
+		mux.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/leaf/123", nil))
+		span.End()
+
+		assert.True(t, called)
+		assert.Equal(t, http.StatusOK, w.Code)
+	})
 }
 
 type mockHandler struct {

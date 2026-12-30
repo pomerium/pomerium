@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	mstore "github.com/pomerium/pomerium/internal/sessions/mock"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
+	"github.com/pomerium/pomerium/pkg/endpoints"
 	configproto "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -129,8 +131,8 @@ func TestAuthenticate_SignInMethods(t *testing.T) {
 		t.Run(method, func(t *testing.T) {
 			rr := httptest.NewRecorder()
 			h.ServeHTTP(rr, httptest.NewRequest(method, "/.pomerium/sign_in", nil))
-			// gorilla/mux reports a method mismatch in a subrouter as 404
-			assert.Equal(t, http.StatusNotFound, rr.Code)
+			assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
+			assert.Equal(t, "GET, HEAD, OPTIONS", rr.Header().Get("Allow"))
 		})
 	}
 	t.Run("POST with user_code", func(t *testing.T) {
@@ -138,6 +140,73 @@ func TestAuthenticate_SignInMethods(t *testing.T) {
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/.pomerium/sign_in?user_code=abc", nil))
 		assert.Equal(t, http.StatusFound, rr.Code)
 	})
+	t.Run("PUT with user_code", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPut, "/.pomerium/sign_in?user_code=abc", nil))
+		assert.Equal(t, http.StatusMethodNotAllowed, rr.Code)
+		assert.Equal(t, "GET, HEAD, POST, OPTIONS", rr.Header().Get("Allow"))
+	})
+}
+
+func TestAuthenticate_CrossOriginProtection(t *testing.T) {
+	t.Parallel()
+
+	auth := testAuthenticate(t)
+	auth.cfg = getAuthenticateConfig(WithGetIdentityProvider(func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+		return identity.MockProvider{}, nil
+	}))
+	h := auth.Handler()
+
+	newCrossOriginPost := func(target string, body io.Reader) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, target, body)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://evil.example")
+		req.Header.Set("Accept", "application/json")
+		return req
+	}
+
+	t.Run("rejects cross-origin POST", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, newCrossOriginPost(endpoints.PathPomeriumSignOut, nil))
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+
+		sameOrigin := httptest.NewRequest(http.MethodPost, endpoints.PathPomeriumSignOut, nil)
+		sameOrigin.Header.Set("Sec-Fetch-Site", "same-origin")
+		rrSame := httptest.NewRecorder()
+		h.ServeHTTP(rrSame, sameOrigin)
+		assert.NotEqual(t, http.StatusBadRequest, rrSame.Code)
+	})
+
+	for _, tc := range []struct {
+		name       string
+		target     string
+		body       string
+		wantStatus int
+	}{
+		{
+			name:       "verify access token bypass",
+			target:     endpoints.PathPomeriumVerifyAccessToken,
+			body:       "{}",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "verify identity token bypass",
+			target:     endpoints.PathPomeriumVerifyIdentityToken,
+			body:       "{}",
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:       "authenticate callback bypass",
+			target:     endpoints.PathAuthenticateCallback + "?error=access_denied",
+			wantStatus: http.StatusUnauthorized,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, newCrossOriginPost(tc.target, strings.NewReader(tc.body)))
+			assert.Equal(t, tc.wantStatus, rr.Code)
+		})
+	}
 }
 
 func uriParseHelper(s string) *url.URL {

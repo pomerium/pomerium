@@ -4,23 +4,21 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/gorilla/mux"
-
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/oidcbridge"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
 
-func (a *Authenticate) mountOIDCBridgeHandlers(r *mux.Router) {
-	r.Path(endpoints.PathOIDCToken).Methods(http.MethodPost).Handler(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleToken))
-	r.Path(endpoints.PathOIDCUserInfo).Methods(http.MethodGet, http.MethodPost).Handler(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleUserInfo))
-	r.Path(endpoints.PathOIDCJWKS).Methods(http.MethodGet).Handler(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleJWKS))
-	r.Path(endpoints.PathWellKnownOpenIDConfiguration).Methods(http.MethodGet).Handler(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleOIDCConfiguration))
+func (a *Authenticate) mountOIDCBridgeHandlers(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
+	mux.Handle("POST "+endpoints.PathOIDCToken, wrap(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleToken)))
+	userInfoHandler := wrap(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleUserInfo))
+	mux.Handle("GET "+endpoints.PathOIDCUserInfo, userInfoHandler)
+	mux.Handle("POST "+endpoints.PathOIDCUserInfo, userInfoHandler)
+	mux.Handle("GET "+endpoints.PathOIDCJWKS, wrap(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleJWKS)))
+	mux.Handle("GET "+endpoints.PathWellKnownOpenIDConfiguration, wrap(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleOIDCConfiguration)))
 
 	// The OIDC Authorization Endpoint is user-facing and requires a valid Pomerium session.
-	sr := r.NewRoute().Subrouter()
-	sr.Use(a.VerifySession)
-	sr.Path(endpoints.PathOIDCAuth).Methods(http.MethodGet).Handler(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleAuth))
+	mux.Handle("GET "+endpoints.PathOIDCAuth, wrap(a.VerifySession(a.wrapOIDCBridgeHandler((*oidcbridge.Handlers).HandleAuth))))
 }
 
 type oidcBridgeHandlersFunc func(*oidcbridge.Handlers, http.ResponseWriter, *http.Request)

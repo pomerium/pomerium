@@ -8,12 +8,12 @@ import (
 	"time"
 
 	"github.com/CAFxX/httpcompression"
-	"github.com/gorilla/mux"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/handlers"
+	internal_httputil "github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/middleware"
@@ -24,37 +24,40 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
-func (srv *Server) addHTTPMiddleware(ctx context.Context, root *mux.Router, _ *config.Config) {
+func (srv *Server) wrapHTTPMiddleware(ctx context.Context, h http.Handler) http.Handler {
 	logger := log.Ctx(ctx)
 	compressor, err := httpcompression.DefaultAdapter()
 	if err != nil {
 		panic(err)
 	}
 
-	root.Use(compressor)
-	root.Use(requestid.HTTPMiddleware())
-	root.Use(log.NewHandler(func() *zerolog.Logger { return logger }))
-	root.Use(log.AccessHandler(func(r *http.Request, status, size int, duration time.Duration) {
-		log.FromRequest(r).Debug().
-			Dur("duration", duration).
-			Int("size", size).
-			Int("status", status).
-			Str("method", r.Method).
-			Str("host", r.Host).
-			Str("path", r.URL.String()).
-			Msg("http-request")
-	}))
-	root.Use(middleware.Recovery)
-	root.Use(log.RemoteAddrHandler("ip"))
-	root.Use(log.UserAgentHandler("user_agent"))
-	root.Use(log.RefererHandler("referer"))
-	root.Use(log.RequestIDHandler("request-id"))
-	root.Use(telemetry.HTTPStatsHandler(func() string {
-		return srv.currentConfig.Load().Options.InstallationID
-	}, srv.name))
+	return internal_httputil.Chain(
+		h,
+		compressor,
+		requestid.HTTPMiddleware(),
+		log.NewHandler(func() *zerolog.Logger { return logger }),
+		log.AccessHandler(func(r *http.Request, status, size int, duration time.Duration) {
+			log.FromRequest(r).Debug().
+				Dur("duration", duration).
+				Int("size", size).
+				Int("status", status).
+				Str("method", r.Method).
+				Str("host", r.Host).
+				Str("path", r.URL.String()).
+				Msg("http-request")
+		}),
+		middleware.Recovery,
+		log.RemoteAddrHandler("ip"),
+		log.UserAgentHandler("user_agent"),
+		log.RefererHandler("referer"),
+		log.RequestIDHandler("request-id"),
+		telemetry.HTTPStatsHandler(func() string {
+			return srv.currentConfig.Load().Options.InstallationID
+		}, srv.name),
+	)
 }
 
-func (srv *Server) mountCommonEndpoints(root *mux.Router, cfg *config.Config) error {
+func (srv *Server) mountCommonEndpoints(root *http.ServeMux, cfg *config.Config) error {
 	authenticateURL, err := cfg.Options.GetAuthenticateURL()
 	if err != nil {
 		return fmt.Errorf("invalid authenticate URL: %w", err)
@@ -75,18 +78,22 @@ func (srv *Server) mountCommonEndpoints(root *mux.Router, cfg *config.Config) er
 	root.HandleFunc(endpoints.PathPing, handlers.HealthCheck)
 
 	traceHandler := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(srv.tracerProvider))
-	root.Handle(endpoints.PathWellKnownPomerium, traceHandler(handlers.WellKnownPomerium(authenticateURL)))
-	root.Handle(endpoints.PathWellKnownPomerium+"/", traceHandler(handlers.WellKnownPomerium(authenticateURL)))
-	root.Path(endpoints.PathJWKS).Methods(http.MethodGet).Handler(traceHandler(handlers.JWKSHandler(signingKey)))
-	root.Path(endpoints.PathHPKEPublicKey).Methods(http.MethodGet).Handler(traceHandler(hpke_handlers.HPKEPublicKeyHandler(hpkePublicKey)))
+	wellKnown := traceHandler(handlers.WellKnownPomerium(authenticateURL))
+	root.Handle(endpoints.PathWellKnownPomerium, wellKnown)
+	root.Handle(endpoints.PathWellKnownPomerium+"/{$}", wellKnown)
+	root.Handle("GET "+endpoints.PathJWKS, traceHandler(handlers.JWKSHandler(signingKey)))
+	root.Handle("GET "+endpoints.PathHPKEPublicKey, traceHandler(hpke_handlers.HPKEPublicKeyHandler(hpkePublicKey)))
 	dcrEnabled := cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCPDynamicClientRegistration)
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCP) {
-		root.Path(mcp.WellKnownAuthorizationServerEndpoint).
-			Methods(http.MethodGet, http.MethodOptions).
-			Handler(mcp.AuthorizationServerMetadataHandler(mcp.DefaultPrefix, dcrEnabled))
-		root.PathPrefix(mcp.WellKnownProtectedResourceEndpoint).
-			Methods(http.MethodGet, http.MethodOptions).
-			Handler(mcp.ProtectedResourceMetadataHandler(mcp.DefaultPrefix, dcrEnabled))
+		asMeta := mcp.AuthorizationServerMetadataHandler(mcp.DefaultPrefix, dcrEnabled)
+		root.Handle("GET "+mcp.WellKnownAuthorizationServerEndpoint, asMeta)
+		root.Handle("OPTIONS "+mcp.WellKnownAuthorizationServerEndpoint, asMeta)
+
+		prMeta := mcp.ProtectedResourceMetadataHandler(mcp.DefaultPrefix, dcrEnabled)
+		root.Handle("GET "+mcp.WellKnownProtectedResourceEndpoint, prMeta)
+		root.Handle("OPTIONS "+mcp.WellKnownProtectedResourceEndpoint, prMeta)
+		root.Handle("GET "+mcp.WellKnownProtectedResourceEndpoint+"/", prMeta)
+		root.Handle("OPTIONS "+mcp.WellKnownProtectedResourceEndpoint+"/", prMeta)
 	}
 
 	return nil

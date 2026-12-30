@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -195,9 +194,9 @@ func TestProxy_ProgrammaticLogin(t *testing.T) {
 			r.Header.Set("Accept", "application/json")
 
 			w := httptest.NewRecorder()
-			router := httputil.NewRouter()
-			router = p.registerDashboardHandlers(router, config.NewDefaultOptions())
-			router.ServeHTTP(w, r)
+			mux := http.NewServeMux()
+			p.registerDashboardHandlers(mux, config.NewDefaultOptions())
+			mux.ServeHTTP(w, r)
 
 			if status := w.Code; status != tt.wantStatus {
 				t.Errorf("status code: got %v want %v", status, tt.wantStatus)
@@ -281,11 +280,11 @@ func TestProxy_registerDashboardHandlers_jwtEndpoint(t *testing.T) {
 	t.Run("disabled", func(t *testing.T) {
 		opts := config.NewDefaultOptions()
 		opts.RuntimeFlags[config.RuntimeFlagPomeriumJWTEndpoint] = false
-		m := mux.NewRouter()
-		proxy.registerDashboardHandlers(m, opts)
+		mux := http.NewServeMux()
+		proxy.registerDashboardHandlers(mux, opts)
 
 		w := httptest.NewRecorder()
-		m.ServeHTTP(w, req)
+		mux.ServeHTTP(w, req)
 
 		result := w.Result()
 		assert.Equal(t, http.StatusNotFound, result.StatusCode)
@@ -296,11 +295,11 @@ func TestProxy_registerDashboardHandlers_jwtEndpoint(t *testing.T) {
 	t.Run("enabled", func(t *testing.T) {
 		opts := config.NewDefaultOptions()
 		opts.RuntimeFlags[config.RuntimeFlagPomeriumJWTEndpoint] = true
-		m := mux.NewRouter()
-		proxy.registerDashboardHandlers(m, opts)
+		mux := http.NewServeMux()
+		proxy.registerDashboardHandlers(mux, opts)
 
 		w := httptest.NewRecorder()
-		m.ServeHTTP(w, req)
+		mux.ServeHTTP(w, req)
 
 		result := w.Result()
 		assert.Equal(t, http.StatusOK, result.StatusCode)

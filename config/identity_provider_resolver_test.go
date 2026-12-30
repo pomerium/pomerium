@@ -4,13 +4,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"hegel.dev/go/hegel"
@@ -396,9 +396,9 @@ func TestIdentityProviderResolver_CustomCA(t *testing.T) {
 	t.Parallel()
 
 	idp := mockidp.New(mockidp.Config{})
-	router := mux.NewRouter()
-	idp.Register(router)
-	srv := httptest.NewTLSServer(router)
+	mux := http.NewServeMux()
+	idp.Register(mux)
+	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 
 	issuer := srv.URL

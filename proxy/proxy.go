@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"sync/atomic"
 
-	"github.com/gorilla/mux"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
@@ -58,7 +57,7 @@ func ValidateOptions(o *config.Options) error {
 type Proxy struct {
 	state            atomic.Pointer[proxyState]
 	currentConfig    atomic.Pointer[config.Config]
-	currentRouter    atomic.Pointer[mux.Router]
+	currentHandler   atomic.Pointer[http.Handler]
 	webauthn         *webauthn.Handler
 	tracerProvider   oteltrace.TracerProvider
 	logoProvider     portal.LogoProvider
@@ -85,7 +84,8 @@ func New(ctx context.Context, cfg *config.Config) (*Proxy, error) {
 	}
 	p.state.Store(state)
 	p.currentConfig.Store(config.New(config.NewDefaultOptions()))
-	p.currentRouter.Store(httputil.NewRouter())
+	var defaultHandler http.Handler = http.NewServeMux()
+	p.currentHandler.Store(&defaultHandler)
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCP) {
 		// pkg/cmd/pomerium makes http.DefaultClient trust the CAs of the current config
 		mcpHandler, err := mcp.New(
@@ -114,9 +114,9 @@ func (p *Proxy) GetDataBrokerServiceClient() databroker.DataBrokerServiceClient 
 	return p.state.Load().dataBrokerClient
 }
 
-// Mount mounts the http handler to a mux router.
-func (p *Proxy) Mount(r *mux.Router) {
-	r.PathPrefix("/").Handler(p)
+// Mount registers the proxy handler on mux.
+func (p *Proxy) Mount(mux *http.ServeMux) {
+	mux.Handle("/", p)
 }
 
 // OnConfigChange updates internal structures based on config.Options
@@ -158,24 +158,25 @@ func (p *Proxy) setHandlers(ctx context.Context, opts *config.Options) error {
 	if opts.NumPolicies() == 0 {
 		log.Ctx(ctx).Info().Msg("proxy: configuration has no policies")
 	}
-	r := httputil.NewRouter()
-	r.NotFoundHandler = httputil.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) error {
+	mux := http.NewServeMux()
+	// dashboard handlers are registered to all routes
+	p.registerDashboardHandlers(mux, opts)
+
+	notFound := httputil.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) error {
 		return httputil.NewError(http.StatusNotFound, fmt.Errorf("%s route unknown", r.Host))
 	})
-	r.SkipClean(true)
-	r.StrictSlash(true)
-	// dashboard handlers are registered to all routes
-	r = p.registerDashboardHandlers(r, opts)
-	// attach the querier to the context
-	r.Use(p.querierMiddleware)
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.tracerProvider)))
-
-	p.currentRouter.Store(r)
+	// attach the querier and tracing middleware
+	h := httputil.Chain(
+		httputil.WithNotFoundHandler(mux, notFound),
+		p.querierMiddleware,
+		trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.tracerProvider)),
+	)
+	p.currentHandler.Store(&h)
 	return nil
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	p.currentRouter.Load().ServeHTTP(w, r)
+	(*p.currentHandler.Load()).ServeHTTP(w, r)
 }
 
 func (p *Proxy) querierMiddleware(h http.Handler) http.Handler {

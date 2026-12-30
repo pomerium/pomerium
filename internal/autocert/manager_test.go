@@ -23,8 +23,6 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/go-chi/chi/v5"
-	"github.com/go-chi/chi/v5/middleware"
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/google/uuid"
@@ -95,9 +93,8 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 		return nil
 	}
 
-	r := chi.NewRouter()
-	r.Use(middleware.Logger)
-	r.Get("/acme/directory", func(w http.ResponseWriter, _ *http.Request) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /acme/directory", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(M{
 			"keyChange":  srv.URL + "/acme/key-change",
@@ -107,11 +104,11 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 			"revokeCert": srv.URL + "/acme/revoke-cert",
 		})
 	})
-	r.Head("/acme/new-nonce", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("HEAD /acme/new-nonce", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Replay-Nonce", "NONCE")
 		w.WriteHeader(http.StatusOK)
 	})
-	r.Post("/acme/new-acct", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /acme/new-acct", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Replay-Nonce", "NONCE")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusCreated)
@@ -119,7 +116,7 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 			"status": "valid",
 		})
 	})
-	r.Post("/acme/new-order", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /acme/new-order", func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			Identifiers []struct {
 				Type  string `json:"type"`
@@ -135,7 +132,7 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 			"finalize": srv.URL + "/acme/finalize",
 		})
 	})
-	r.Post("/ocsp/request", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /ocsp/request", func(w http.ResponseWriter, r *http.Request) {
 		reqData, _ := io.ReadAll(r.Body)
 		ocspReq, _ := ocsp.ParseRequest(reqData)
 		ocspResp := ocsp.Response{
@@ -151,7 +148,7 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(data)
 	})
-	r.Post("/acme/finalize", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /acme/finalize", func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			CSR string `json:"csr"`
 		}
@@ -191,18 +188,18 @@ func newMockACME(ca *testCA, srv *httptest.Server) http.Handler {
 			"certificate": srv.URL + "/acme/certificate",
 		})
 	})
-	r.Post("/acme/certificate", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /acme/certificate", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Replay-Nonce", "NONCE")
 		w.Header().Set("Content-Type", "application/pem-certificate-chain")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(certBuffer.Bytes())
 	})
-	r.Get("/certs/ca", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /certs/ca", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/pkix-cert")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(ca.cert.Raw)
 	})
-	return r
+	return mux
 }
 
 func TestConfig(t *testing.T) {

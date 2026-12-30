@@ -8,7 +8,6 @@ import (
 	"path"
 	"time"
 
-	"github.com/gorilla/mux"
 	"github.com/rs/cors"
 	"golang.org/x/sync/singleflight"
 
@@ -141,30 +140,31 @@ func New(
 	return h, nil
 }
 
-// HandlerFunc returns a http.HandlerFunc that handles the mcp endpoints.
+// HandlerFunc returns an http.HandlerFunc that handles the mcp endpoints.
 func (h *Handler) HandlerFunc() http.HandlerFunc {
-	r := mux.NewRouter()
+	mux := http.NewServeMux()
+	mux.HandleFunc("OPTIONS /", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST "+path.Join(h.prefix, registerEndpoint), h.RegisterClient)
+	mux.HandleFunc("GET "+path.Join(h.prefix, authorizationEndpoint), h.Authorize)
+	mux.HandleFunc("POST "+path.Join(h.prefix, authorizationEndpoint), h.AuthorizeConsent)
+	mux.HandleFunc("GET "+path.Join(h.prefix, clientOAuthCallbackEndpoint), h.ClientOAuthCallback)
+	mux.HandleFunc("GET "+path.Join(h.prefix, clientMetadataEndpoint), h.ClientIDMetadata)
+	mux.HandleFunc("POST "+path.Join(h.prefix, tokenEndpoint), h.Token)
+	mux.HandleFunc("GET "+path.Join(h.prefix, listRoutesEndpoint), h.ListRoutes)
+	mux.HandleFunc("GET "+path.Join(h.prefix, connectEndpoint), h.ConnectGet)
+	mux.HandleFunc("POST "+path.Join(h.prefix, disconnectEndpoint), h.DisconnectRoutes)
+	mux.HandleFunc("POST "+path.Join(h.prefix, refreshRoutesEndpoint), h.RefreshRoutes)
+
 	// CORS for OAuth endpoints (token, registration, etc.).
 	// "authorization" is needed because the token endpoint supports
 	// client_secret_basic authentication (RFC 6749 §2.3.1, OAuth 2.1 §3.2).
-	r.Use(cors.New(cors.Options{
+	c := cors.New(cors.Options{
 		AllowedMethods: []string{http.MethodGet, http.MethodPost, http.MethodOptions},
 		AllowedOrigins: []string{"*"},
 		AllowedHeaders: []string{"authorization", "content-type", "mcp-protocol-version"},
-	}).Handler)
-	r.Methods(http.MethodOptions).HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
 	})
-	r.Path(path.Join(h.prefix, registerEndpoint)).Methods(http.MethodPost).HandlerFunc(h.RegisterClient)
-	r.Path(path.Join(h.prefix, authorizationEndpoint)).Methods(http.MethodGet).HandlerFunc(h.Authorize)
-	r.Path(path.Join(h.prefix, authorizationEndpoint)).Methods(http.MethodPost).HandlerFunc(h.AuthorizeConsent)
-	r.Path(path.Join(h.prefix, clientOAuthCallbackEndpoint)).Methods(http.MethodGet).HandlerFunc(h.ClientOAuthCallback)
-	r.Path(path.Join(h.prefix, clientMetadataEndpoint)).Methods(http.MethodGet).HandlerFunc(h.ClientIDMetadata)
-	r.Path(path.Join(h.prefix, tokenEndpoint)).Methods(http.MethodPost).HandlerFunc(h.Token)
-	r.Path(path.Join(h.prefix, listRoutesEndpoint)).Methods(http.MethodGet).HandlerFunc(h.ListRoutes)
-	r.Path(path.Join(h.prefix, connectEndpoint)).Methods(http.MethodGet).HandlerFunc(h.ConnectGet)
-	r.Path(path.Join(h.prefix, disconnectEndpoint)).Methods(http.MethodPost).HandlerFunc(h.DisconnectRoutes)
-	r.Path(path.Join(h.prefix, refreshRoutesEndpoint)).Methods(http.MethodPost).HandlerFunc(h.RefreshRoutes)
 
-	return r.ServeHTTP
+	return c.Handler(mux).ServeHTTP
 }

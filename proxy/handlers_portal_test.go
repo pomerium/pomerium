@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
-	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/proxy/portal"
 	"github.com/pomerium/pomerium/ui"
@@ -38,9 +37,9 @@ func TestProxy_routesPortalJSON(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/.pomerium/api/v1/routes", nil)
 	w := httptest.NewRecorder()
 
-	router := httputil.NewRouter()
-	router = proxy.registerDashboardHandlers(router, cfg.Options)
-	router.ServeHTTP(w, r)
+	mux := http.NewServeMux()
+	proxy.registerDashboardHandlers(mux, cfg.Options)
+	mux.ServeHTTP(w, r)
 
 	assert.Equal(t, http.StatusOK, w.Code)
 	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))

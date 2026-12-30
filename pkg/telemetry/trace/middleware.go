@@ -5,28 +5,53 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"strings"
 
-	"github.com/gorilla/mux"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"google.golang.org/grpc/stats"
 )
 
-func NewHTTPMiddleware(opts ...otelhttp.Option) mux.MiddlewareFunc {
-	return otelhttp.NewMiddleware("Server: %s %s", append(opts, otelhttp.WithSpanNameFormatter(func(operation string, r *http.Request) string {
-		routeStr := ""
-		route := mux.CurrentRoute(r)
-		if route != nil {
-			var err error
-			routeStr, err = route.GetPathTemplate()
-			if err != nil {
-				routeStr, err = route.GetPathRegexp()
-				if err != nil {
-					routeStr = ""
-				}
-			}
-		}
-		return fmt.Sprintf(operation, r.Method, routeStr)
+// NewHTTPMiddleware returns middleware that instruments an http.Handler with
+// OpenTelemetry tracing. Each server span is named "Server: <METHOD> <PATTERN>"
+// using the route pattern matched by an [http.ServeMux] (or a handler
+// implementing Handler(*http.Request) (http.Handler, string)), or the pattern
+// already set on the request.
+func NewHTTPMiddleware(opts ...otelhttp.Option) func(http.Handler) http.Handler {
+	mw := otelhttp.NewMiddleware("Server: %s %s", append(opts, otelhttp.WithSpanNameFormatter(func(operation string, r *http.Request) string {
+		return fmt.Sprintf(operation, r.Method, routePattern(r))
 	}))...)
+	return func(next http.Handler) http.Handler {
+		wrapped := mw(next)
+		if m, ok := next.(interface {
+			Handler(*http.Request) (http.Handler, string)
+		}); ok {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Pattern == "" {
+					if _, pattern := m.Handler(r); pattern != "" {
+						r2 := *r
+						r2.Pattern = pattern
+						r = &r2
+					}
+				}
+				wrapped.ServeHTTP(w, r)
+			})
+		}
+		return wrapped
+	}
+}
+
+func routePattern(r *http.Request) string {
+	p := r.Pattern
+	if p == "" {
+		return ""
+	}
+	if _, rest, ok := strings.Cut(p, " "); ok {
+		p = strings.TrimLeft(rest, " \t")
+	}
+	if i := strings.IndexByte(p, '/'); i > 0 {
+		p = p[i:]
+	}
+	return strings.TrimSuffix(p, "{$}")
 }
 
 type clientStatsHandlerWrapper struct {

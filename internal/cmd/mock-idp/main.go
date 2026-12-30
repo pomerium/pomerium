@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/signal"
-
-	"github.com/gorilla/mux"
 
 	"github.com/pomerium/pomerium/internal/testutil/mockidp"
 )
@@ -26,9 +25,9 @@ func main() {
 		os.Exit(1)
 	}
 	idp := mockidp.New(config)
-	r := mux.NewRouter()
-	idp.Register(r)
-	server := httptest.NewServer(r)
+	mux := http.NewServeMux()
+	idp.Register(mux)
+	server := httptest.NewServer(mux)
 
 	fmt.Printf("Server listening on %s\n", server.Listener.Addr())
 	c := make(chan os.Signal, 1)

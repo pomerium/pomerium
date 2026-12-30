@@ -7,13 +7,13 @@ import (
 	"net/http"
 	"net/url"
 	stdslices "slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"connectrpc.com/grpchealth"
 	"connectrpc.com/grpcreflect"
 	envoy_service_discovery_v3 "github.com/envoyproxy/go-control-plane/envoy/service/discovery/v3"
-	"github.com/gorilla/mux"
 	"github.com/libp2p/go-reuseport"
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
@@ -38,6 +38,7 @@ import (
 	"github.com/pomerium/pomerium/config/envoyconfig/filemgr"
 	"github.com/pomerium/pomerium/internal/controlplane/xdsmgr"
 	"github.com/pomerium/pomerium/internal/events"
+	internal_httputil "github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
@@ -96,7 +97,7 @@ func WithExtProcCallback(cb extproc.Callback) Option {
 
 // A Service can be mounted on the control plane.
 type Service interface {
-	Mount(r *mux.Router)
+	Mount(mux *http.ServeMux)
 }
 
 // A Server is the control-plane gRPC and HTTP servers.
@@ -108,9 +109,9 @@ type Server struct {
 	GRPCServer          *grpc.Server
 	HTTPListener        net.Listener
 	MetricsListener     net.Listener
-	MetricsRouter       *mux.Router
+	MetricsRouter       *http.ServeMux
 	DebugListener       net.Listener
-	HealthCheckRouter   *mux.Router
+	HealthCheckRouter   *http.ServeMux
 	HealthCheckListener net.Listener
 	healthMetrics       *health.Metrics
 	ProbeProvider       atomic.Pointer[health.HTTPProvider]
@@ -128,7 +129,7 @@ type Server struct {
 
 	mcpExtProcHandler *mcp.UpstreamAuthHandler
 
-	httpRouter      atomic.Pointer[mux.Router]
+	httpHandler     atomic.Pointer[http.Handler]
 	authenticateSvc Service
 	proxySvc        Service
 	debug           *debugServer
@@ -178,7 +179,8 @@ func NewServer(
 		outboundGRPCConnection: pom_grpc.CachedOutboundGRPClientConn{Name: "controlplane"},
 	}
 	srv.currentConfig.Store(cfg)
-	srv.httpRouter.Store(mux.NewRouter())
+	var defaultHandler http.Handler = http.NewServeMux()
+	srv.httpHandler.Store(&defaultHandler)
 
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context {
 		return c.Str("server-name", cfg.Options.Services)
@@ -290,14 +292,14 @@ func NewServer(
 		return nil, err
 	}
 	srv.debug = newDebugServer(cfg, srv)
-	srv.MetricsRouter = mux.NewRouter()
-	srv.HealthCheckRouter = mux.NewRouter()
+	srv.MetricsRouter = http.NewServeMux()
+	srv.HealthCheckRouter = http.NewServeMux()
 
 	// metrics
 	srv.MetricsRouter.Handle(endpoints.PathMetrics, srv.metricsMgr)
 
 	// health
-	srv.HealthCheckRouter.Path(endpoints.PathStatus).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv.HealthCheckRouter.HandleFunc(endpoints.PathStatus, func(w http.ResponseWriter, r *http.Request) {
 		p := srv.ProbeProvider.Load()
 		if p != nil {
 			http.HandlerFunc(p.Status).ServeHTTP(w, r)
@@ -305,7 +307,7 @@ func NewServer(
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	srv.HealthCheckRouter.Path(endpoints.PathStartupz).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv.HealthCheckRouter.HandleFunc(endpoints.PathStartupz, func(w http.ResponseWriter, r *http.Request) {
 		p := srv.ProbeProvider.Load()
 		if p != nil {
 			http.HandlerFunc(p.StartupProbe).ServeHTTP(w, r)
@@ -313,7 +315,7 @@ func NewServer(
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	srv.HealthCheckRouter.Path(endpoints.PathHealthz).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv.HealthCheckRouter.HandleFunc(endpoints.PathHealthz, func(w http.ResponseWriter, r *http.Request) {
 		p := srv.ProbeProvider.Load()
 		if p != nil {
 			http.HandlerFunc(p.LivenessProbe).ServeHTTP(w, r)
@@ -321,7 +323,7 @@ func NewServer(
 		}
 		w.WriteHeader(http.StatusNotFound)
 	})
-	srv.HealthCheckRouter.Path(endpoints.PathReadyz).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv.HealthCheckRouter.HandleFunc(endpoints.PathReadyz, func(w http.ResponseWriter, r *http.Request) {
 		p := srv.ProbeProvider.Load()
 		if p != nil {
 			http.HandlerFunc(p.ReadyProbe).ServeHTTP(w, r)
@@ -388,7 +390,7 @@ func (srv *Server) Run(ctx context.Context) error {
 	}{
 		{"connect", srv.ConnectListener, srv.ConnectMux},
 		{"http", srv.HTTPListener, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			srv.httpRouter.Load().ServeHTTP(w, r)
+			(*srv.httpHandler.Load()).ServeHTTP(w, r)
 		})},
 		{"debug", srv.DebugListener, srv.debug},
 		{"metrics", srv.MetricsListener, srv.MetricsRouter},
@@ -495,31 +497,60 @@ func (srv *Server) update(ctx context.Context, cfg *config.Config) error {
 }
 
 func (srv *Server) updateRouter(ctx context.Context, cfg *config.Config) error {
-	httpRouter := mux.NewRouter()
-	srv.addHTTPMiddleware(ctx, httpRouter, cfg)
-	if err := srv.mountCommonEndpoints(httpRouter, cfg); err != nil {
+	root := http.NewServeMux()
+	if err := srv.mountCommonEndpoints(root, cfg); err != nil {
 		return err
 	}
+
+	var proxyHandler http.Handler
+	if srv.proxySvc != nil {
+		proxyMux := http.NewServeMux()
+		srv.proxySvc.Mount(proxyMux)
+		proxyHandler = proxyMux
+	}
+
+	var authHandler http.Handler
+	authenticateHosts := make(map[string]struct{})
 	if srv.authenticateSvc != nil {
-		seen := make(map[string]struct{})
 		// mount auth handler for both internal and external endpoints
 		for _, fn := range []func() (*url.URL, error){cfg.Options.GetAuthenticateURL, cfg.Options.GetInternalAuthenticateURL} {
 			authenticateURL, err := fn()
 			if err != nil {
 				return err
 			}
-			authenticateHost := urlutil.StripPort(authenticateURL.Host)
-			if _, ok := seen[authenticateHost]; ok {
-				continue
-			}
-			seen[authenticateHost] = struct{}{}
-			srv.authenticateSvc.Mount(httpRouter.Host(authenticateHost).Subrouter())
+			authenticateHost := strings.ToLower(urlutil.StripPort(authenticateURL.Host))
+			authenticateHosts[authenticateHost] = struct{}{}
+		}
+		authMux := http.NewServeMux()
+		srv.authenticateSvc.Mount(authMux)
+		if proxyHandler != nil {
+			authHandler = internal_httputil.WithNotFoundHandler(authMux, proxyHandler)
+		} else {
+			authHandler = authMux
 		}
 	}
-	if srv.proxySvc != nil {
-		srv.proxySvc.Mount(httpRouter)
+
+	var h http.Handler = root
+	fallback := proxyHandler
+	if authHandler != nil {
+		fallback = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := authenticateHosts[strings.ToLower(urlutil.StripPort(r.Host))]; ok {
+				authHandler.ServeHTTP(w, r)
+				return
+			}
+			if proxyHandler != nil {
+				proxyHandler.ServeHTTP(w, r)
+				return
+			}
+			http.NotFound(w, r)
+		})
 	}
-	srv.httpRouter.Store(httpRouter)
+	if fallback != nil {
+		h = internal_httputil.WithNotFoundHandler(root, fallback)
+	}
+
+	wrapped := srv.wrapHTTPMiddleware(ctx, h)
+	srv.httpHandler.Store(&wrapped)
 	return nil
 }
 

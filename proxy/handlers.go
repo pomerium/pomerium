@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/gorilla/mux"
 	"go.opentelemetry.io/otel"
 
 	"github.com/pomerium/pomerium/config"
@@ -21,75 +20,60 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
-// registerDashboardHandlers returns the proxy service's ServeMux
-func (p *Proxy) registerDashboardHandlers(r *mux.Router, opts *config.Options) *mux.Router {
-	h := httputil.DashboardSubrouter(r)
-	h.Use(middleware.SetHeaders(httputil.HeadersContentSecurityPolicy))
+// registerDashboardHandlers registers the proxy service's dashboard and API handlers on mux.
+func (p *Proxy) registerDashboardHandlers(mux *http.ServeMux, opts *config.Options) {
+	csp := middleware.SetHeaders(httputil.HeadersContentSecurityPolicy)
+	prefix := endpoints.PathPomeriumDashboard
+
+	// Redirect /.pomerium to /.pomerium/ while preserving query parameters.
+	mux.Handle("GET "+prefix, csp(httputil.RedirectWithQuery(prefix+"/", http.StatusMovedPermanently)))
 
 	if opts.IsRuntimeFlagSet(config.RuntimeFlagMCP) {
 		// model context protocol
-		h.PathPrefix("/" + endpoints.SubPathMCP).HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mcpHandler := csp(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			srv := p.mcp.Load()
 			if srv == nil {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
 			srv.HandlerFunc().ServeHTTP(w, r)
-		})
+		}))
+		mux.Handle(prefix+"/"+endpoints.SubPathMCP, mcpHandler)
+		mux.Handle(prefix+"/"+endpoints.SubPathMCP+"/", mcpHandler)
 	}
 
 	// special pomerium endpoints for users to view their session
-	h.Path("/").Handler(httputil.HandlerFunc(p.userInfo)).Methods(http.MethodGet)
-	h.Path("/" + endpoints.SubPathDeviceEnrolled).Handler(httputil.HandlerFunc(p.deviceEnrolled))
+	mux.Handle("GET "+prefix+"/{$}", csp(httputil.HandlerFunc(p.userInfo)))
+	mux.Handle(prefix+"/"+endpoints.SubPathDeviceEnrolled, csp(httputil.HandlerFunc(p.deviceEnrolled)))
 	if opts.IsRuntimeFlagSet(config.RuntimeFlagPomeriumJWTEndpoint) {
-		h.Path("/" + endpoints.SubPathJWT).Handler(httputil.HandlerFunc(p.jwtAssertion)).Methods(http.MethodGet)
+		mux.Handle("GET "+prefix+"/"+endpoints.SubPathJWT, csp(httputil.HandlerFunc(p.jwtAssertion)))
 	}
 	if opts.IsRuntimeFlagSet(config.RuntimeFlagRoutesPortal) {
-		h.Path("/" + endpoints.SubPathRoutes).Handler(httputil.HandlerFunc(p.routesPortalHTML)).Methods(http.MethodGet)
+		mux.Handle("GET "+prefix+"/"+endpoints.SubPathRoutes, csp(httputil.HandlerFunc(p.routesPortalHTML)))
 	}
-	h.Path("/"+endpoints.SubPathSignOut).Handler(httputil.HandlerFunc(p.SignOut)).Methods(http.MethodGet, http.MethodPost)
-	h.Path("/" + endpoints.SubPathUser).Handler(httputil.HandlerFunc(p.jsonUserInfo)).Methods(http.MethodGet)
-	h.Path("/" + endpoints.SubPathWebAuthn).Handler(p.webauthn)
-	h.Path("/" + endpoints.SubPathSessionBindingInfo).Handler(httputil.HandlerFunc(p.sessionBindingInfo)).Methods(http.MethodGet)
+	signOutHandler := csp(httputil.HandlerFunc(p.SignOut))
+	mux.Handle("GET "+prefix+"/"+endpoints.SubPathSignOut, signOutHandler)
+	mux.Handle("POST "+prefix+"/"+endpoints.SubPathSignOut, signOutHandler)
+	mux.Handle("GET "+prefix+"/"+endpoints.SubPathUser, csp(httputil.HandlerFunc(p.jsonUserInfo)))
+	mux.Handle(prefix+"/"+endpoints.SubPathWebAuthn, csp(p.webauthn))
+	mux.Handle("GET "+prefix+"/"+endpoints.SubPathSessionBindingInfo, csp(httputil.HandlerFunc(p.sessionBindingInfo)))
 
 	// called following authenticate auth flow to grab a new or existing session
 	// the route specific cookie is returned in a signed query params
-	c := r.PathPrefix(endpoints.PathPomeriumCallback).Subrouter()
-	c.Path("/").Handler(httputil.HandlerFunc(p.Callback)).Methods(http.MethodGet)
+	mux.Handle("GET "+endpoints.PathPomeriumCallback, httputil.RedirectWithQuery(endpoints.PathPomeriumCallback+"/", http.StatusMovedPermanently))
+	mux.Handle("GET "+endpoints.PathPomeriumCallback+"/{$}", httputil.HandlerFunc(p.Callback))
 
-	// Programmatic API handlers and middleware
-	// gorilla mux has a bug that prevents HTTP 405 errors from being returned properly so we do all this manually
-	// https://github.com/gorilla/mux/issues/739
-	r.PathPrefix(endpoints.PathPomeriumAPI).
-		Handler(httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-			switch r.URL.Path {
-			// login api handler generates a user-navigable login url to authenticate
-			case endpoints.PathPomeriumAPILogin:
-				if r.Method != http.MethodGet {
-					http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-					return nil
-				}
-				if !r.URL.Query().Has(urlutil.QueryRedirectURI) {
-					http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
-					return nil
-				}
-				return p.ProgrammaticLogin(w, r)
-			case endpoints.PathPomeriumAPIRoutes:
-				if r.Method != http.MethodGet {
-					http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
-					return nil
-				}
-				if !opts.IsRuntimeFlagSet(config.RuntimeFlagRoutesPortal) {
-					http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
-					return nil
-				}
-				return p.routesPortalJSON(w, r)
-			}
+	// Programmatic API handlers
+	mux.Handle("GET "+endpoints.PathPomeriumAPILogin, httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		if !r.URL.Query().Has(urlutil.QueryRedirectURI) {
 			http.Error(w, http.StatusText(http.StatusNotFound), http.StatusNotFound)
 			return nil
-		}))
-
-	return r
+		}
+		return p.ProgrammaticLogin(w, r)
+	}))
+	if opts.IsRuntimeFlagSet(config.RuntimeFlagRoutesPortal) {
+		mux.Handle("GET "+endpoints.PathPomeriumAPIRoutes, httputil.HandlerFunc(p.routesPortalJSON))
+	}
 }
 
 func (p *Proxy) userInfo(w http.ResponseWriter, r *http.Request) error {

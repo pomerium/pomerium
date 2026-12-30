@@ -15,7 +15,6 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/gorilla/mux"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -271,9 +270,9 @@ func TestVerify_DiscoveryFailure(t *testing.T) {
 func tlsIssuer(t *testing.T) (issuer string, client *http.Client, idp *mockidp.IDP) {
 	t.Helper()
 	idp = mockidp.New(mockidp.Config{})
-	r := mux.NewRouter()
-	idp.Register(r)
-	srv := httptest.NewTLSServer(r)
+	mux := http.NewServeMux()
+	idp.Register(mux)
+	srv := httptest.NewTLSServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL, srv.Client(), idp
 }

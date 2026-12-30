@@ -6,11 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
-	csrf "filippo.io/csrf/gorilla"
-	"github.com/gorilla/mux"
 	"github.com/rs/cors"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel/attribute"
@@ -29,52 +28,53 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
+var userCodePattern = regexp.MustCompile(`^[a-zA-Z0-9-_]+$`)
+
 // Handler returns the authenticate service's handler chain.
 func (a *Authenticate) Handler() http.Handler {
-	r := httputil.NewRouter()
-	a.Mount(r)
-	return r
+	mux := http.NewServeMux()
+	a.Mount(mux)
+	return mux
 }
 
-// Mount mounts the authenticate routes to the given router.
-func (a *Authenticate) Mount(r *mux.Router) {
-	r.StrictSlash(true)
-	r.Use(middleware.SetHeaders(httputil.HeadersContentSecurityPolicy))
+// Mount registers the authenticate routes on mux.
+func (a *Authenticate) Mount(mux *http.ServeMux) {
+	cop := http.NewCrossOriginProtection()
+	cop.AddInsecureBypassPattern(endpoints.PathPomeriumVerifyAccessToken)
+	cop.AddInsecureBypassPattern(endpoints.PathPomeriumVerifyIdentityToken)
+	cop.AddInsecureBypassPattern(endpoints.PathAuthenticateCallback) // protected by separate CSRF token
 
-	a.mountOIDCBridgeHandlers(r)
-
-	// disable csrf checking for these endpoints
-	r.Use(func(h http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == endpoints.PathPomeriumVerifyAccessToken ||
-				r.URL.Path == endpoints.PathPomeriumVerifyIdentityToken ||
-				r.URL.Path == endpoints.PathAuthenticateCallback { // protected by separate CSRF token
-				r = csrf.UnsafeSkipCheck(r)
+	csrfMiddleware := func(h http.Handler) http.Handler {
+		return httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+			if err := cop.Check(r); err != nil {
+				return httputil.NewError(http.StatusBadRequest, err)
 			}
 			h.ServeHTTP(w, r)
+			return nil
 		})
-	})
-	r.Use(func(h http.Handler) http.Handler {
-		csrfOptions := []csrf.Option{
-			csrf.ErrorHandler(httputil.HandlerFunc(httputil.CSRFFailureHandler)),
-		}
-		return csrf.Protect(nil, csrfOptions...)(h)
-	})
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.tracerProvider)))
+	}
+	csp := middleware.SetHeaders(httputil.HeadersContentSecurityPolicy)
+	tracing := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.tracerProvider))
+	wrap := func(h http.Handler) http.Handler {
+		return httputil.Chain(h, csp, csrfMiddleware, tracing)
+	}
+
+	a.mountOIDCBridgeHandlers(mux, wrap)
 
 	// redirect / to /.pomerium/
-	r.Path("/").Handler(http.RedirectHandler(endpoints.PathPomeriumDashboard+"/", http.StatusFound))
+	mux.Handle("/{$}", wrap(http.RedirectHandler(endpoints.PathPomeriumDashboard+"/", http.StatusFound)))
 
-	r.Path(endpoints.PathRobotsTxt).HandlerFunc(a.RobotsTxt).Methods(http.MethodGet)
+	mux.Handle("GET "+endpoints.PathRobotsTxt, wrap(http.HandlerFunc(a.RobotsTxt)))
 
 	// Identity Provider (IdP) endpoints
-	r.Path(endpoints.PathAuthenticateCallback).Handler(httputil.HandlerFunc(a.OAuthCallback)).Methods(http.MethodGet, http.MethodPost)
+	oauthCallbackHandler := wrap(httputil.HandlerFunc(a.OAuthCallback))
+	mux.Handle("GET "+endpoints.PathAuthenticateCallback, oauthCallbackHandler)
+	mux.Handle("POST "+endpoints.PathAuthenticateCallback, oauthCallbackHandler)
 
-	a.mountDashboard(r)
+	a.mountDashboard(mux, wrap)
 }
 
-func (a *Authenticate) mountDashboard(r *mux.Router) {
-	sr := httputil.DashboardSubrouter(r)
+func (a *Authenticate) mountDashboard(mux *http.ServeMux, wrap func(http.Handler) http.Handler) {
 	c := cors.New(cors.Options{
 		AllowOriginRequestFunc: func(r *http.Request, _ string) bool {
 			state := a.state.Load()
@@ -87,42 +87,62 @@ func (a *Authenticate) mountDashboard(r *mux.Router) {
 		AllowCredentials: true,
 		AllowedHeaders:   []string{"*"},
 	})
-	sr.Use(c.Handler)
+	dash := func(h http.Handler) http.Handler {
+		return wrap(c.Handler(h))
+	}
+	dashSession := func(h http.Handler) http.Handler {
+		return wrap(c.Handler(a.VerifySession(h)))
+	}
+
+	prefix := endpoints.PathPomeriumDashboard
+	// Redirect /.pomerium to /.pomerium/ while preserving query parameters.
+	mux.Handle(prefix, dash(httputil.RedirectWithQuery(prefix+"/", http.StatusMovedPermanently)))
 
 	// routes that don't need a session:
-	sr.Path("/" + endpoints.SubPathSignOut).Handler(httputil.HandlerFunc(a.SignOut))
-	sr.Path("/" + endpoints.SubPathSignedOut).Handler(httputil.HandlerFunc(a.signedOut)).Methods(http.MethodGet)
-	sr.Path("/" + endpoints.SubPathVerifyAccessToken).Handler(httputil.HandlerFunc(a.verifyAccessToken)).Methods(http.MethodPost)
-	sr.Path("/" + endpoints.SubPathVerifyIdentityToken).Handler(httputil.HandlerFunc(a.verifyIdentityToken)).Methods(http.MethodPost)
+	mux.Handle(prefix+"/"+endpoints.SubPathSignOut, dash(httputil.HandlerFunc(a.SignOut)))
+	mux.Handle("GET "+prefix+"/"+endpoints.SubPathSignedOut, dash(httputil.HandlerFunc(a.signedOut)))
+	mux.Handle("POST "+prefix+"/"+endpoints.SubPathVerifyAccessToken, dash(httputil.HandlerFunc(a.verifyAccessToken)))
+	mux.Handle("POST "+prefix+"/"+endpoints.SubPathVerifyIdentityToken, dash(httputil.HandlerFunc(a.verifyIdentityToken)))
 
 	// routes that need a session:
-	sr = sr.NewRoute().Subrouter()
-	sr.Use(a.VerifySession)
-	sr.Path("/").Handler(a.requireValidSignatureOnRedirect(a.userInfo))
+	mux.Handle(prefix+"/{$}", dashSession(a.requireValidSignatureOnRedirect(a.userInfo)))
 
-	sr.Path("/session_binding_info").Handler(httputil.HandlerFunc(a.sessionBindingInfo)).Methods(http.MethodGet)
-	sr.Path("/session_binding/revoke").Handler(httputil.HandlerFunc(a.revokeSessionBinding)).Methods(http.MethodPost)
-	sr.Path("/identity_binding/revoke").Handler(httputil.HandlerFunc(a.revokeIdentityBinding)).Methods(http.MethodPost)
+	mux.Handle("GET "+prefix+"/session_binding_info", dashSession(httputil.HandlerFunc(a.sessionBindingInfo)))
+	mux.Handle("POST "+prefix+"/session_binding/revoke", dashSession(httputil.HandlerFunc(a.revokeSessionBinding)))
+	mux.Handle("POST "+prefix+"/identity_binding/revoke", dashSession(httputil.HandlerFunc(a.revokeIdentityBinding)))
 
-	sr.Path("/sign_in").
-		Queries("user_code", "{user_code:[a-zA-Z0-9-_]+}").
-		Handler(
-			a.requireValidSignatureOnRedirect(
-				httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
-					sessionState, err := a.getSessionHandleFromRequest(r)
-					if err != nil {
-						return err
-					}
-					return a.state.Load().flow.AuthenticatePendingSession(w, r, sessionState)
-				}),
-			),
-		).
-		Methods(http.MethodGet, http.MethodPost)
-	sr.Path("/"+endpoints.SubPathSignIn).Handler(httputil.HandlerFunc(a.SignIn)).Methods(http.MethodGet, http.MethodOptions)
-	sr.Path("/" + endpoints.SubPathDeviceEnrolled).Handler(httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+	pendingSessionHandler := dashSession(a.requireValidSignatureOnRedirect(
+		httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+			sessionState, err := a.getSessionHandleFromRequest(r)
+			if err != nil {
+				return err
+			}
+			return a.state.Load().flow.AuthenticatePendingSession(w, r, sessionState)
+		}),
+	))
+	signInHandler := dashSession(httputil.HandlerFunc(a.SignIn))
+	mux.HandleFunc(prefix+"/"+endpoints.SubPathSignIn, func(w http.ResponseWriter, r *http.Request) {
+		hasUserCode := userCodePattern.MatchString(r.URL.Query().Get("user_code"))
+		if hasUserCode &&
+			(r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodPost) {
+			pendingSessionHandler.ServeHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
+			signInHandler.ServeHTTP(w, r)
+			return
+		}
+		if hasUserCode {
+			w.Header().Set("Allow", "GET, HEAD, POST, OPTIONS")
+		} else {
+			w.Header().Set("Allow", "GET, HEAD, OPTIONS")
+		}
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+	})
+	mux.Handle(prefix+"/"+endpoints.SubPathDeviceEnrolled, dashSession(httputil.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		handlers.DeviceEnrolled(a.getUserInfoData(r)).ServeHTTP(w, r)
 		return nil
-	}))
+	})))
 }
 
 // VerifySession is the middleware used to enforce a valid authentication

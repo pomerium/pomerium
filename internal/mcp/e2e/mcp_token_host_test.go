@@ -31,7 +31,7 @@ func TestMCPAccessTokenHostBinding(t *testing.T) {
 	env.Add(scenarios.NewIDP([]*scenarios.User{{Email: "user@example.com"}}))
 
 	serverUpstream := upstreams.HTTP(nil, upstreams.WithDisplayName("MCP Server"))
-	serverUpstream.Router().PathPrefix("/").HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	serverUpstream.Handle("/", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "upstream")
 	})
 	mcpServer := func(p *config.Policy) {
