@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
 func TestVersionedConfigIsApplicable(t *testing.T) {
@@ -96,4 +98,15 @@ func TestParseSemVer(t *testing.T) {
 	v3 := parseSemVer("v0.2.0")
 	assert.NotEqual(t, v2, v3)
 	assert.True(t, v2.LessThan(v3))
+}
+
+// TestConfigProtoDescriptor verifies that config.proto registers in the global
+// protobuf registry without pulling in the weak OpenAPI annotations dependency.
+func TestConfigProtoDescriptor(t *testing.T) {
+	fd, err := protoregistry.GlobalFiles.FindFileByPath("config.proto")
+	require.NoError(t, err)
+	assert.Equal(t, File_config_proto, fd)
+
+	_, err = protoregistry.GlobalFiles.FindFileByPath("openapiv3/annotations.proto")
+	assert.ErrorIs(t, err, protoregistry.NotFound)
 }

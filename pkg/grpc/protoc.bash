@@ -45,6 +45,12 @@ for _d in "${_dirs[@]}"; do
 		"./$_d/"*.proto
 done
 
+# config.proto imports openapiv3/annotations.proto weakly for build-time OpenAPI generation.
+# Drop the blank runtime import from config.pb.go so gnostic is not linked into production binaries.
+_tmp="$(mktemp)"
+grep -Fv '_ "github.com/google/gnostic/openapiv3"' ./config/config.pb.go >"$_tmp"
+cat "$_tmp" >./config/config.pb.go && rm -f "$_tmp"
+
 _validate_dirs=(
 	config
 	registry
