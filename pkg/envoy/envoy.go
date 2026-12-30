@@ -26,7 +26,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/natefinch/atomic"
 	"github.com/rs/zerolog"
-	"github.com/shirou/gopsutil/v3/process"
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/pomerium/pomerium/config"
@@ -359,9 +358,10 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	}
 	// call Wait to avoid zombie processes
 	exited := make(chan struct{})
+	var waitErr error
 	go func() {
 		defer close(exited)
-		_ = cmd.Wait()
+		waitErr = cmd.Wait()
 	}()
 	go func() {
 		srv.readiness(ctx, exited)
@@ -372,18 +372,29 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	var monitorProcessCtx context.Context
 	monitorProcessCtx, srv.monitorProcessCancel = context.WithCancel(context.WithoutCancel(ctx))
 
+	pid := cmd.Process.Pid
 	go func() {
-		pid := cmd.Process.Pid
-		err := srv.monitorProcess(monitorProcessCtx, int32(pid))
-		if err != nil && ctx.Err() == nil && !srv.closing.Load() {
-			// If the envoy subprocess exits and ctx is not done (or waiting for envoy
-			// to gracefully stop), issue a fatal error. If ctx is done, the server is
-			// already exiting, and envoy is expected to be stopped along with it.
-			log.Ctx(ctx).
-				Fatal().
-				Int("pid", pid).
-				Err(err).
-				Send()
+		log.Ctx(ctx).Debug().
+			Int("pid", pid).
+			Msg("envoy: start monitoring subprocess")
+
+		select {
+		case <-monitorProcessCtx.Done():
+		case <-exited:
+			if monitorProcessCtx.Err() == nil && ctx.Err() == nil && !srv.closing.Load() {
+				// If the envoy subprocess exits and ctx is not done (or waiting for envoy
+				// to gracefully stop), issue a fatal error. If ctx is done, the server is
+				// already exiting, and envoy is expected to be stopped along with it.
+				err := errors.New("envoy: subprocess exited")
+				if waitErr != nil {
+					err = fmt.Errorf("envoy: subprocess exited: %w", waitErr)
+				}
+				log.Ctx(ctx).
+					Fatal().
+					Int("pid", pid).
+					Err(err).
+					Send()
+			}
 		}
 		log.Ctx(ctx).
 			Debug().
@@ -541,31 +552,6 @@ func (srv *Server) readiness(ctx context.Context, exited chan struct{}) {
 			} else {
 				health.ReportRunning(health.EnvoyServer)
 			}
-		}
-	}
-}
-
-func (srv *Server) monitorProcess(ctx context.Context, pid int32) error {
-	log.Ctx(ctx).Debug().
-		Int32("pid", pid).
-		Msg("envoy: start monitoring subprocess")
-
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-
-	for {
-		exists, err := process.PidExistsWithContext(ctx, pid)
-		if err != nil {
-			return fmt.Errorf("envoy: error retrieving subprocess information: %w", err)
-		} else if !exists {
-			return errors.New("envoy: subprocess exited")
-		}
-
-		// wait for the next tick
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
 		}
 	}
 }
