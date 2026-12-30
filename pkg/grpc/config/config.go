@@ -65,10 +65,34 @@ func (c *VersionedConfig_Condition) IsApplicable(versions map[string]string) boo
 }
 
 func normalizeSemVer(version string) string {
-	if !strings.HasPrefix(version, "v") {
-		version = "v" + version
+	v := strings.TrimPrefix(version, "v")
+	core, suffix := v, ""
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		core, suffix = v[:i], v[i:]
 	}
-	return semver.Canonical(version)
+	parts := strings.Split(core, ".")
+	if len(parts) > 3 {
+		return ""
+	}
+	for i, p := range parts {
+		if p == "" {
+			return ""
+		}
+		for j := range len(p) {
+			if p[j] < '0' || p[j] > '9' {
+				return ""
+			}
+		}
+		p = strings.TrimLeft(p, "0")
+		if p == "" {
+			p = "0"
+		}
+		parts[i] = p
+	}
+	for len(parts) < 3 {
+		parts = append(parts, "0")
+	}
+	return semver.Canonical("v" + strings.Join(parts, ".") + suffix)
 }
 
 // stripPrerelease strips prerelease and build metadata so dev builds match their base release.

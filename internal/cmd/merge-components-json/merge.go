@@ -40,11 +40,8 @@ func maxVersion(versions ...string) string {
 			continue
 		}
 
-		parsed := v
-		if !strings.HasPrefix(parsed, "v") {
-			parsed = "v" + parsed
-		}
-		if !semver.IsValid(parsed) {
+		parsed := normalizeSemVer(v)
+		if parsed == "" {
 			// If we can't parse it, treat it as a valid version string
 			// and use string comparison as fallback
 			if highestRaw == "" || v > highestRaw {
@@ -61,4 +58,35 @@ func maxVersion(versions ...string) string {
 	}
 
 	return highestRaw
+}
+
+func normalizeSemVer(version string) string {
+	v := strings.TrimPrefix(version, "v")
+	core, suffix := v, ""
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		core, suffix = v[:i], v[i:]
+	}
+	parts := strings.Split(core, ".")
+	if len(parts) > 3 {
+		return ""
+	}
+	for i, p := range parts {
+		if p == "" {
+			return ""
+		}
+		for j := range len(p) {
+			if p[j] < '0' || p[j] > '9' {
+				return ""
+			}
+		}
+		p = strings.TrimLeft(p, "0")
+		if p == "" {
+			p = "0"
+		}
+		parts[i] = p
+	}
+	for len(parts) < 3 {
+		parts = append(parts, "0")
+	}
+	return semver.Canonical("v" + strings.Join(parts, ".") + suffix)
 }

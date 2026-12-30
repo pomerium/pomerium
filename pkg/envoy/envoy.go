@@ -319,7 +319,7 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	// However when a CPU quota is set on the process (for example with a CPU limit in kubernetes)
 	// this can result in an excess number of workers given how much CPU is allocated to the process.
 	//
-	// Go 1.25+ sets GOMAXPROCS based on the container CPU quota natively, so we can rely on that
+	// Since we rely on automaxprocs to set the GOMAXPROCS based on the CPU quota, we can rely on that
 	// same behavior for envoy.
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagSetEnvoyConcurrencyToGoMaxProcs) {
 		args = append(args, "--concurrency", strconv.Itoa(runtime.GOMAXPROCS(0)))
@@ -418,25 +418,21 @@ func (srv *Server) writeConfig(ctx context.Context, cfg *config.Config, dynCfg *
 	cfgPath := filepath.Join(srv.wd, configFileName)
 	log.Ctx(ctx).Debug().Str("service", "envoy").Str("location", cfgPath).Msg("wrote config file to location")
 
-	return writeFileAtomic(srv.wd, configFileName, confBytes)
-}
-
-func writeFileAtomic(dir, name string, data []byte) error {
-	f, err := os.CreateTemp(dir, name)
+	f, err := os.CreateTemp(srv.wd, configFileName)
 	if err != nil {
 		return err
 	}
 	tempName := f.Name()
 	defer os.Remove(tempName)
 
-	if _, err := f.Write(data); err != nil {
+	if _, err := f.Write(confBytes); err != nil {
 		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tempName, filepath.Join(dir, name))
+	return os.Rename(tempName, cfgPath)
 }
 
 func (srv *Server) buildBootstrapConfig(ctx context.Context, cfg *config.Config, dynCfg *envoyconfig.DynamicExtensionsConfig) ([]byte, error) {

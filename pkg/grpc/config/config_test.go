@@ -97,4 +97,30 @@ func TestStripPrerelease(t *testing.T) {
 	v3 := stripPrerelease("v0.2.0")
 	assert.NotEqual(t, v2, v3)
 	assert.Negative(t, semver.Compare(v2, v3))
+
+	assert.Equal(t, "v0.54.0", stripPrerelease("v0.54-rc.1"))
+	assert.Equal(t, "v1.0.0", stripPrerelease("v1-alpha"))
+}
+
+func TestNormalizeSemVer(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{"v0.54-rc.1", "v0.54.0-rc.1"},
+		{"v1-alpha", "v1.0.0-alpha"},
+		{"v0.54+meta", "v0.54.0"},
+		{"0.54", "v0.54.0"},
+		{"v01.02.03", "v1.2.3"},
+		{"0.00.0", "v0.0.0"},
+		{"v1.2.3-01a", "v1.2.3-01a"},
+		{"v1.2.3.4", ""},
+		{"v1..2", ""},
+		{"v1.2.3-01", ""},
+		{"", ""},
+		{"v", ""},
+	}
+	for _, tc := range tests {
+		assert.Equal(t, tc.want, normalizeSemVer(tc.in), "input=%q", tc.in)
+	}
 }
