@@ -15,7 +15,6 @@ import (
 	"time"
 
 	ocprom "contrib.go.opencensus.io/exporter/prometheus"
-	"github.com/hashicorp/go-multierror"
 	prom "github.com/prometheus/client_golang/prometheus"
 	"go.opencensus.io/stats/view"
 
@@ -132,23 +131,23 @@ func writeMetricsMux(ctx context.Context, w io.Writer, producers []promProducerF
 		}(p)
 	}
 
-	var errs *multierror.Error
+	var errs []error
 loop_producers:
 	for i := range producers {
 		select {
 		case <-ctx.Done():
 			err := fmt.Errorf("processed %d metric producers out of %d: %w", i, len(producers), ctx.Err())
-			errs = multierror.Append(errs, err, writePrometheusComment(bw, err.Error()))
+			errs = append(errs, err, writePrometheusComment(bw, err.Error()))
 			break loop_producers
 		case res := <-results:
 			if err := writeMetricsResult(bw, res); err != nil {
-				errs = multierror.Append(errs, fmt.Errorf("%s: %w", res.name, err))
+				errs = append(errs, fmt.Errorf("%s: %w", res.name, err))
 			}
 		}
 	}
-	errs = multierror.Append(errs, bw.Flush())
+	errs = append(errs, bw.Flush())
 
-	return errs.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func writeMetricsResult(w io.Writer, res promProducerResult) error {

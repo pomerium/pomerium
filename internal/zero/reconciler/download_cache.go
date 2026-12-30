@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -133,14 +132,11 @@ func (r *BundleCacheEntry) FromAny(a *anypb.Any) error {
 
 // Validate validates a BundleCacheEntry
 func (r *BundleCacheEntry) Validate() error {
-	var errs *multierror.Error
+	var recordTypesErr error
 	if len(r.RecordTypes) == 0 {
-		errs = multierror.Append(errs, errors.New("record_types is required"))
+		recordTypesErr = errors.New("record_types is required")
 	}
-	if err := r.DownloadConditional.Validate(); err != nil {
-		errs = multierror.Append(errs, err)
-	}
-	return errs.ErrorOrNil()
+	return errors.Join(recordTypesErr, r.DownloadConditional.Validate())
 }
 
 // GetDownloadConditional returns conditional download information

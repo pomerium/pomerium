@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,7 +23,6 @@ import (
 	envoy_extensions_access_loggers_grpc_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/access_loggers/grpc/v3"
 	metadatav3 "github.com/envoyproxy/go-control-plane/envoy/type/metadata/v3"
 	envoy_tracing_v3 "github.com/envoyproxy/go-control-plane/envoy/type/tracing/v3"
-	"github.com/martinlindhe/base36"
 	"golang.org/x/net/nettest"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -63,7 +64,7 @@ func (e Endpoint) TransportSocketName() string {
 		return ""
 	}
 	h := cryptutil.HashProto(e.transportSocket)
-	return "ts-" + base36.EncodeBytes(h)
+	return "ts-" + strings.ToUpper(new(big.Int).SetBytes(h).Text(36))
 }
 
 // newDefaultEnvoyClusterConfig creates envoy cluster with certain default values

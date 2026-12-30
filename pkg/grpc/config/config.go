@@ -2,7 +2,9 @@
 package config
 
 import (
-	"github.com/Masterminds/semver/v3"
+	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 // IsSet returns true if one of the route redirect options has been chosen.
@@ -46,30 +48,31 @@ func (x *VersionedConfig) IsApplicable(versions map[string]string) bool {
 
 func (c *VersionedConfig_Condition) IsApplicable(versions map[string]string) bool {
 	v, exists := versions[c.GetFeature()]
-	version := parseSemVer(v)
+	version := stripPrerelease(v)
 	if c.AtLeast != nil {
-		if !exists {
-			return false
-		}
-		required, _ := semver.NewVersion(*c.AtLeast)
-		if !version.GreaterThanEqual(required) {
+		required := normalizeSemVer(*c.AtLeast)
+		if version == "" || required == "" || semver.Compare(version, required) < 0 {
 			return false
 		}
 	}
 	if c.LessThan != nil && exists {
-		required, _ := semver.NewVersion(*c.LessThan)
-		if !version.LessThan(required) {
+		required := normalizeSemVer(*c.LessThan)
+		if version == "" || required == "" || semver.Compare(version, required) >= 0 {
 			return false
 		}
 	}
 	return true
 }
 
-func parseSemVer(version string) *semver.Version {
-	v, _ := semver.NewVersion(version)
-	if v == nil {
-		return nil
+func normalizeSemVer(version string) string {
+	if !strings.HasPrefix(version, "v") {
+		version = "v" + version
 	}
-	v2, _ := v.SetPrerelease("")
-	return &v2
+	return semver.Canonical(version)
+}
+
+// stripPrerelease strips prerelease and build metadata so dev builds match their base release.
+func stripPrerelease(version string) string {
+	v := normalizeSemVer(version)
+	return strings.TrimSuffix(v, semver.Prerelease(v))
 }

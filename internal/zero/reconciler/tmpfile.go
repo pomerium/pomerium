@@ -1,11 +1,10 @@
 package reconciler
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
-
-	"github.com/hashicorp/go-multierror"
 )
 
 // ReadWriteSeekCloser is a file that can be read, written, seeked, and closed.
@@ -29,12 +28,5 @@ type tmpFile struct {
 }
 
 func (f *tmpFile) Close() error {
-	var errs *multierror.Error
-	if err := f.File.Close(); err != nil {
-		errs = multierror.Append(errs, err)
-	}
-	if err := os.Remove(f.File.Name()); err != nil {
-		errs = multierror.Append(errs, err)
-	}
-	return errs.ErrorOrNil()
+	return errors.Join(f.File.Close(), os.Remove(f.File.Name()))
 }

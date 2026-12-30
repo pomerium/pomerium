@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"golang.org/x/mod/semver"
 )
 
 func TestVersionedConfigIsApplicable(t *testing.T) {
@@ -88,12 +89,12 @@ func TestVersionedConfigIsApplicable(t *testing.T) {
 	}).IsApplicable(versions))
 }
 
-func TestParseSemVer(t *testing.T) {
-	v1 := parseSemVer("v0.1.0-beta-rc2")
-	v2 := parseSemVer("v0.1.0")
+func TestStripPrerelease(t *testing.T) {
+	v1 := stripPrerelease("v0.1.0-beta-rc2")
+	v2 := stripPrerelease("v0.1.0")
 	assert.Equal(t, v1, v2)
 
-	v3 := parseSemVer("v0.2.0")
+	v3 := stripPrerelease("v0.2.0")
 	assert.NotEqual(t, v2, v3)
-	assert.True(t, v2.LessThan(v3))
+	assert.Negative(t, semver.Compare(v2, v3))
 }

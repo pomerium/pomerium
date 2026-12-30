@@ -2,7 +2,6 @@
 package envoy
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,12 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	stdatomic "sync/atomic"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
-	"github.com/natefinch/atomic"
 	"github.com/rs/zerolog"
 	"github.com/shirou/gopsutil/v3/process"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -51,7 +49,7 @@ type Server struct {
 	wd        string
 	cmd       *exec.Cmd
 	cmdExited chan struct{}
-	closing   stdatomic.Bool
+	closing   atomic.Bool
 
 	builder            *envoyconfig.Builder
 	resourceMonitor    ResourceMonitor
@@ -64,7 +62,7 @@ type Server struct {
 	shutdownC                         chan error
 	dynamicExtensionHealthProbeCancel context.CancelFunc
 
-	recordingServer     stdatomic.Pointer[recording.Server]
+	recordingServer     atomic.Pointer[recording.Server]
 	recordingServerDone chan struct{}
 }
 type ServerOptions struct {
@@ -134,7 +132,7 @@ func NewServer(
 		envoyPath:            envoyPath,
 		shutdownC:            shutdown,
 		monitorProcessCancel: func() {},
-		recordingServer:      stdatomic.Pointer[recording.Server]{},
+		recordingServer:      atomic.Pointer[recording.Server]{},
 		recordingServerDone:  make(chan struct{}, 1),
 	}
 	go srv.runProcessCollector(ctx)
@@ -321,7 +319,7 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	// However when a CPU quota is set on the process (for example with a CPU limit in kubernetes)
 	// this can result in an excess number of workers given how much CPU is allocated to the process.
 	//
-	// Since we rely on automaxprocs to set the GOMAXPROCS based on the CPU quota, we can rely on that
+	// Go 1.25+ sets GOMAXPROCS based on the container CPU quota natively, so we can rely on that
 	// same behavior for envoy.
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagSetEnvoyConcurrencyToGoMaxProcs) {
 		args = append(args, "--concurrency", strconv.Itoa(runtime.GOMAXPROCS(0)))
@@ -420,7 +418,25 @@ func (srv *Server) writeConfig(ctx context.Context, cfg *config.Config, dynCfg *
 	cfgPath := filepath.Join(srv.wd, configFileName)
 	log.Ctx(ctx).Debug().Str("service", "envoy").Str("location", cfgPath).Msg("wrote config file to location")
 
-	return atomic.WriteFile(cfgPath, bytes.NewReader(confBytes))
+	return writeFileAtomic(srv.wd, configFileName, confBytes)
+}
+
+func writeFileAtomic(dir, name string, data []byte) error {
+	f, err := os.CreateTemp(dir, name)
+	if err != nil {
+		return err
+	}
+	tempName := f.Name()
+	defer os.Remove(tempName)
+
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tempName, filepath.Join(dir, name))
 }
 
 func (srv *Server) buildBootstrapConfig(ctx context.Context, cfg *config.Config, dynCfg *envoyconfig.DynamicExtensionsConfig) ([]byte, error) {

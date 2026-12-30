@@ -23,7 +23,6 @@ import (
 	envoy_config_overload_v3 "github.com/envoyproxy/go-control-plane/envoy/config/overload/v3"
 	envoy_extensions_resource_monitors_injected_resource_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/resource_monitors/injected_resource/v3"
 	typev3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
-	atomicfs "github.com/natefinch/atomic"
 	"golang.org/x/sys/unix"
 	"google.golang.org/protobuf/types/known/anypb"
 
@@ -386,10 +385,9 @@ func (s *sharedResourceMonitor) updateActionStates(ctx context.Context, pct floa
 }
 
 func (s *sharedResourceMonitor) writeMetricFile(group, name, data string, mode fs.FileMode) error {
-	// Logic here is similar to atomic.WriteFile, but because envoy watches the
-	// parent directory for changes to any file, we write the temp file one level
-	// up before moving it into the watched location, to avoid triggering inotify
-	// events for the temp file.
+	// Write to a temporary file one level up before renaming it into the watched
+	// directory, so envoy's directory watch does not see inotify events for the
+	// temp file.
 	f, err := os.CreateTemp(s.tempDir, name)
 	if err != nil {
 		return err
@@ -409,10 +407,7 @@ func (s *sharedResourceMonitor) writeMetricFile(group, name, data string, mode f
 	if err := os.Chmod(tempFilename, mode); err != nil {
 		return err
 	}
-	if err := atomicfs.ReplaceFile(tempFilename, filepath.Join(s.tempDir, group, name)); err != nil {
-		return err
-	}
-	return nil
+	return os.Rename(tempFilename, filepath.Join(s.tempDir, group, name))
 }
 
 type cgroupV2Driver struct {

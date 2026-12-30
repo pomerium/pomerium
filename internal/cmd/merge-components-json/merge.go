@@ -1,7 +1,9 @@
 package main
 
 import (
-	"github.com/Masterminds/semver/v3"
+	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 // MergeComponents merges three versions of a components map by picking the highest
@@ -30,33 +32,33 @@ func MergeComponents(ancestor, ours, theirs map[string]string) map[string]string
 // maxVersion returns the highest semver version from the given versions.
 // Empty strings are ignored. If all versions are empty, returns empty string.
 func maxVersion(versions ...string) string {
-	var highest *semver.Version
-	var highestStr string
+	var highestSemver string
+	var highestRaw string
 
 	for _, v := range versions {
 		if v == "" {
 			continue
 		}
 
-		parsed, err := semver.NewVersion(v)
-		if err != nil {
+		parsed := v
+		if !strings.HasPrefix(parsed, "v") {
+			parsed = "v" + parsed
+		}
+		if !semver.IsValid(parsed) {
 			// If we can't parse it, treat it as a valid version string
 			// and use string comparison as fallback
-			if highestStr == "" || v > highestStr {
-				highestStr = v
-				highest = nil
+			if highestRaw == "" || v > highestRaw {
+				highestRaw = v
+				highestSemver = ""
 			}
 			continue
 		}
 
-		if highest == nil {
-			highest = parsed
-			highestStr = v
-		} else if parsed.GreaterThan(highest) {
-			highest = parsed
-			highestStr = v
+		if highestSemver == "" || semver.Compare(parsed, highestSemver) > 0 {
+			highestSemver = parsed
+			highestRaw = v
 		}
 	}
 
-	return highestStr
+	return highestRaw
 }

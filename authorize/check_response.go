@@ -17,7 +17,6 @@ import (
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	envoy_type_v3 "github.com/envoyproxy/go-control-plane/envoy/type/v3"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
-	"github.com/tniswong/go.rfcx/rfc7231"
 	"google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -447,12 +446,7 @@ func ShouldRedirect(cfg *config.Config, in *envoy_service_auth_v3.CheckRequest, 
 		return true
 	}
 
-	accept, err := rfc7231.ParseAccept(requestHeaders["accept"])
-	if err != nil {
-		return true
-	}
-
-	mediaType, ok := accept.MostAcceptable([]string{
+	mediaType := mostAcceptableMediaType(requestHeaders["accept"], []string{
 		"text/html",
 		"application/json",
 		"text/plain",
@@ -460,7 +454,7 @@ func ShouldRedirect(cfg *config.Config, in *envoy_service_auth_v3.CheckRequest, 
 		"application/grpc-web+proto",
 		"application/grpc+proto",
 	})
-	if !ok {
+	if mediaType == "" {
 		return true
 	}
 
@@ -488,12 +482,7 @@ func isJSONWebRequest(in *envoy_service_auth_v3.CheckRequest) bool {
 		return false
 	}
 
-	accept, err := rfc7231.ParseAccept(v)
-	if err != nil {
-		return false
-	}
-
-	mediaType, _ := accept.MostAcceptable([]string{
+	mediaType := mostAcceptableMediaType(v, []string{
 		"text/html",
 		"application/json",
 	})

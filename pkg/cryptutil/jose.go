@@ -8,11 +8,11 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/hashicorp/go-multierror"
 )
 
 // SigningKeyAlgorithms are the algorithms Pomerium signs JWT assertions with:
@@ -107,35 +107,28 @@ func loadKeys(data []byte, unmarshal func([]byte) (any, error)) ([]*jose.JSONWeb
 }
 
 func loadPrivateKey(b []byte) (any, error) {
-	var wrappedErr error
-	var err error
-	var key any
-
-	if key, err = x509.ParseECPrivateKey(b); err == nil {
-		return key, nil
+	ecKey, ecErr := x509.ParseECPrivateKey(b)
+	if ecErr == nil {
+		return ecKey, nil
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	if key, err = x509.ParsePKCS1PrivateKey(b); err == nil {
-		return key, nil
+	pkcs1Key, pkcs1Err := x509.ParsePKCS1PrivateKey(b)
+	if pkcs1Err == nil {
+		return pkcs1Key, nil
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	if key, err = x509.ParsePKCS8PrivateKey(b); err == nil {
-		return key, nil
+	pkcs8Key, pkcs8Err := x509.ParsePKCS8PrivateKey(b)
+	if pkcs8Err == nil {
+		return pkcs8Key, nil
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	return nil, fmt.Errorf("couldn't load private key: %w", wrappedErr)
+	return nil, fmt.Errorf("couldn't load private key: %w", errors.Join(ecErr, pkcs1Err, pkcs8Err))
 }
 
 func loadPublicKey(b []byte) (any, error) {
-	var wrappedErr error
-	var err error
-	var key any
-
-	if key, err = loadPrivateKey(b); err == nil {
-		switch k := key.(type) {
+	privKey, privErr := loadPrivateKey(b)
+	if privErr == nil {
+		switch k := privKey.(type) {
 		case *rsa.PrivateKey:
 			return k.Public(), nil
 		case *ecdsa.PrivateKey:
@@ -144,19 +137,18 @@ func loadPublicKey(b []byte) (any, error) {
 			return nil, fmt.Errorf("private key is unsupported type")
 		}
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	if key, err = x509.ParsePKIXPublicKey(b); err == nil {
-		return key, nil
+	pkixKey, pkixErr := x509.ParsePKIXPublicKey(b)
+	if pkixErr == nil {
+		return pkixKey, nil
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	if key, err = x509.ParseCertificate(b); err == nil {
-		return key, nil
+	cert, certErr := x509.ParseCertificate(b)
+	if certErr == nil {
+		return cert, nil
 	}
-	wrappedErr = multierror.Append(wrappedErr, err)
 
-	return nil, fmt.Errorf("couldn't load public key: %w", wrappedErr)
+	return nil, fmt.Errorf("couldn't load public key: %w", errors.Join(privErr, pkixErr, certErr))
 }
 
 // SignatureAlgorithmForKey returns the signature algorithm for the given key.

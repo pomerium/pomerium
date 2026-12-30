@@ -9,7 +9,6 @@ import (
 	"time"
 
 	oteltrace "go.opentelemetry.io/otel/trace"
-	"go.uber.org/automaxprocs/maxprocs"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/pomerium/pomerium/authenticate"
@@ -128,7 +127,6 @@ func (p *Pomerium) Start(ctx context.Context, tracerProvider oteltrace.TracerPro
 	startTime := time.Now()
 	p.updateTraceClient(ctx, src.GetConfig())
 	ctx, p.cancel = context.WithCancelCause(ctx)
-	_, _ = maxprocs.Set(maxprocs.Logger(func(s string, i ...any) { log.Ctx(ctx).Debug().Msgf(s, i...) }))
 
 	license, licenseURL := version.License()
 	evt := log.Ctx(ctx).Info().
