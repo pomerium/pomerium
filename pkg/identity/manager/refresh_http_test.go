@@ -70,6 +70,11 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			name: "token " + http.StatusText(code), tokenH: respondJSON(code, `{"error":"temporarily_unavailable"}`),
 			userInfoH: okUserInfo, call: callRefresh,
 		})
+		h := respondJSON(code, `{"error":"temporarily_unavailable"}`)
+		cases = append(cases,
+			testCase{name: "userinfo refreshSession " + http.StatusText(code), tokenH: okToken, userInfoH: h, call: callRefresh, rotated: true},
+			testCase{name: "userinfo updateUserInfo " + http.StatusText(code), tokenH: okToken, userInfoH: h, call: callUserInfo},
+		)
 	}
 	for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
 		h := respondJSON(code, `{"error":"invalid_token"}`)
@@ -149,6 +154,8 @@ func TestRefreshHTTPClassification(t *testing.T) {
 			} else {
 				require.NoError(t, err, "temporary failure must keep session")
 				if tc.rotated {
+					assert.Equal(t, "access-2", got.GetOauthToken().GetAccessToken())
+					assert.Equal(t, "refresh-2", got.GetOauthToken().GetRefreshToken())
 					return
 				}
 				assert.Equal(t, "access-1", got.GetOauthToken().GetAccessToken())
