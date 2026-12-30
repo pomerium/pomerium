@@ -54,7 +54,10 @@ func (uuis *updateUserInfoScheduler) Stop() {
 func (uuis *updateUserInfoScheduler) run(ctx context.Context) {
 	// All existing users are loaded at once when the identity manager starts, so the first update
 	// happens at a random point of the interval to avoid calling the IdP for every user together.
-	ticker := time.NewTicker(1 + rand.N(uuis.updateUserInfoInterval)) //nolint:gosec
+	// It is never in the first tenth of the interval: a session loaded with an expired access token
+	// is refreshed then, and an update before that refresh would delete the session.
+	minDelay := uuis.updateUserInfoInterval / 10
+	ticker := time.NewTicker(minDelay + 1 + rand.N(uuis.updateUserInfoInterval-minDelay)) //nolint:gosec
 	defer ticker.Stop()
 
 	for {

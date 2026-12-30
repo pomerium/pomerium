@@ -302,6 +302,7 @@ func TestUpdateUserInfoSchedulerSpread(t *testing.T) {
 
 		var mu sync.Mutex
 		perSecond := map[int]int{}
+		first := defaultUpdateUserInfoInterval
 		for range users {
 			uuis := newUpdateUserInfoScheduler(
 				t.Context(),
@@ -309,6 +310,7 @@ func TestUpdateUserInfoSchedulerSpread(t *testing.T) {
 				func(_ context.Context, _ string) {
 					mu.Lock()
 					perSecond[int(time.Since(start)/time.Second)]++
+					first = min(first, time.Since(start))
 					mu.Unlock()
 				},
 				"U")
@@ -325,6 +327,7 @@ func TestUpdateUserInfoSchedulerSpread(t *testing.T) {
 		}
 		assert.Equal(t, 3*users, total, "each user should be updated once per interval")
 		assert.Less(t, peak, 50, "users loaded together should not be updated together")
+		assert.Greater(t, first, defaultSessionRefreshCoolOffDuration, "expired tokens should be refreshed before the first update")
 	})
 }
 
