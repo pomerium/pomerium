@@ -12,9 +12,12 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/authorize/evaluator"
+	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	"github.com/pomerium/pomerium/pkg/policy"
 )
 
 func TestConfigBundle(t *testing.T) {
@@ -112,6 +115,45 @@ func TestConfigBundle(t *testing.T) {
 				SshUserCaKey: new("kp14-certificate"),
 			},
 		}, bundle.Snapshot("test"), protocmp.Transform()))
+	})
+	t.Run("cel", func(t *testing.T) {
+		t.Parallel()
+
+		bundle := databroker.NewConfigBundle()
+		bundle.Policies["p1"] = &configpb.Policy{Id: new("p1"), SourcePpl: new(`deny: user.email == "a@example.com"`)}
+		bundle.Routes["r1"] = &configpb.Route{Id: new("r1"), PolicyIds: []string{"p1"}}
+		assert.Equal(t, []string{policy.DenyScript}, bundle.Snapshot("test").GetRoutes()[0].GetPolicies()[0].GetRego(),
+			"an older proxy must refuse the route")
+	})
+	t.Run("ssh tunnel policy keeps its source", func(t *testing.T) {
+		t.Parallel()
+
+		for _, src := range []string{`allow: ssh.username == "a"`, `{"allow":{"and":[{"accept":true}]}}`} {
+			bundle := databroker.NewConfigBundle()
+			bundle.Policies["p1"] = &configpb.Policy{Id: new("p1"), SourcePpl: &src}
+			bundle.Routes["r1"] = &configpb.Route{
+				Id: new("r1"), From: "https://a.example.com", To: []string{"https://b.example.com"},
+				UpstreamTunnel: &configpb.UpstreamTunnel{SshPolicyId: new("p1")},
+			}
+			route := bundle.Snapshot("test").GetRoutes()[0]
+			assert.Len(t, route.GetUpstreamTunnel().GetSshPolicyRego(), 1, "an older proxy reads the script")
+			p, err := config.NewPolicyFromProto(route)
+			require.NoError(t, err)
+			_, err = evaluator.NewPolicyEvaluator(t.Context(), nil, p, false)
+			assert.NoError(t, err, "a newer proxy reads the source")
+		}
+	})
+	t.Run("an empty policy id is not a missing policy", func(t *testing.T) {
+		t.Parallel()
+
+		bundle := databroker.NewConfigBundle()
+		bundle.Routes["r1"] = &configpb.Route{
+			Id: new("r1"), PolicyIds: []string{""}, UpstreamTunnel: &configpb.UpstreamTunnel{SshPolicyId: new("")},
+		}
+		route := bundle.Snapshot("test").GetRoutes()[0]
+		assert.Empty(t, route.GetPolicies())
+		assert.Empty(t, route.GetUpstreamTunnel().GetSshPolicyRego())
+		assert.Nil(t, route.GetUpstreamTunnel().SshPolicyId)
 	})
 	t.Run("compiles ppl", func(t *testing.T) {
 		t.Parallel()

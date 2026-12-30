@@ -125,16 +125,16 @@ func (p *Proxy) OnConfigChange(ctx context.Context, cfg *config.Config) {
 		return
 	}
 
-	p.currentConfig.Store(cfg)
-	if err := p.setHandlers(ctx, cfg.Options); err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("proxy: failed to update proxy handlers from configuration settings")
-	}
 	state, err := newProxyStateFromConfig(ctx, p.state.Load(), p.tracerProvider, cfg, p.outboundGrpcConn)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("proxy: failed to update proxy state from configuration settings")
 		return
 	}
 	p.state.Store(state)
+	p.currentConfig.Store(cfg)
+	if err := p.setHandlers(ctx, cfg.Options); err != nil {
+		log.Ctx(ctx).Error().Err(err).Msg("proxy: failed to update proxy handlers from configuration settings")
+	}
 
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCP) {
 		// pkg/cmd/pomerium makes http.DefaultClient trust the CAs of the current config

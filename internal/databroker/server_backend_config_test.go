@@ -83,6 +83,34 @@ func TestConfigServicePolicies(t *testing.T) {
 	storagetest.TestConfigServicePolicies(t, client)
 }
 
+func TestConfigServiceCELPolicies(t *testing.T) {
+	t.Parallel()
+
+	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	t.Cleanup(srv.Stop)
+	srv.OnConfigChange(t.Context(), config.New(&config.Options{
+		DataBroker:   config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
+		SharedKey:    base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x01}, 32)),
+		RuntimeFlags: config.RuntimeFlags{config.RuntimeFlagPolicyCEL: true},
+		DataSources:  []config.DataSource{{Name: "hr", RecordType: "example.com/hr", ForeignKey: "user.id"}},
+	}))
+	for source, want := range map[string]connect.Code{
+		`allow: user.email == "a@example.com"`: 0,
+		`allow: user.emial == "a@example.com"`: connect.CodeInvalidArgument,
+		`deny: has(data.hr)`:                   0,
+		`deny: has(data.rh)`:                   connect.CodeInvalidArgument,
+	} {
+		_, err := srv.CreatePolicy(t.Context(), connect.NewRequest(&configpb.CreatePolicyRequest{
+			Policy: &configpb.Policy{Name: new("p"), SourcePpl: new(source)},
+		}))
+		if want == 0 {
+			assert.NoError(t, err, source)
+		} else {
+			assert.Equal(t, want, connect.CodeOf(err), source)
+		}
+	}
+}
+
 func TestConfigServiceRoutes(t *testing.T) {
 	t.Parallel()
 

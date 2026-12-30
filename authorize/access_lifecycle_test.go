@@ -13,6 +13,7 @@ import (
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 
 	"github.com/pomerium/pomerium/config"
@@ -23,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/device"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
@@ -326,4 +328,33 @@ allow:
 		}
 	}
 	assert.Contains(t, location, "/.pomerium/webauthn")
+}
+
+// laggingQuerier is a synced cache that has not received any record yet. Like
+// the real one, it cannot answer a request for a newer version than it has.
+type laggingQuerier struct{ storage.Querier }
+
+func (laggingQuerier) Query(_ context.Context, req *databroker.QueryRequest, _ ...grpc.CallOption) (*databroker.QueryResponse, error) {
+	if req.GetMinimumRecordVersionHint() > 0 {
+		return nil, storage.ErrUnavailable
+	}
+	return new(databroker.QueryResponse), nil
+}
+
+// The policy uses the session that Check validated, even if the cache of the
+// proxy that receives the request has not received it yet.
+func TestCheck_SessionWrittenOnAnotherNode(t *testing.T) {
+	h := newCheckHarness(t, nil, []config.Policy{{
+		From: "https://a.example.com", To: mustParseWeightedURLs(t, "https://upstream.example.com"),
+		Policy: parsePPL(t, "allow: user.email == 'alice@example.com'"),
+	}})
+	state := *h.authz.state.Load()
+	state.syncQueriers = map[string]storage.Querier{grpcutil.GetTypeURL(new(session.Session)): laggingQuerier{}}
+	h.authz.state.Store(&state)
+	idp, err := h.opts.GetIdentityProviderForPolicy(&h.opts.Policies[0])
+	require.NoError(t, err)
+	cookie := h.putSession(t.Context(),
+		session.Create(idp.GetId(), "sess-new", "user-new", time.Now(), time.Hour), &user.User{Id: "user-new", Email: "alice@example.com"})
+	res := h.check(t.Context(), "a.example.com", http.MethodGet, "/", "", cookie, nil)
+	assert.NotNil(t, res.GetOkResponse(), "%v", res)
 }

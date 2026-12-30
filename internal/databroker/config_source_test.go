@@ -150,3 +150,43 @@ func TestAllDBConfigs(t *testing.T) {
 		versionedConfig3.Config,
 	}, slices.Collect(src.allSortedDBConfigsLocked()))
 }
+
+func TestVersionedConfigStopsApplying(t *testing.T) {
+	ctx := t.Context()
+	src := NewConfigSource(ctx, noop.NewTracerProvider(), config.NewStaticSource(config.New(config.NewDefaultOptions())), true)
+	h := &versionedConfigSyncerHandler{src: src}
+	update := func(feature string) {
+		h.UpdateRecords(ctx, 1, []*databrokerpb.Record{{Id: "app", Data: protoutil.NewAny(&configpb.VersionedConfig{
+			Conditions: []*configpb.VersionedConfig_Condition{{Feature: &feature, AtLeast: new("0.0.1")}},
+			Config: &configpb.Config{Routes: []*configpb.Route{{
+				From: "https://app.example.com", To: []string{"https://a.example.com"}, AllowPublicUnauthenticatedAccess: true,
+			}}},
+		})}})
+	}
+	update("config")
+	require.Len(t, src.GetConfig().Options.AdditionalPolicies, 1)
+	update("not-in-this-version")
+	require.Empty(t, src.GetConfig().Options.AdditionalPolicies)
+}
+
+func TestInvalidPolicyKeepsLastConfig(t *testing.T) {
+	ctx := t.Context()
+	src := NewConfigSource(ctx, noop.NewTracerProvider(), config.NewStaticSource(config.New(config.NewDefaultOptions())), true)
+	h := &versionedConfigSyncerHandler{src: src}
+	update := func(to, source string, rego ...string) {
+		h.UpdateRecords(ctx, 1, []*databrokerpb.Record{{Id: "app", Data: protoutil.NewAny(&configpb.VersionedConfig{Config: &configpb.Config{Routes: []*configpb.Route{{
+			From: "https://app.example.com", To: []string{to}, Policies: []*configpb.Policy{{Id: new("p"), SourcePpl: &source, Rego: rego}},
+		}}}})}})
+	}
+	update("https://a.example.com", "allow: user.authenticated")
+	accepted := src.GetConfig()
+	require.Len(t, accepted.Options.AdditionalPolicies, 1)
+	update("https://b.example.com", "allow: user.emial == ''")
+	require.Same(t, accepted, src.GetConfig())
+	update("https://b.example.com", "[{allow: user.authenticated}, {deny: {and: [{reject: true}]}}]")
+	require.Same(t, accepted, src.GetConfig(), "two languages")
+	update("https://b.example.com", "allow: user.authenticated", "package pomerium.policy\nallow := true")
+	require.Same(t, accepted, src.GetConfig())
+	update("https://b.example.com", "allow: user.authenticated")
+	require.NotSame(t, accepted, src.GetConfig())
+}

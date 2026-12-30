@@ -1,7 +1,10 @@
 package authorize
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,14 +16,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/genproto/googleapis/rpc/status"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/testutil"
+	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/grpc/device"
+	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/grpc/user"
 	hpke_handlers "github.com/pomerium/pomerium/pkg/hpke/handlers"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
+	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/telemetry/requestid"
 )
 
@@ -239,9 +249,6 @@ func TestAuthorize_handleResult(t *testing.T) {
 						Arguments: map[string]any{"query": "SELECT * FROM secret_data"},
 					},
 				},
-			},
-			&evaluator.Result{
-				Allow: evaluator.NewRuleResult(false, criteria.ReasonMCPToolNoMatch),
 			},
 			criteria.Reasons{criteria.ReasonMCPToolNoMatch: {}},
 		)
@@ -705,5 +712,121 @@ func TestShouldRedirect(t *testing.T) {
 			}
 			assert.Equal(t, tc.want, ShouldRedirect(cfg, req, &evaluator.Request{Policy: tc.policy}))
 		})
+	}
+}
+
+// Without a client certificate there is nothing to wait for or to register.
+func TestClientCertificateFirst(t *testing.T) {
+	opts := config.NewDefaultOptions()
+	opts.AuthenticateURLString = "https://auth.example.com"
+	opts.DataBroker.ServiceURL = "https://databroker.example.com"
+	opts.SharedKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+	a, err := New(t.Context(), config.New(opts))
+	require.NoError(t, err)
+	for _, other := range []criteria.Reason{criteria.ReasonDataUnavailable, criteria.ReasonDeviceUnauthenticated, criteria.ReasonDeviceUnauthorized} {
+		res, err := a.handleResult(t.Context(), &envoy_service_auth_v3.CheckRequest{},
+			&evaluator.Request{Policy: new(config.Policy)},
+			&evaluator.Result{Deny: evaluator.NewRuleResult(true, criteria.ReasonClientCertificateRequired, other)})
+		require.NoError(t, err)
+		assert.EqualValues(t, httputil.StatusInvalidClientCertificate, res.GetDeniedResponse().GetStatus().GetCode())
+	}
+}
+
+type failingQuerier struct {
+	storage.Querier
+	recordType string
+}
+
+func (q failingQuerier) Query(ctx context.Context, req *databroker.QueryRequest, opts ...grpc.CallOption) (*databroker.QueryResponse, error) {
+	if req.GetType() == q.recordType {
+		return nil, errors.New("storage is down")
+	}
+	return q.Querier.Query(ctx, req, opts...)
+}
+
+// While a source is down, a browser is redirected only if that could help.
+func TestRedirectsDuringOutage(t *testing.T) {
+	t.Parallel()
+
+	ctx := storage.WithQuerier(t.Context(), failingQuerier{
+		Querier: storage.NewStaticQuerier(
+			&session.Session{Id: "s", UserId: "u"}, &user.User{Id: "u", Email: "alice@example.com"},
+			&session.Session{Id: "unverified", UserId: "u", Claims: map[string]*structpb.ListValue{
+				"email_verified": {Values: []*structpb.Value{structpb.NewBoolValue(false)}},
+			}},
+			&session.Session{Id: "unapproved", UserId: "u", DeviceCredentials: []*session.Session_DeviceCredential{
+				{TypeId: "any", Credential: &session.Session_DeviceCredential_Id{Id: "c"}},
+			}},
+			&device.Credential{Id: "c", EnrollmentId: "e"}, &device.Enrollment{Id: "e"},
+		),
+		recordType: "example.com/tor",
+	})
+	const signedInPPL = "- allow: {and: [{authenticated_user: true}]}\n"
+	const devicePPL = signedInPPL + "- deny: {not: [{device: {approved: true}}]}\n"
+	const deviceCEL = "- allow: user.authenticated\n- deny: '!device.approved'\n"
+	for _, tc := range []struct {
+		source, sessionID string
+		status            int
+	}{
+		{`allow: has(data.tor) || user.email == "alice@example.com"`, "", http.StatusFound},
+		{`allow: has(data.tor) || device.approved`, "s", http.StatusFound},
+		{"- allow: 'true'\n- deny: has(data.tor) || \"contractors\" in user.groups.ids", "", http.StatusFound},
+		{"- allow: 'true'\n- deny: has(data.tor) && user.authenticated", "", http.StatusFound},
+		{"- allow: 'true'\n- deny: '(has(data.tor) || \"contractors\" in user.groups.ids) == true'", "", http.StatusFound},
+		{"- allow: 'true'\n- deny: 'user.authenticated ? has(data.tor) : true'", "", http.StatusFound},
+		{"- allow: 'true'\n- deny: '[has(data.tor), user.id == \"u\"].exists(x, x)'", "", http.StatusFound},
+		{"- allow: user.authenticated\n- deny: has(data.tor) && device.registered", "s", http.StatusFound},
+		{"- allow: user.authenticated\n- deny: device.registered", "s", http.StatusFound},
+
+		{"- allow: has(data.tor)\n- deny: user.email == \"evil@example.com\"", "", http.StatusServiceUnavailable},
+		{"- allow: has(data.tor)\n- deny: '!device.approved'", "s", http.StatusServiceUnavailable},
+		{"- allow: user.domain == \"example.com\"\n- deny: '!device.approved'", "unverified", http.StatusForbidden},
+		{"- allow: user.domain == \"example.com\"\n- deny: '!device.approved'", "s", http.StatusFound},
+		{"- allow: user.domain == \"example.com\"\n- deny: '!device.approved'", "unapproved", httputil.StatusDeviceUnauthorized},
+		{"- allow: user.domain == \"other.com\"\n- deny: '!device.approved'", "unapproved", http.StatusForbidden},
+		{"- allow: int(http.header(\"X-Level\")) > 3\n- deny: user.email == \"evil@example.com\"", "", http.StatusForbidden},
+
+		{"- allow: has(data.tor)\n- deny: '!device.approved'", "unapproved", httputil.StatusDeviceUnauthorized},
+		{"allow: has(data.tor) && device.approved", "unapproved", httputil.StatusDeviceUnauthorized},
+		{"allow: has(data.tor) && device.approved", "s", http.StatusFound},
+		{"- allow: user.authenticated\n- deny: http.method == \"GET\"", "", http.StatusForbidden},
+
+		{"allow: 'user.authenticated ? !ssh.access_approved : false'", "", http.StatusFound},
+		{"- allow: user.authenticated\n- deny: 'user.authenticated ? ssh.access_approved : true'", "", http.StatusFound},
+		{"allow: 'user.authenticated ? false : true'", "", http.StatusFound},
+		{"allow: '{\"a\": has(data.tor), \"b\": user.authenticated}[\"b\"]'", "", http.StatusFound},
+		{"allow: '{\"a\": has(data.tor), \"b\": user.authenticated}.b'", "", http.StatusFound},
+
+		{devicePPL, "s", http.StatusFound},
+		{devicePPL, "", http.StatusFound},
+		{devicePPL, "unapproved", httputil.StatusDeviceUnauthorized},
+		{deviceCEL + "- deny: has(data.tor)", "s", http.StatusServiceUnavailable},
+		{deviceCEL + "- deny: has(data.tor)", "", http.StatusServiceUnavailable},
+		{deviceCEL + "- deny: has(data.tor)", "unapproved", httputil.StatusDeviceUnauthorized},
+		{deviceCEL + "- deny: http.method == \"POST\"", "unapproved", httputil.StatusDeviceUnauthorized},
+	} {
+		opts := config.NewDefaultOptions()
+		opts.AuthenticateURLString = "https://auth.example.com"
+		opts.DataBroker.ServiceURL = "https://databroker.example.com"
+		opts.SharedKey = base64.StdEncoding.EncodeToString(make([]byte, 32))
+		opts.CookieSecret = opts.SharedKey
+		opts.DataSources = []config.DataSource{{Name: "tor", RecordType: "example.com/tor", ForeignKey: "request.ip"}}
+		route := config.Policy{From: "https://app.example.com", To: mustParseWeightedURLs(t, "https://b.example.com"), SubPolicies: []config.SubPolicy{{SourcePPL: tc.source}}}
+		opts.Routes = []config.Policy{route}
+		a, err := New(t.Context(), config.New(opts))
+		require.NoError(t, err)
+		req := &evaluator.Request{
+			Policy: &route, Session: evaluator.RequestSession{ID: tc.sessionID},
+			HTTP: evaluator.RequestHTTP{Method: http.MethodGet, Host: "app.example.com", Hostname: "app.example.com", Path: "/", IP: "10.1.2.3"},
+		}
+		res, err := a.state.Load().evaluator.Evaluate(ctx, req)
+		require.NoError(t, err)
+		response, err := a.handleResult(ctx, &envoy_service_auth_v3.CheckRequest{Attributes: &envoy_service_auth_v3.AttributeContext{
+			Request: &envoy_service_auth_v3.AttributeContext_Request{Http: &envoy_service_auth_v3.AttributeContext_HttpRequest{
+				Method: http.MethodGet, Scheme: "https", Host: "app.example.com", Path: "/", Headers: map[string]string{"accept": "text/html"},
+			}},
+		}}, req, res)
+		require.NoError(t, err)
+		assert.EqualValues(t, tc.status, response.GetDeniedResponse().GetStatus().GetCode(), tc.source)
 	}
 }

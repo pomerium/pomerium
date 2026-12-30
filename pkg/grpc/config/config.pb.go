@@ -2568,9 +2568,13 @@ type UpstreamTunnel struct {
 	// Rego rules evaluated before the SSH tunnel is opened to the upstream.
 	SshPolicyRego []string `protobuf:"bytes,2,rep,name=ssh_policy_rego,json=sshPolicyRego,proto3" json:"ssh_policy_rego,omitempty"`
 	// ID of a shared policy whose rules also gate this SSH tunnel.
-	SshPolicyId   *string `protobuf:"bytes,3,opt,name=ssh_policy_id,json=sshPolicyId,proto3,oneof" json:"ssh_policy_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	SshPolicyId *string `protobuf:"bytes,3,opt,name=ssh_policy_id,json=sshPolicyId,proto3,oneof" json:"ssh_policy_id,omitempty"`
+	// Used in place of `ssh_policy` in stored configuration if the policy has
+	// CEL. Older proxies cannot read CEL in `ssh_policy` and would reject the
+	// whole configuration. API clients set `ssh_policy`.
+	SshPolicySource *string `protobuf:"bytes,4,opt,name=ssh_policy_source,json=sshPolicySource,proto3,oneof" json:"ssh_policy_source,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpstreamTunnel) Reset() {
@@ -2620,6 +2624,13 @@ func (x *UpstreamTunnel) GetSshPolicyRego() []string {
 func (x *UpstreamTunnel) GetSshPolicyId() string {
 	if x != nil && x.SshPolicyId != nil {
 		return *x.SshPolicyId
+	}
+	return ""
+}
+
+func (x *UpstreamTunnel) GetSshPolicySource() string {
+	if x != nil && x.SshPolicySource != nil {
+		return *x.SshPolicySource
 	}
 	return ""
 }
@@ -3970,6 +3981,8 @@ type Settings struct {
 	// When true the effective `jwt_groups_filter` is augmented with groups
 	// referenced by route PPL policies.
 	JwtGroupsFilterInferFromPpl *bool `protobuf:"varint,175,opt,name=jwt_groups_filter_infer_from_ppl,json=jwtGroupsFilterInferFromPpl,proto3,oneof" json:"jwt_groups_filter_infer_from_ppl,omitempty"`
+	// External data sources available to CEL policy.
+	DataSources []*Settings_DataSource `protobuf:"bytes,196,rep,name=data_sources,json=dataSources,proto3" json:"data_sources,omitempty"`
 	// Cluster-wide default for how to interpret HTTP bearer tokens. Routes
 	// may override per-route.
 	BearerTokenFormat *BearerTokenFormat `protobuf:"varint,138,opt,name=bearer_token_format,json=bearerTokenFormat,proto3,enum=pomerium.config.BearerTokenFormat,oneof" json:"bearer_token_format,omitempty"`
@@ -4663,6 +4676,13 @@ func (x *Settings) GetJwtGroupsFilterInferFromPpl() bool {
 		return *x.JwtGroupsFilterInferFromPpl
 	}
 	return false
+}
+
+func (x *Settings) GetDataSources() []*Settings_DataSource {
+	if x != nil {
+		return x.DataSources
+	}
+	return nil
 }
 
 func (x *Settings) GetBearerTokenFormat() BearerTokenFormat {
@@ -10074,6 +10094,90 @@ func (x *Settings_StringList) GetValues() []string {
 	return nil
 }
 
+// An external data source that CEL policy reads as `data.<name>`.
+type Settings_DataSource struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name that policy uses, for example `hr` for `data.hr`.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Type of the databroker records that hold the data.
+	RecordType string `protobuf:"bytes,2,opt,name=record_type,json=recordType,proto3" json:"record_type,omitempty"`
+	// Field of the request, session or user that holds the record ID, for
+	// example `user.id`.
+	ForeignKey string `protobuf:"bytes,3,opt,name=foreign_key,json=foreignKey,proto3" json:"foreign_key,omitempty"`
+	// Built-in join to use instead of `record_type` and `foreign_key`.
+	Connector string `protobuf:"bytes,4,opt,name=connector,proto3" json:"connector,omitempty"`
+	// Field types by field name: any, bool, int, ints, double, string, strings or
+	// timestamp. Without a schema, fields are checked when they are read.
+	Schema        map[string]string `protobuf:"bytes,5,rep,name=schema,proto3" json:"schema,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Settings_DataSource) Reset() {
+	*x = Settings_DataSource{}
+	mi := &file_config_proto_msgTypes[98]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Settings_DataSource) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Settings_DataSource) ProtoMessage() {}
+
+func (x *Settings_DataSource) ProtoReflect() protoreflect.Message {
+	mi := &file_config_proto_msgTypes[98]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Settings_DataSource.ProtoReflect.Descriptor instead.
+func (*Settings_DataSource) Descriptor() ([]byte, []int) {
+	return file_config_proto_rawDescGZIP(), []int{20, 8}
+}
+
+func (x *Settings_DataSource) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Settings_DataSource) GetRecordType() string {
+	if x != nil {
+		return x.RecordType
+	}
+	return ""
+}
+
+func (x *Settings_DataSource) GetForeignKey() string {
+	if x != nil {
+		return x.ForeignKey
+	}
+	return ""
+}
+
+func (x *Settings_DataSource) GetConnector() string {
+	if x != nil {
+		return x.Connector
+	}
+	return ""
+}
+
+func (x *Settings_DataSource) GetSchema() map[string]string {
+	if x != nil {
+		return x.Schema
+	}
+	return nil
+}
+
 type HealthCheck_HealthStatusSet struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An order-independent set of health status.
@@ -10084,7 +10188,7 @@ type HealthCheck_HealthStatusSet struct {
 
 func (x *HealthCheck_HealthStatusSet) Reset() {
 	*x = HealthCheck_HealthStatusSet{}
-	mi := &file_config_proto_msgTypes[99]
+	mi := &file_config_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10096,7 +10200,7 @@ func (x *HealthCheck_HealthStatusSet) String() string {
 func (*HealthCheck_HealthStatusSet) ProtoMessage() {}
 
 func (x *HealthCheck_HealthStatusSet) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[99]
+	mi := &file_config_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10131,7 +10235,7 @@ type HealthCheck_Int64Range struct {
 
 func (x *HealthCheck_Int64Range) Reset() {
 	*x = HealthCheck_Int64Range{}
-	mi := &file_config_proto_msgTypes[100]
+	mi := &file_config_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10143,7 +10247,7 @@ func (x *HealthCheck_Int64Range) String() string {
 func (*HealthCheck_Int64Range) ProtoMessage() {}
 
 func (x *HealthCheck_Int64Range) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[100]
+	mi := &file_config_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10187,7 +10291,7 @@ type HealthCheck_Payload struct {
 
 func (x *HealthCheck_Payload) Reset() {
 	*x = HealthCheck_Payload{}
-	mi := &file_config_proto_msgTypes[101]
+	mi := &file_config_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10199,7 +10303,7 @@ func (x *HealthCheck_Payload) String() string {
 func (*HealthCheck_Payload) ProtoMessage() {}
 
 func (x *HealthCheck_Payload) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[101]
+	mi := &file_config_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10312,7 +10416,7 @@ type HealthCheck_HttpHealthCheck struct {
 
 func (x *HealthCheck_HttpHealthCheck) Reset() {
 	*x = HealthCheck_HttpHealthCheck{}
-	mi := &file_config_proto_msgTypes[102]
+	mi := &file_config_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10324,7 +10428,7 @@ func (x *HealthCheck_HttpHealthCheck) String() string {
 func (*HealthCheck_HttpHealthCheck) ProtoMessage() {}
 
 func (x *HealthCheck_HttpHealthCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[102]
+	mi := &file_config_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10417,7 +10521,7 @@ type HealthCheck_TcpHealthCheck struct {
 
 func (x *HealthCheck_TcpHealthCheck) Reset() {
 	*x = HealthCheck_TcpHealthCheck{}
-	mi := &file_config_proto_msgTypes[103]
+	mi := &file_config_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10429,7 +10533,7 @@ func (x *HealthCheck_TcpHealthCheck) String() string {
 func (*HealthCheck_TcpHealthCheck) ProtoMessage() {}
 
 func (x *HealthCheck_TcpHealthCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[103]
+	mi := &file_config_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10485,7 +10589,7 @@ type HealthCheck_GrpcHealthCheck struct {
 
 func (x *HealthCheck_GrpcHealthCheck) Reset() {
 	*x = HealthCheck_GrpcHealthCheck{}
-	mi := &file_config_proto_msgTypes[104]
+	mi := &file_config_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10497,7 +10601,7 @@ func (x *HealthCheck_GrpcHealthCheck) String() string {
 func (*HealthCheck_GrpcHealthCheck) ProtoMessage() {}
 
 func (x *HealthCheck_GrpcHealthCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_config_proto_msgTypes[104]
+	mi := &file_config_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10747,14 +10851,16 @@ const file_config_proto_rawDesc = "" +
 	"\x12_session_recordingB\x0e\n" +
 	"\f_oidc_bridgeB\x18\n" +
 	"\x16_allow_service_workersB\x11\n" +
-	"\x0f_namespace_nameJ\x04\b\x05\x10\x06J\x04\b6\x107J\x04\b$\x10%\"\xc2\x01\n" +
+	"\x0f_namespace_nameJ\x04\b\x05\x10\x06J\x04\b6\x107J\x04\b$\x10%\"\x89\x02\n" +
 	"\x0eUpstreamTunnel\x12>\n" +
 	"\n" +
 	"ssh_policy\x18\x01 \x01(\v2\x1a.pomerium.config.PPLPolicyH\x00R\tsshPolicy\x88\x01\x01\x12&\n" +
 	"\x0fssh_policy_rego\x18\x02 \x03(\tR\rsshPolicyRego\x12'\n" +
-	"\rssh_policy_id\x18\x03 \x01(\tH\x01R\vsshPolicyId\x88\x01\x01B\r\n" +
+	"\rssh_policy_id\x18\x03 \x01(\tH\x01R\vsshPolicyId\x88\x01\x01\x12/\n" +
+	"\x11ssh_policy_source\x18\x04 \x01(\tH\x02R\x0fsshPolicySource\x88\x01\x01B\r\n" +
 	"\v_ssh_policyB\x10\n" +
-	"\x0e_ssh_policy_id\"y\n" +
+	"\x0e_ssh_policy_idB\x14\n" +
+	"\x12_ssh_policy_source\"y\n" +
 	"\x03MCP\x124\n" +
 	"\x06server\x18\x01 \x01(\v2\x1a.pomerium.config.MCPServerH\x00R\x06server\x124\n" +
 	"\x06client\x18\x02 \x01(\v2\x1a.pomerium.config.MCPClientH\x00R\x06clientB\x06\n" +
@@ -10951,7 +11057,7 @@ const file_config_proto_rawDesc = "" +
 	"\r_tls_key_fileB\x06\n" +
 	"\x04_urlB\x14\n" +
 	"\x12_use_static_assetsB\x12\n" +
-	"\x10_validation_mode\"\xb1o\n" +
+	"\x10_validation_mode\"\x83r\n" +
 	"\bSettings\x12\x14\n" +
 	"\x02id\x18\x9e\x01 \x01(\tH\x00R\x02id\x88\x01\x01\x12'\n" +
 	"\fnamespace_id\x18\x9f\x01 \x01(\tH\x01R\vnamespaceId\x88\x01\x01\x12#\n" +
@@ -11014,7 +11120,8 @@ const file_config_proto_rawDesc = "" +
 	"\x12jwt_claims_headers\x18? \x03(\v2/.pomerium.config.Settings.JwtClaimsHeadersEntryR\x10jwtClaimsHeaders\x12O\n" +
 	"\x11jwt_issuer_format\x18\x8b\x01 \x01(\x0e2\x1d.pomerium.config.IssuerFormatH-R\x0fjwtIssuerFormat\x88\x01\x01\x12*\n" +
 	"\x11jwt_groups_filter\x18w \x03(\tR\x0fjwtGroupsFilter\x12K\n" +
-	" jwt_groups_filter_infer_from_ppl\x18\xaf\x01 \x01(\bH.R\x1bjwtGroupsFilterInferFromPpl\x88\x01\x01\x12X\n" +
+	" jwt_groups_filter_infer_from_ppl\x18\xaf\x01 \x01(\bH.R\x1bjwtGroupsFilterInferFromPpl\x88\x01\x01\x12H\n" +
+	"\fdata_sources\x18\xc4\x01 \x03(\v2$.pomerium.config.Settings.DataSourceR\vdataSources\x12X\n" +
 	"\x13bearer_token_format\x18\x8a\x01 \x01(\x0e2\".pomerium.config.BearerTokenFormatH/R\x11bearerTokenFormat\x88\x01\x01\x12X\n" +
 	"\x18default_upstream_timeout\x18' \x01(\v2\x19.google.protobuf.DurationH0R\x16defaultUpstreamTimeout\x88\x01\x01\x12)\n" +
 	"\rdebug_address\x18\x9c\x01 \x01(\tH1R\fdebugAddress\x88\x01\x01\x12,\n" +
@@ -11148,6 +11255,18 @@ const file_config_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aC\n" +
 	"\x15JwtClaimsHeadersEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\x85\x02\n" +
+	"\n" +
+	"DataSource\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1f\n" +
+	"\vrecord_type\x18\x02 \x01(\tR\n" +
+	"recordType\x12\x1f\n" +
+	"\vforeign_key\x18\x03 \x01(\tR\n" +
+	"foreignKey\x12\x1c\n" +
+	"\tconnector\x18\x04 \x01(\tR\tconnector\x12H\n" +
+	"\x06schema\x18\x05 \x03(\v20.pomerium.config.Settings.DataSource.SchemaEntryR\x06schema\x1a9\n" +
+	"\vSchemaEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
 	"\x11RuntimeFlagsEntry\x12\x10\n" +
@@ -11835,7 +11954,7 @@ func file_config_proto_rawDescGZIP() []byte {
 }
 
 var file_config_proto_enumTypes = make([]protoimpl.EnumInfo, 16)
-var file_config_proto_msgTypes = make([]protoimpl.MessageInfo, 105)
+var file_config_proto_msgTypes = make([]protoimpl.MessageInfo, 107)
 var file_config_proto_goTypes = []any{
 	(IssuerFormat)(0),                       // 0: pomerium.config.IssuerFormat
 	(BearerTokenFormat)(0),                  // 1: pomerium.config.BearerTokenFormat
@@ -11951,33 +12070,35 @@ var file_config_proto_goTypes = []any{
 	nil,                                     // 111: pomerium.config.Settings.RequestParamsEntry
 	nil,                                     // 112: pomerium.config.Settings.SetResponseHeadersEntry
 	nil,                                     // 113: pomerium.config.Settings.JwtClaimsHeadersEntry
-	nil,                                     // 114: pomerium.config.Settings.RuntimeFlagsEntry
-	(*HealthCheck_HealthStatusSet)(nil),     // 115: pomerium.config.HealthCheck.HealthStatusSet
-	(*HealthCheck_Int64Range)(nil),          // 116: pomerium.config.HealthCheck.Int64Range
-	(*HealthCheck_Payload)(nil),             // 117: pomerium.config.HealthCheck.Payload
-	(*HealthCheck_HttpHealthCheck)(nil),     // 118: pomerium.config.HealthCheck.HttpHealthCheck
-	(*HealthCheck_TcpHealthCheck)(nil),      // 119: pomerium.config.HealthCheck.TcpHealthCheck
-	(*HealthCheck_GrpcHealthCheck)(nil),     // 120: pomerium.config.HealthCheck.GrpcHealthCheck
-	(*timestamppb.Timestamp)(nil),           // 121: google.protobuf.Timestamp
-	(*durationpb.Duration)(nil),             // 122: google.protobuf.Duration
-	(*structpb.Struct)(nil),                 // 123: google.protobuf.Struct
-	(*fieldmaskpb.FieldMask)(nil),           // 124: google.protobuf.FieldMask
-	(*wrapperspb.UInt32Value)(nil),          // 125: google.protobuf.UInt32Value
-	(*wrapperspb.BoolValue)(nil),            // 126: google.protobuf.BoolValue
-	(*structpb.ListValue)(nil),              // 127: google.protobuf.ListValue
-	(*wrapperspb.UInt64Value)(nil),          // 128: google.protobuf.UInt64Value
+	(*Settings_DataSource)(nil),             // 114: pomerium.config.Settings.DataSource
+	nil,                                     // 115: pomerium.config.Settings.RuntimeFlagsEntry
+	nil,                                     // 116: pomerium.config.Settings.DataSource.SchemaEntry
+	(*HealthCheck_HealthStatusSet)(nil),     // 117: pomerium.config.HealthCheck.HealthStatusSet
+	(*HealthCheck_Int64Range)(nil),          // 118: pomerium.config.HealthCheck.Int64Range
+	(*HealthCheck_Payload)(nil),             // 119: pomerium.config.HealthCheck.Payload
+	(*HealthCheck_HttpHealthCheck)(nil),     // 120: pomerium.config.HealthCheck.HttpHealthCheck
+	(*HealthCheck_TcpHealthCheck)(nil),      // 121: pomerium.config.HealthCheck.TcpHealthCheck
+	(*HealthCheck_GrpcHealthCheck)(nil),     // 122: pomerium.config.HealthCheck.GrpcHealthCheck
+	(*timestamppb.Timestamp)(nil),           // 123: google.protobuf.Timestamp
+	(*durationpb.Duration)(nil),             // 124: google.protobuf.Duration
+	(*structpb.Struct)(nil),                 // 125: google.protobuf.Struct
+	(*fieldmaskpb.FieldMask)(nil),           // 126: google.protobuf.FieldMask
+	(*wrapperspb.UInt32Value)(nil),          // 127: google.protobuf.UInt32Value
+	(*wrapperspb.BoolValue)(nil),            // 128: google.protobuf.BoolValue
+	(*structpb.ListValue)(nil),              // 129: google.protobuf.ListValue
+	(*wrapperspb.UInt64Value)(nil),          // 130: google.protobuf.UInt64Value
 }
 var file_config_proto_depIdxs = []int32{
 	25,  // 0: pomerium.config.Config.routes:type_name -> pomerium.config.Route
 	36,  // 1: pomerium.config.Config.settings:type_name -> pomerium.config.Settings
 	16,  // 2: pomerium.config.VersionedConfig.config:type_name -> pomerium.config.Config
 	98,  // 3: pomerium.config.VersionedConfig.conditions:type_name -> pomerium.config.VersionedConfig.Condition
-	121, // 4: pomerium.config.EntityInfo.modified_at:type_name -> google.protobuf.Timestamp
+	123, // 4: pomerium.config.EntityInfo.modified_at:type_name -> google.protobuf.Timestamp
 	19,  // 5: pomerium.config.Route.redirect:type_name -> pomerium.config.RouteRedirect
 	20,  // 6: pomerium.config.Route.response:type_name -> pomerium.config.RouteDirectResponse
 	100, // 7: pomerium.config.Route.allowed_idp_claims:type_name -> pomerium.config.Route.AllowedIdpClaimsEntry
-	122, // 8: pomerium.config.Route.timeout:type_name -> google.protobuf.Duration
-	122, // 9: pomerium.config.Route.idle_timeout:type_name -> google.protobuf.Duration
+	124, // 8: pomerium.config.Route.timeout:type_name -> google.protobuf.Duration
+	124, // 9: pomerium.config.Route.idle_timeout:type_name -> google.protobuf.Duration
 	101, // 10: pomerium.config.Route.set_request_headers:type_name -> pomerium.config.Route.SetRequestHeadersEntry
 	102, // 11: pomerium.config.Route.set_response_headers:type_name -> pomerium.config.Route.SetResponseHeadersEntry
 	18,  // 12: pomerium.config.Route.rewrite_response_headers:type_name -> pomerium.config.RouteRewriteHeader
@@ -11995,8 +12116,8 @@ var file_config_proto_depIdxs = []int32{
 	99,  // 24: pomerium.config.Route.allow_upgrades:type_name -> pomerium.config.Route.StringList
 	24,  // 25: pomerium.config.Route.session_recording:type_name -> pomerium.config.SessionRecording
 	32,  // 26: pomerium.config.Route.oidc_bridge:type_name -> pomerium.config.OIDCBridge
-	121, // 27: pomerium.config.Route.created_at:type_name -> google.protobuf.Timestamp
-	121, // 28: pomerium.config.Route.modified_at:type_name -> google.protobuf.Timestamp
+	123, // 27: pomerium.config.Route.created_at:type_name -> google.protobuf.Timestamp
+	123, // 28: pomerium.config.Route.modified_at:type_name -> google.protobuf.Timestamp
 	22,  // 29: pomerium.config.Route.enforced_policies:type_name -> pomerium.config.EntityInfo
 	22,  // 30: pomerium.config.Route.assigned_policies:type_name -> pomerium.config.EntityInfo
 	33,  // 31: pomerium.config.UpstreamTunnel.ssh_policy:type_name -> pomerium.config.PPLPolicy
@@ -12007,230 +12128,232 @@ var file_config_proto_depIdxs = []int32{
 	103, // 36: pomerium.config.UpstreamOAuth2.authorization_url_params:type_name -> pomerium.config.UpstreamOAuth2.AuthorizationUrlParamsEntry
 	4,   // 37: pomerium.config.OAuth2Endpoint.auth_style:type_name -> pomerium.config.OAuth2AuthStyle
 	104, // 38: pomerium.config.Policy.allowed_idp_claims:type_name -> pomerium.config.Policy.AllowedIdpClaimsEntry
-	121, // 39: pomerium.config.Policy.created_at:type_name -> google.protobuf.Timestamp
-	121, // 40: pomerium.config.Policy.modified_at:type_name -> google.protobuf.Timestamp
+	123, // 39: pomerium.config.Policy.created_at:type_name -> google.protobuf.Timestamp
+	123, // 40: pomerium.config.Policy.modified_at:type_name -> google.protobuf.Timestamp
 	22,  // 41: pomerium.config.Policy.enforced_routes:type_name -> pomerium.config.EntityInfo
 	22,  // 42: pomerium.config.Policy.assigned_routes:type_name -> pomerium.config.EntityInfo
 	105, // 43: pomerium.config.EnterpriseSettings.administrators:type_name -> pomerium.config.EnterpriseSettings.StringList
-	122, // 44: pomerium.config.EnterpriseSettings.analytics_collect_interval:type_name -> google.protobuf.Duration
+	124, // 44: pomerium.config.EnterpriseSettings.analytics_collect_interval:type_name -> google.protobuf.Duration
 	105, // 45: pomerium.config.EnterpriseSettings.audience:type_name -> pomerium.config.EnterpriseSettings.StringList
 	105, // 46: pomerium.config.EnterpriseSettings.databroker_service_urls:type_name -> pomerium.config.EnterpriseSettings.StringList
-	123, // 47: pomerium.config.EnterpriseSettings.directory_provider_options:type_name -> google.protobuf.Struct
-	122, // 48: pomerium.config.EnterpriseSettings.directory_provider_refresh_interval:type_name -> google.protobuf.Duration
-	122, // 49: pomerium.config.EnterpriseSettings.directory_provider_refresh_timeout:type_name -> google.protobuf.Duration
-	122, // 50: pomerium.config.EnterpriseSettings.prometheus_scrape_interval:type_name -> google.protobuf.Duration
-	123, // 51: pomerium.config.EnterpriseSettings.session_recording_options:type_name -> google.protobuf.Struct
+	125, // 47: pomerium.config.EnterpriseSettings.directory_provider_options:type_name -> google.protobuf.Struct
+	124, // 48: pomerium.config.EnterpriseSettings.directory_provider_refresh_interval:type_name -> google.protobuf.Duration
+	124, // 49: pomerium.config.EnterpriseSettings.directory_provider_refresh_timeout:type_name -> google.protobuf.Duration
+	124, // 50: pomerium.config.EnterpriseSettings.prometheus_scrape_interval:type_name -> google.protobuf.Duration
+	125, // 51: pomerium.config.EnterpriseSettings.session_recording_options:type_name -> google.protobuf.Struct
 	6,   // 52: pomerium.config.EnterpriseSettings.validation_mode:type_name -> pomerium.config.EnterpriseValidationMode
 	109, // 53: pomerium.config.Settings.access_log_fields:type_name -> pomerium.config.Settings.StringList
 	109, // 54: pomerium.config.Settings.authorize_log_fields:type_name -> pomerium.config.Settings.StringList
-	122, // 55: pomerium.config.Settings.dns_failure_refresh_rate:type_name -> google.protobuf.Duration
-	122, // 56: pomerium.config.Settings.dns_query_timeout:type_name -> google.protobuf.Duration
-	122, // 57: pomerium.config.Settings.dns_refresh_rate:type_name -> google.protobuf.Duration
+	124, // 55: pomerium.config.Settings.dns_failure_refresh_rate:type_name -> google.protobuf.Duration
+	124, // 56: pomerium.config.Settings.dns_query_timeout:type_name -> google.protobuf.Duration
+	124, // 57: pomerium.config.Settings.dns_refresh_rate:type_name -> google.protobuf.Duration
 	106, // 58: pomerium.config.Settings.certificates:type_name -> pomerium.config.Settings.Certificate
-	122, // 59: pomerium.config.Settings.timeout_read:type_name -> google.protobuf.Duration
-	122, // 60: pomerium.config.Settings.timeout_write:type_name -> google.protobuf.Duration
-	122, // 61: pomerium.config.Settings.timeout_idle:type_name -> google.protobuf.Duration
-	122, // 62: pomerium.config.Settings.cookie_expire:type_name -> google.protobuf.Duration
+	124, // 59: pomerium.config.Settings.timeout_read:type_name -> google.protobuf.Duration
+	124, // 60: pomerium.config.Settings.timeout_write:type_name -> google.protobuf.Duration
+	124, // 61: pomerium.config.Settings.timeout_idle:type_name -> google.protobuf.Duration
+	124, // 62: pomerium.config.Settings.cookie_expire:type_name -> google.protobuf.Duration
 	109, // 63: pomerium.config.Settings.idp_access_token_allowed_audiences:type_name -> pomerium.config.Settings.StringList
 	110, // 64: pomerium.config.Settings.identity_providers:type_name -> pomerium.config.Settings.IdentityProvidersEntry
 	111, // 65: pomerium.config.Settings.request_params:type_name -> pomerium.config.Settings.RequestParamsEntry
 	112, // 66: pomerium.config.Settings.set_response_headers:type_name -> pomerium.config.Settings.SetResponseHeadersEntry
 	113, // 67: pomerium.config.Settings.jwt_claims_headers:type_name -> pomerium.config.Settings.JwtClaimsHeadersEntry
 	0,   // 68: pomerium.config.Settings.jwt_issuer_format:type_name -> pomerium.config.IssuerFormat
-	1,   // 69: pomerium.config.Settings.bearer_token_format:type_name -> pomerium.config.BearerTokenFormat
-	122, // 70: pomerium.config.Settings.default_upstream_timeout:type_name -> google.protobuf.Duration
-	106, // 71: pomerium.config.Settings.metrics_certificate:type_name -> pomerium.config.Settings.Certificate
-	122, // 72: pomerium.config.Settings.otel_exporter_otlp_timeout:type_name -> google.protobuf.Duration
-	122, // 73: pomerium.config.Settings.otel_exporter_otlp_traces_timeout:type_name -> google.protobuf.Duration
-	122, // 74: pomerium.config.Settings.otel_bsp_schedule_delay:type_name -> google.protobuf.Duration
-	122, // 75: pomerium.config.Settings.grpc_client_timeout:type_name -> google.protobuf.Duration
-	108, // 76: pomerium.config.Settings.databroker_cluster_nodes:type_name -> pomerium.config.Settings.DataBrokerClusterNodes
-	39,  // 77: pomerium.config.Settings.downstream_mtls:type_name -> pomerium.config.DownstreamMtlsSettings
-	11,  // 78: pomerium.config.Settings.codec_type:type_name -> pomerium.config.CodecType
-	114, // 79: pomerium.config.Settings.runtime_flags:type_name -> pomerium.config.Settings.RuntimeFlagsEntry
-	21,  // 80: pomerium.config.Settings.circuit_breaker_thresholds:type_name -> pomerium.config.CircuitBreakerThresholds
-	109, // 81: pomerium.config.Settings.ssh_host_key_files:type_name -> pomerium.config.Settings.StringList
-	109, // 82: pomerium.config.Settings.ssh_host_keys:type_name -> pomerium.config.Settings.StringList
-	122, // 83: pomerium.config.Settings.ssh_two_person_approval_request_timeout:type_name -> google.protobuf.Duration
-	123, // 84: pomerium.config.Settings.directory_provider_options:type_name -> google.protobuf.Struct
-	122, // 85: pomerium.config.Settings.directory_provider_refresh_interval:type_name -> google.protobuf.Duration
-	122, // 86: pomerium.config.Settings.directory_provider_refresh_timeout:type_name -> google.protobuf.Duration
-	38,  // 87: pomerium.config.Settings.blob_storage:type_name -> pomerium.config.BlobStorageSettings
-	109, // 88: pomerium.config.Settings.allow_upgrades:type_name -> pomerium.config.Settings.StringList
-	109, // 89: pomerium.config.Settings.envoy_dynamic_extensions:type_name -> pomerium.config.Settings.StringList
-	3,   // 90: pomerium.config.Settings.path_with_escaped_slashes_action:type_name -> pomerium.config.PathWithEscapedSlashesAction
-	2,   // 91: pomerium.config.Settings.headers_with_underscores_action:type_name -> pomerium.config.HeadersWithUnderscoresAction
-	32,  // 92: pomerium.config.Settings.oidc_bridge:type_name -> pomerium.config.OIDCBridge
-	35,  // 93: pomerium.config.Settings.enterprise:type_name -> pomerium.config.EnterpriseSettings
-	5,   // 94: pomerium.config.Settings.license_type:type_name -> pomerium.config.LicenseType
-	37,  // 95: pomerium.config.Settings.tailscale_listeners:type_name -> pomerium.config.TailscaleListenerSettings
-	121, // 96: pomerium.config.Settings.created_at:type_name -> google.protobuf.Timestamp
-	121, // 97: pomerium.config.Settings.modified_at:type_name -> google.protobuf.Timestamp
-	109, // 98: pomerium.config.Settings.readonly_console_audiences:type_name -> pomerium.config.Settings.StringList
-	7,   // 99: pomerium.config.DownstreamMtlsSettings.enforcement:type_name -> pomerium.config.MtlsEnforcementMode
-	40,  // 100: pomerium.config.DownstreamMtlsSettings.match_subject_alt_names:type_name -> pomerium.config.SANMatcher
-	13,  // 101: pomerium.config.SANMatcher.san_type:type_name -> pomerium.config.SANMatcher.SANType
-	121, // 102: pomerium.config.KeyPair.created_at:type_name -> google.protobuf.Timestamp
-	121, // 103: pomerium.config.KeyPair.modified_at:type_name -> google.protobuf.Timestamp
-	9,   // 104: pomerium.config.KeyPair.status:type_name -> pomerium.config.KeyPairStatus
-	8,   // 105: pomerium.config.KeyPair.origin:type_name -> pomerium.config.KeyPairOrigin
-	44,  // 106: pomerium.config.KeyPair.certificate_info:type_name -> pomerium.config.CertificateInfo
-	43,  // 107: pomerium.config.CertificateInfo.issuer:type_name -> pomerium.config.Name
-	43,  // 108: pomerium.config.CertificateInfo.subject:type_name -> pomerium.config.Name
-	121, // 109: pomerium.config.CertificateInfo.not_before:type_name -> google.protobuf.Timestamp
-	121, // 110: pomerium.config.CertificateInfo.not_after:type_name -> google.protobuf.Timestamp
-	42,  // 111: pomerium.config.CertificateInfo.key_usage:type_name -> pomerium.config.KeyUsage
-	121, // 112: pomerium.config.ServiceAccount.expires_at:type_name -> google.protobuf.Timestamp
-	121, // 113: pomerium.config.ServiceAccount.created_at:type_name -> google.protobuf.Timestamp
-	121, // 114: pomerium.config.ServiceAccount.modified_at:type_name -> google.protobuf.Timestamp
-	121, // 115: pomerium.config.ServiceAccount.accessed_at:type_name -> google.protobuf.Timestamp
-	41,  // 116: pomerium.config.CreateKeyPairRequest.key_pair:type_name -> pomerium.config.KeyPair
-	41,  // 117: pomerium.config.CreateKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
-	34,  // 118: pomerium.config.CreatePolicyRequest.policy:type_name -> pomerium.config.Policy
-	34,  // 119: pomerium.config.CreatePolicyResponse.policy:type_name -> pomerium.config.Policy
-	25,  // 120: pomerium.config.CreateRouteRequest.route:type_name -> pomerium.config.Route
-	25,  // 121: pomerium.config.CreateRouteResponse.route:type_name -> pomerium.config.Route
-	45,  // 122: pomerium.config.CreateServiceAccountRequest.service_account:type_name -> pomerium.config.ServiceAccount
-	45,  // 123: pomerium.config.CreateServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
-	41,  // 124: pomerium.config.GetKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
-	34,  // 125: pomerium.config.GetPolicyResponse.policy:type_name -> pomerium.config.Policy
-	25,  // 126: pomerium.config.GetRouteResponse.route:type_name -> pomerium.config.Route
-	45,  // 127: pomerium.config.GetServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
-	36,  // 128: pomerium.config.GetSettingsResponse.settings:type_name -> pomerium.config.Settings
-	123, // 129: pomerium.config.ListKeyPairsRequest.filter:type_name -> google.protobuf.Struct
-	41,  // 130: pomerium.config.ListKeyPairsResponse.key_pairs:type_name -> pomerium.config.KeyPair
-	123, // 131: pomerium.config.ListPoliciesRequest.filter:type_name -> google.protobuf.Struct
-	34,  // 132: pomerium.config.ListPoliciesResponse.policies:type_name -> pomerium.config.Policy
-	123, // 133: pomerium.config.ListRoutesRequest.filter:type_name -> google.protobuf.Struct
-	25,  // 134: pomerium.config.ListRoutesResponse.routes:type_name -> pomerium.config.Route
-	123, // 135: pomerium.config.ListServiceAccountsRequest.filter:type_name -> google.protobuf.Struct
-	45,  // 136: pomerium.config.ListServiceAccountsResponse.service_accounts:type_name -> pomerium.config.ServiceAccount
-	123, // 137: pomerium.config.ListSettingsRequest.filter:type_name -> google.protobuf.Struct
-	36,  // 138: pomerium.config.ListSettingsResponse.settings:type_name -> pomerium.config.Settings
-	10,  // 139: pomerium.config.GetServerInfoResponse.server_type:type_name -> pomerium.config.ServerType
-	41,  // 140: pomerium.config.UpdateKeyPairRequest.key_pair:type_name -> pomerium.config.KeyPair
-	124, // 141: pomerium.config.UpdateKeyPairRequest.update_mask:type_name -> google.protobuf.FieldMask
-	41,  // 142: pomerium.config.UpdateKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
-	34,  // 143: pomerium.config.UpdatePolicyRequest.policy:type_name -> pomerium.config.Policy
-	124, // 144: pomerium.config.UpdatePolicyRequest.update_mask:type_name -> google.protobuf.FieldMask
-	34,  // 145: pomerium.config.UpdatePolicyResponse.policy:type_name -> pomerium.config.Policy
-	25,  // 146: pomerium.config.UpdateRouteRequest.route:type_name -> pomerium.config.Route
-	124, // 147: pomerium.config.UpdateRouteRequest.update_mask:type_name -> google.protobuf.FieldMask
-	25,  // 148: pomerium.config.UpdateRouteResponse.route:type_name -> pomerium.config.Route
-	45,  // 149: pomerium.config.UpdateServiceAccountRequest.service_account:type_name -> pomerium.config.ServiceAccount
-	124, // 150: pomerium.config.UpdateServiceAccountRequest.update_mask:type_name -> google.protobuf.FieldMask
-	45,  // 151: pomerium.config.UpdateServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
-	36,  // 152: pomerium.config.UpdateSettingsRequest.settings:type_name -> pomerium.config.Settings
-	124, // 153: pomerium.config.UpdateSettingsRequest.update_mask:type_name -> google.protobuf.FieldMask
-	36,  // 154: pomerium.config.UpdateSettingsResponse.settings:type_name -> pomerium.config.Settings
-	122, // 155: pomerium.config.HealthCheck.timeout:type_name -> google.protobuf.Duration
-	122, // 156: pomerium.config.HealthCheck.interval:type_name -> google.protobuf.Duration
-	122, // 157: pomerium.config.HealthCheck.initial_jitter:type_name -> google.protobuf.Duration
-	122, // 158: pomerium.config.HealthCheck.interval_jitter:type_name -> google.protobuf.Duration
-	125, // 159: pomerium.config.HealthCheck.unhealthy_threshold:type_name -> google.protobuf.UInt32Value
-	125, // 160: pomerium.config.HealthCheck.healthy_threshold:type_name -> google.protobuf.UInt32Value
-	125, // 161: pomerium.config.HealthCheck.alt_port:type_name -> google.protobuf.UInt32Value
-	126, // 162: pomerium.config.HealthCheck.reuse_connection:type_name -> google.protobuf.BoolValue
-	118, // 163: pomerium.config.HealthCheck.http_health_check:type_name -> pomerium.config.HealthCheck.HttpHealthCheck
-	119, // 164: pomerium.config.HealthCheck.tcp_health_check:type_name -> pomerium.config.HealthCheck.TcpHealthCheck
-	120, // 165: pomerium.config.HealthCheck.grpc_health_check:type_name -> pomerium.config.HealthCheck.GrpcHealthCheck
-	122, // 166: pomerium.config.HealthCheck.no_traffic_interval:type_name -> google.protobuf.Duration
-	122, // 167: pomerium.config.HealthCheck.no_traffic_healthy_interval:type_name -> google.protobuf.Duration
-	122, // 168: pomerium.config.HealthCheck.unhealthy_interval:type_name -> google.protobuf.Duration
-	122, // 169: pomerium.config.HealthCheck.unhealthy_edge_interval:type_name -> google.protobuf.Duration
-	122, // 170: pomerium.config.HealthCheck.healthy_edge_interval:type_name -> google.protobuf.Duration
-	123, // 171: pomerium.config.HealthCheck.transport_socket_match_criteria:type_name -> google.protobuf.Struct
-	125, // 172: pomerium.config.OutlierDetection.consecutive_5xx:type_name -> google.protobuf.UInt32Value
-	122, // 173: pomerium.config.OutlierDetection.interval:type_name -> google.protobuf.Duration
-	122, // 174: pomerium.config.OutlierDetection.base_ejection_time:type_name -> google.protobuf.Duration
-	125, // 175: pomerium.config.OutlierDetection.max_ejection_percent:type_name -> google.protobuf.UInt32Value
-	125, // 176: pomerium.config.OutlierDetection.enforcing_consecutive_5xx:type_name -> google.protobuf.UInt32Value
-	125, // 177: pomerium.config.OutlierDetection.enforcing_success_rate:type_name -> google.protobuf.UInt32Value
-	125, // 178: pomerium.config.OutlierDetection.success_rate_minimum_hosts:type_name -> google.protobuf.UInt32Value
-	125, // 179: pomerium.config.OutlierDetection.success_rate_request_volume:type_name -> google.protobuf.UInt32Value
-	125, // 180: pomerium.config.OutlierDetection.success_rate_stdev_factor:type_name -> google.protobuf.UInt32Value
-	125, // 181: pomerium.config.OutlierDetection.consecutive_gateway_failure:type_name -> google.protobuf.UInt32Value
-	125, // 182: pomerium.config.OutlierDetection.enforcing_consecutive_gateway_failure:type_name -> google.protobuf.UInt32Value
-	125, // 183: pomerium.config.OutlierDetection.consecutive_local_origin_failure:type_name -> google.protobuf.UInt32Value
-	125, // 184: pomerium.config.OutlierDetection.enforcing_consecutive_local_origin_failure:type_name -> google.protobuf.UInt32Value
-	125, // 185: pomerium.config.OutlierDetection.enforcing_local_origin_success_rate:type_name -> google.protobuf.UInt32Value
-	125, // 186: pomerium.config.OutlierDetection.failure_percentage_threshold:type_name -> google.protobuf.UInt32Value
-	125, // 187: pomerium.config.OutlierDetection.enforcing_failure_percentage:type_name -> google.protobuf.UInt32Value
-	125, // 188: pomerium.config.OutlierDetection.enforcing_failure_percentage_local_origin:type_name -> google.protobuf.UInt32Value
-	125, // 189: pomerium.config.OutlierDetection.failure_percentage_minimum_hosts:type_name -> google.protobuf.UInt32Value
-	125, // 190: pomerium.config.OutlierDetection.failure_percentage_request_volume:type_name -> google.protobuf.UInt32Value
-	122, // 191: pomerium.config.OutlierDetection.max_ejection_time:type_name -> google.protobuf.Duration
-	122, // 192: pomerium.config.OutlierDetection.max_ejection_time_jitter:type_name -> google.protobuf.Duration
-	126, // 193: pomerium.config.OutlierDetection.successful_active_health_check_uneject_host:type_name -> google.protobuf.BoolValue
-	126, // 194: pomerium.config.OutlierDetection.always_eject_one_host:type_name -> google.protobuf.BoolValue
-	127, // 195: pomerium.config.Route.AllowedIdpClaimsEntry.value:type_name -> google.protobuf.ListValue
-	127, // 196: pomerium.config.Policy.AllowedIdpClaimsEntry.value:type_name -> google.protobuf.ListValue
-	107, // 197: pomerium.config.Settings.DataBrokerClusterNodes.nodes:type_name -> pomerium.config.Settings.DataBrokerClusterNode
-	23,  // 198: pomerium.config.Settings.IdentityProvidersEntry.value:type_name -> pomerium.config.IdentityProvider
-	14,  // 199: pomerium.config.HealthCheck.HealthStatusSet.statuses:type_name -> pomerium.config.HealthCheck.HealthStatus
-	117, // 200: pomerium.config.HealthCheck.HttpHealthCheck.send:type_name -> pomerium.config.HealthCheck.Payload
-	117, // 201: pomerium.config.HealthCheck.HttpHealthCheck.receive:type_name -> pomerium.config.HealthCheck.Payload
-	128, // 202: pomerium.config.HealthCheck.HttpHealthCheck.response_buffer_size:type_name -> google.protobuf.UInt64Value
-	116, // 203: pomerium.config.HealthCheck.HttpHealthCheck.expected_statuses:type_name -> pomerium.config.HealthCheck.Int64Range
-	116, // 204: pomerium.config.HealthCheck.HttpHealthCheck.retriable_statuses:type_name -> pomerium.config.HealthCheck.Int64Range
-	15,  // 205: pomerium.config.HealthCheck.HttpHealthCheck.codec_client_type:type_name -> pomerium.config.HealthCheck.CodecClientType
-	117, // 206: pomerium.config.HealthCheck.TcpHealthCheck.send:type_name -> pomerium.config.HealthCheck.Payload
-	117, // 207: pomerium.config.HealthCheck.TcpHealthCheck.receive:type_name -> pomerium.config.HealthCheck.Payload
-	46,  // 208: pomerium.config.ConfigService.CreateKeyPair:input_type -> pomerium.config.CreateKeyPairRequest
-	48,  // 209: pomerium.config.ConfigService.CreatePolicy:input_type -> pomerium.config.CreatePolicyRequest
-	50,  // 210: pomerium.config.ConfigService.CreateRoute:input_type -> pomerium.config.CreateRouteRequest
-	52,  // 211: pomerium.config.ConfigService.CreateServiceAccount:input_type -> pomerium.config.CreateServiceAccountRequest
-	54,  // 212: pomerium.config.ConfigService.DeleteKeyPair:input_type -> pomerium.config.DeleteKeyPairRequest
-	56,  // 213: pomerium.config.ConfigService.DeletePolicy:input_type -> pomerium.config.DeletePolicyRequest
-	58,  // 214: pomerium.config.ConfigService.DeleteRoute:input_type -> pomerium.config.DeleteRouteRequest
-	60,  // 215: pomerium.config.ConfigService.DeleteServiceAccount:input_type -> pomerium.config.DeleteServiceAccountRequest
-	62,  // 216: pomerium.config.ConfigService.GetKeyPair:input_type -> pomerium.config.GetKeyPairRequest
-	64,  // 217: pomerium.config.ConfigService.GetPolicy:input_type -> pomerium.config.GetPolicyRequest
-	66,  // 218: pomerium.config.ConfigService.GetRoute:input_type -> pomerium.config.GetRouteRequest
-	84,  // 219: pomerium.config.ConfigService.GetServerInfo:input_type -> pomerium.config.GetServerInfoRequest
-	68,  // 220: pomerium.config.ConfigService.GetServiceAccount:input_type -> pomerium.config.GetServiceAccountRequest
-	70,  // 221: pomerium.config.ConfigService.GetSettings:input_type -> pomerium.config.GetSettingsRequest
-	72,  // 222: pomerium.config.ConfigService.ListAvailableLogFields:input_type -> pomerium.config.ListAvailableLogFieldsRequest
-	74,  // 223: pomerium.config.ConfigService.ListKeyPairs:input_type -> pomerium.config.ListKeyPairsRequest
-	76,  // 224: pomerium.config.ConfigService.ListPolicies:input_type -> pomerium.config.ListPoliciesRequest
-	78,  // 225: pomerium.config.ConfigService.ListRoutes:input_type -> pomerium.config.ListRoutesRequest
-	80,  // 226: pomerium.config.ConfigService.ListServiceAccounts:input_type -> pomerium.config.ListServiceAccountsRequest
-	82,  // 227: pomerium.config.ConfigService.ListSettings:input_type -> pomerium.config.ListSettingsRequest
-	86,  // 228: pomerium.config.ConfigService.UpdateKeyPair:input_type -> pomerium.config.UpdateKeyPairRequest
-	88,  // 229: pomerium.config.ConfigService.UpdatePolicy:input_type -> pomerium.config.UpdatePolicyRequest
-	90,  // 230: pomerium.config.ConfigService.UpdateRoute:input_type -> pomerium.config.UpdateRouteRequest
-	92,  // 231: pomerium.config.ConfigService.UpdateServiceAccount:input_type -> pomerium.config.UpdateServiceAccountRequest
-	94,  // 232: pomerium.config.ConfigService.UpdateSettings:input_type -> pomerium.config.UpdateSettingsRequest
-	47,  // 233: pomerium.config.ConfigService.CreateKeyPair:output_type -> pomerium.config.CreateKeyPairResponse
-	49,  // 234: pomerium.config.ConfigService.CreatePolicy:output_type -> pomerium.config.CreatePolicyResponse
-	51,  // 235: pomerium.config.ConfigService.CreateRoute:output_type -> pomerium.config.CreateRouteResponse
-	53,  // 236: pomerium.config.ConfigService.CreateServiceAccount:output_type -> pomerium.config.CreateServiceAccountResponse
-	55,  // 237: pomerium.config.ConfigService.DeleteKeyPair:output_type -> pomerium.config.DeleteKeyPairResponse
-	57,  // 238: pomerium.config.ConfigService.DeletePolicy:output_type -> pomerium.config.DeletePolicyResponse
-	59,  // 239: pomerium.config.ConfigService.DeleteRoute:output_type -> pomerium.config.DeleteRouteResponse
-	61,  // 240: pomerium.config.ConfigService.DeleteServiceAccount:output_type -> pomerium.config.DeleteServiceAccountResponse
-	63,  // 241: pomerium.config.ConfigService.GetKeyPair:output_type -> pomerium.config.GetKeyPairResponse
-	65,  // 242: pomerium.config.ConfigService.GetPolicy:output_type -> pomerium.config.GetPolicyResponse
-	67,  // 243: pomerium.config.ConfigService.GetRoute:output_type -> pomerium.config.GetRouteResponse
-	85,  // 244: pomerium.config.ConfigService.GetServerInfo:output_type -> pomerium.config.GetServerInfoResponse
-	69,  // 245: pomerium.config.ConfigService.GetServiceAccount:output_type -> pomerium.config.GetServiceAccountResponse
-	71,  // 246: pomerium.config.ConfigService.GetSettings:output_type -> pomerium.config.GetSettingsResponse
-	73,  // 247: pomerium.config.ConfigService.ListAvailableLogFields:output_type -> pomerium.config.ListAvailableLogFieldsResponse
-	75,  // 248: pomerium.config.ConfigService.ListKeyPairs:output_type -> pomerium.config.ListKeyPairsResponse
-	77,  // 249: pomerium.config.ConfigService.ListPolicies:output_type -> pomerium.config.ListPoliciesResponse
-	79,  // 250: pomerium.config.ConfigService.ListRoutes:output_type -> pomerium.config.ListRoutesResponse
-	81,  // 251: pomerium.config.ConfigService.ListServiceAccounts:output_type -> pomerium.config.ListServiceAccountsResponse
-	83,  // 252: pomerium.config.ConfigService.ListSettings:output_type -> pomerium.config.ListSettingsResponse
-	87,  // 253: pomerium.config.ConfigService.UpdateKeyPair:output_type -> pomerium.config.UpdateKeyPairResponse
-	89,  // 254: pomerium.config.ConfigService.UpdatePolicy:output_type -> pomerium.config.UpdatePolicyResponse
-	91,  // 255: pomerium.config.ConfigService.UpdateRoute:output_type -> pomerium.config.UpdateRouteResponse
-	93,  // 256: pomerium.config.ConfigService.UpdateServiceAccount:output_type -> pomerium.config.UpdateServiceAccountResponse
-	95,  // 257: pomerium.config.ConfigService.UpdateSettings:output_type -> pomerium.config.UpdateSettingsResponse
-	233, // [233:258] is the sub-list for method output_type
-	208, // [208:233] is the sub-list for method input_type
-	208, // [208:208] is the sub-list for extension type_name
-	208, // [208:208] is the sub-list for extension extendee
-	0,   // [0:208] is the sub-list for field type_name
+	114, // 69: pomerium.config.Settings.data_sources:type_name -> pomerium.config.Settings.DataSource
+	1,   // 70: pomerium.config.Settings.bearer_token_format:type_name -> pomerium.config.BearerTokenFormat
+	124, // 71: pomerium.config.Settings.default_upstream_timeout:type_name -> google.protobuf.Duration
+	106, // 72: pomerium.config.Settings.metrics_certificate:type_name -> pomerium.config.Settings.Certificate
+	124, // 73: pomerium.config.Settings.otel_exporter_otlp_timeout:type_name -> google.protobuf.Duration
+	124, // 74: pomerium.config.Settings.otel_exporter_otlp_traces_timeout:type_name -> google.protobuf.Duration
+	124, // 75: pomerium.config.Settings.otel_bsp_schedule_delay:type_name -> google.protobuf.Duration
+	124, // 76: pomerium.config.Settings.grpc_client_timeout:type_name -> google.protobuf.Duration
+	108, // 77: pomerium.config.Settings.databroker_cluster_nodes:type_name -> pomerium.config.Settings.DataBrokerClusterNodes
+	39,  // 78: pomerium.config.Settings.downstream_mtls:type_name -> pomerium.config.DownstreamMtlsSettings
+	11,  // 79: pomerium.config.Settings.codec_type:type_name -> pomerium.config.CodecType
+	115, // 80: pomerium.config.Settings.runtime_flags:type_name -> pomerium.config.Settings.RuntimeFlagsEntry
+	21,  // 81: pomerium.config.Settings.circuit_breaker_thresholds:type_name -> pomerium.config.CircuitBreakerThresholds
+	109, // 82: pomerium.config.Settings.ssh_host_key_files:type_name -> pomerium.config.Settings.StringList
+	109, // 83: pomerium.config.Settings.ssh_host_keys:type_name -> pomerium.config.Settings.StringList
+	124, // 84: pomerium.config.Settings.ssh_two_person_approval_request_timeout:type_name -> google.protobuf.Duration
+	125, // 85: pomerium.config.Settings.directory_provider_options:type_name -> google.protobuf.Struct
+	124, // 86: pomerium.config.Settings.directory_provider_refresh_interval:type_name -> google.protobuf.Duration
+	124, // 87: pomerium.config.Settings.directory_provider_refresh_timeout:type_name -> google.protobuf.Duration
+	38,  // 88: pomerium.config.Settings.blob_storage:type_name -> pomerium.config.BlobStorageSettings
+	109, // 89: pomerium.config.Settings.allow_upgrades:type_name -> pomerium.config.Settings.StringList
+	109, // 90: pomerium.config.Settings.envoy_dynamic_extensions:type_name -> pomerium.config.Settings.StringList
+	3,   // 91: pomerium.config.Settings.path_with_escaped_slashes_action:type_name -> pomerium.config.PathWithEscapedSlashesAction
+	2,   // 92: pomerium.config.Settings.headers_with_underscores_action:type_name -> pomerium.config.HeadersWithUnderscoresAction
+	32,  // 93: pomerium.config.Settings.oidc_bridge:type_name -> pomerium.config.OIDCBridge
+	35,  // 94: pomerium.config.Settings.enterprise:type_name -> pomerium.config.EnterpriseSettings
+	5,   // 95: pomerium.config.Settings.license_type:type_name -> pomerium.config.LicenseType
+	37,  // 96: pomerium.config.Settings.tailscale_listeners:type_name -> pomerium.config.TailscaleListenerSettings
+	123, // 97: pomerium.config.Settings.created_at:type_name -> google.protobuf.Timestamp
+	123, // 98: pomerium.config.Settings.modified_at:type_name -> google.protobuf.Timestamp
+	109, // 99: pomerium.config.Settings.readonly_console_audiences:type_name -> pomerium.config.Settings.StringList
+	7,   // 100: pomerium.config.DownstreamMtlsSettings.enforcement:type_name -> pomerium.config.MtlsEnforcementMode
+	40,  // 101: pomerium.config.DownstreamMtlsSettings.match_subject_alt_names:type_name -> pomerium.config.SANMatcher
+	13,  // 102: pomerium.config.SANMatcher.san_type:type_name -> pomerium.config.SANMatcher.SANType
+	123, // 103: pomerium.config.KeyPair.created_at:type_name -> google.protobuf.Timestamp
+	123, // 104: pomerium.config.KeyPair.modified_at:type_name -> google.protobuf.Timestamp
+	9,   // 105: pomerium.config.KeyPair.status:type_name -> pomerium.config.KeyPairStatus
+	8,   // 106: pomerium.config.KeyPair.origin:type_name -> pomerium.config.KeyPairOrigin
+	44,  // 107: pomerium.config.KeyPair.certificate_info:type_name -> pomerium.config.CertificateInfo
+	43,  // 108: pomerium.config.CertificateInfo.issuer:type_name -> pomerium.config.Name
+	43,  // 109: pomerium.config.CertificateInfo.subject:type_name -> pomerium.config.Name
+	123, // 110: pomerium.config.CertificateInfo.not_before:type_name -> google.protobuf.Timestamp
+	123, // 111: pomerium.config.CertificateInfo.not_after:type_name -> google.protobuf.Timestamp
+	42,  // 112: pomerium.config.CertificateInfo.key_usage:type_name -> pomerium.config.KeyUsage
+	123, // 113: pomerium.config.ServiceAccount.expires_at:type_name -> google.protobuf.Timestamp
+	123, // 114: pomerium.config.ServiceAccount.created_at:type_name -> google.protobuf.Timestamp
+	123, // 115: pomerium.config.ServiceAccount.modified_at:type_name -> google.protobuf.Timestamp
+	123, // 116: pomerium.config.ServiceAccount.accessed_at:type_name -> google.protobuf.Timestamp
+	41,  // 117: pomerium.config.CreateKeyPairRequest.key_pair:type_name -> pomerium.config.KeyPair
+	41,  // 118: pomerium.config.CreateKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
+	34,  // 119: pomerium.config.CreatePolicyRequest.policy:type_name -> pomerium.config.Policy
+	34,  // 120: pomerium.config.CreatePolicyResponse.policy:type_name -> pomerium.config.Policy
+	25,  // 121: pomerium.config.CreateRouteRequest.route:type_name -> pomerium.config.Route
+	25,  // 122: pomerium.config.CreateRouteResponse.route:type_name -> pomerium.config.Route
+	45,  // 123: pomerium.config.CreateServiceAccountRequest.service_account:type_name -> pomerium.config.ServiceAccount
+	45,  // 124: pomerium.config.CreateServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
+	41,  // 125: pomerium.config.GetKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
+	34,  // 126: pomerium.config.GetPolicyResponse.policy:type_name -> pomerium.config.Policy
+	25,  // 127: pomerium.config.GetRouteResponse.route:type_name -> pomerium.config.Route
+	45,  // 128: pomerium.config.GetServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
+	36,  // 129: pomerium.config.GetSettingsResponse.settings:type_name -> pomerium.config.Settings
+	125, // 130: pomerium.config.ListKeyPairsRequest.filter:type_name -> google.protobuf.Struct
+	41,  // 131: pomerium.config.ListKeyPairsResponse.key_pairs:type_name -> pomerium.config.KeyPair
+	125, // 132: pomerium.config.ListPoliciesRequest.filter:type_name -> google.protobuf.Struct
+	34,  // 133: pomerium.config.ListPoliciesResponse.policies:type_name -> pomerium.config.Policy
+	125, // 134: pomerium.config.ListRoutesRequest.filter:type_name -> google.protobuf.Struct
+	25,  // 135: pomerium.config.ListRoutesResponse.routes:type_name -> pomerium.config.Route
+	125, // 136: pomerium.config.ListServiceAccountsRequest.filter:type_name -> google.protobuf.Struct
+	45,  // 137: pomerium.config.ListServiceAccountsResponse.service_accounts:type_name -> pomerium.config.ServiceAccount
+	125, // 138: pomerium.config.ListSettingsRequest.filter:type_name -> google.protobuf.Struct
+	36,  // 139: pomerium.config.ListSettingsResponse.settings:type_name -> pomerium.config.Settings
+	10,  // 140: pomerium.config.GetServerInfoResponse.server_type:type_name -> pomerium.config.ServerType
+	41,  // 141: pomerium.config.UpdateKeyPairRequest.key_pair:type_name -> pomerium.config.KeyPair
+	126, // 142: pomerium.config.UpdateKeyPairRequest.update_mask:type_name -> google.protobuf.FieldMask
+	41,  // 143: pomerium.config.UpdateKeyPairResponse.key_pair:type_name -> pomerium.config.KeyPair
+	34,  // 144: pomerium.config.UpdatePolicyRequest.policy:type_name -> pomerium.config.Policy
+	126, // 145: pomerium.config.UpdatePolicyRequest.update_mask:type_name -> google.protobuf.FieldMask
+	34,  // 146: pomerium.config.UpdatePolicyResponse.policy:type_name -> pomerium.config.Policy
+	25,  // 147: pomerium.config.UpdateRouteRequest.route:type_name -> pomerium.config.Route
+	126, // 148: pomerium.config.UpdateRouteRequest.update_mask:type_name -> google.protobuf.FieldMask
+	25,  // 149: pomerium.config.UpdateRouteResponse.route:type_name -> pomerium.config.Route
+	45,  // 150: pomerium.config.UpdateServiceAccountRequest.service_account:type_name -> pomerium.config.ServiceAccount
+	126, // 151: pomerium.config.UpdateServiceAccountRequest.update_mask:type_name -> google.protobuf.FieldMask
+	45,  // 152: pomerium.config.UpdateServiceAccountResponse.service_account:type_name -> pomerium.config.ServiceAccount
+	36,  // 153: pomerium.config.UpdateSettingsRequest.settings:type_name -> pomerium.config.Settings
+	126, // 154: pomerium.config.UpdateSettingsRequest.update_mask:type_name -> google.protobuf.FieldMask
+	36,  // 155: pomerium.config.UpdateSettingsResponse.settings:type_name -> pomerium.config.Settings
+	124, // 156: pomerium.config.HealthCheck.timeout:type_name -> google.protobuf.Duration
+	124, // 157: pomerium.config.HealthCheck.interval:type_name -> google.protobuf.Duration
+	124, // 158: pomerium.config.HealthCheck.initial_jitter:type_name -> google.protobuf.Duration
+	124, // 159: pomerium.config.HealthCheck.interval_jitter:type_name -> google.protobuf.Duration
+	127, // 160: pomerium.config.HealthCheck.unhealthy_threshold:type_name -> google.protobuf.UInt32Value
+	127, // 161: pomerium.config.HealthCheck.healthy_threshold:type_name -> google.protobuf.UInt32Value
+	127, // 162: pomerium.config.HealthCheck.alt_port:type_name -> google.protobuf.UInt32Value
+	128, // 163: pomerium.config.HealthCheck.reuse_connection:type_name -> google.protobuf.BoolValue
+	120, // 164: pomerium.config.HealthCheck.http_health_check:type_name -> pomerium.config.HealthCheck.HttpHealthCheck
+	121, // 165: pomerium.config.HealthCheck.tcp_health_check:type_name -> pomerium.config.HealthCheck.TcpHealthCheck
+	122, // 166: pomerium.config.HealthCheck.grpc_health_check:type_name -> pomerium.config.HealthCheck.GrpcHealthCheck
+	124, // 167: pomerium.config.HealthCheck.no_traffic_interval:type_name -> google.protobuf.Duration
+	124, // 168: pomerium.config.HealthCheck.no_traffic_healthy_interval:type_name -> google.protobuf.Duration
+	124, // 169: pomerium.config.HealthCheck.unhealthy_interval:type_name -> google.protobuf.Duration
+	124, // 170: pomerium.config.HealthCheck.unhealthy_edge_interval:type_name -> google.protobuf.Duration
+	124, // 171: pomerium.config.HealthCheck.healthy_edge_interval:type_name -> google.protobuf.Duration
+	125, // 172: pomerium.config.HealthCheck.transport_socket_match_criteria:type_name -> google.protobuf.Struct
+	127, // 173: pomerium.config.OutlierDetection.consecutive_5xx:type_name -> google.protobuf.UInt32Value
+	124, // 174: pomerium.config.OutlierDetection.interval:type_name -> google.protobuf.Duration
+	124, // 175: pomerium.config.OutlierDetection.base_ejection_time:type_name -> google.protobuf.Duration
+	127, // 176: pomerium.config.OutlierDetection.max_ejection_percent:type_name -> google.protobuf.UInt32Value
+	127, // 177: pomerium.config.OutlierDetection.enforcing_consecutive_5xx:type_name -> google.protobuf.UInt32Value
+	127, // 178: pomerium.config.OutlierDetection.enforcing_success_rate:type_name -> google.protobuf.UInt32Value
+	127, // 179: pomerium.config.OutlierDetection.success_rate_minimum_hosts:type_name -> google.protobuf.UInt32Value
+	127, // 180: pomerium.config.OutlierDetection.success_rate_request_volume:type_name -> google.protobuf.UInt32Value
+	127, // 181: pomerium.config.OutlierDetection.success_rate_stdev_factor:type_name -> google.protobuf.UInt32Value
+	127, // 182: pomerium.config.OutlierDetection.consecutive_gateway_failure:type_name -> google.protobuf.UInt32Value
+	127, // 183: pomerium.config.OutlierDetection.enforcing_consecutive_gateway_failure:type_name -> google.protobuf.UInt32Value
+	127, // 184: pomerium.config.OutlierDetection.consecutive_local_origin_failure:type_name -> google.protobuf.UInt32Value
+	127, // 185: pomerium.config.OutlierDetection.enforcing_consecutive_local_origin_failure:type_name -> google.protobuf.UInt32Value
+	127, // 186: pomerium.config.OutlierDetection.enforcing_local_origin_success_rate:type_name -> google.protobuf.UInt32Value
+	127, // 187: pomerium.config.OutlierDetection.failure_percentage_threshold:type_name -> google.protobuf.UInt32Value
+	127, // 188: pomerium.config.OutlierDetection.enforcing_failure_percentage:type_name -> google.protobuf.UInt32Value
+	127, // 189: pomerium.config.OutlierDetection.enforcing_failure_percentage_local_origin:type_name -> google.protobuf.UInt32Value
+	127, // 190: pomerium.config.OutlierDetection.failure_percentage_minimum_hosts:type_name -> google.protobuf.UInt32Value
+	127, // 191: pomerium.config.OutlierDetection.failure_percentage_request_volume:type_name -> google.protobuf.UInt32Value
+	124, // 192: pomerium.config.OutlierDetection.max_ejection_time:type_name -> google.protobuf.Duration
+	124, // 193: pomerium.config.OutlierDetection.max_ejection_time_jitter:type_name -> google.protobuf.Duration
+	128, // 194: pomerium.config.OutlierDetection.successful_active_health_check_uneject_host:type_name -> google.protobuf.BoolValue
+	128, // 195: pomerium.config.OutlierDetection.always_eject_one_host:type_name -> google.protobuf.BoolValue
+	129, // 196: pomerium.config.Route.AllowedIdpClaimsEntry.value:type_name -> google.protobuf.ListValue
+	129, // 197: pomerium.config.Policy.AllowedIdpClaimsEntry.value:type_name -> google.protobuf.ListValue
+	107, // 198: pomerium.config.Settings.DataBrokerClusterNodes.nodes:type_name -> pomerium.config.Settings.DataBrokerClusterNode
+	23,  // 199: pomerium.config.Settings.IdentityProvidersEntry.value:type_name -> pomerium.config.IdentityProvider
+	116, // 200: pomerium.config.Settings.DataSource.schema:type_name -> pomerium.config.Settings.DataSource.SchemaEntry
+	14,  // 201: pomerium.config.HealthCheck.HealthStatusSet.statuses:type_name -> pomerium.config.HealthCheck.HealthStatus
+	119, // 202: pomerium.config.HealthCheck.HttpHealthCheck.send:type_name -> pomerium.config.HealthCheck.Payload
+	119, // 203: pomerium.config.HealthCheck.HttpHealthCheck.receive:type_name -> pomerium.config.HealthCheck.Payload
+	130, // 204: pomerium.config.HealthCheck.HttpHealthCheck.response_buffer_size:type_name -> google.protobuf.UInt64Value
+	118, // 205: pomerium.config.HealthCheck.HttpHealthCheck.expected_statuses:type_name -> pomerium.config.HealthCheck.Int64Range
+	118, // 206: pomerium.config.HealthCheck.HttpHealthCheck.retriable_statuses:type_name -> pomerium.config.HealthCheck.Int64Range
+	15,  // 207: pomerium.config.HealthCheck.HttpHealthCheck.codec_client_type:type_name -> pomerium.config.HealthCheck.CodecClientType
+	119, // 208: pomerium.config.HealthCheck.TcpHealthCheck.send:type_name -> pomerium.config.HealthCheck.Payload
+	119, // 209: pomerium.config.HealthCheck.TcpHealthCheck.receive:type_name -> pomerium.config.HealthCheck.Payload
+	46,  // 210: pomerium.config.ConfigService.CreateKeyPair:input_type -> pomerium.config.CreateKeyPairRequest
+	48,  // 211: pomerium.config.ConfigService.CreatePolicy:input_type -> pomerium.config.CreatePolicyRequest
+	50,  // 212: pomerium.config.ConfigService.CreateRoute:input_type -> pomerium.config.CreateRouteRequest
+	52,  // 213: pomerium.config.ConfigService.CreateServiceAccount:input_type -> pomerium.config.CreateServiceAccountRequest
+	54,  // 214: pomerium.config.ConfigService.DeleteKeyPair:input_type -> pomerium.config.DeleteKeyPairRequest
+	56,  // 215: pomerium.config.ConfigService.DeletePolicy:input_type -> pomerium.config.DeletePolicyRequest
+	58,  // 216: pomerium.config.ConfigService.DeleteRoute:input_type -> pomerium.config.DeleteRouteRequest
+	60,  // 217: pomerium.config.ConfigService.DeleteServiceAccount:input_type -> pomerium.config.DeleteServiceAccountRequest
+	62,  // 218: pomerium.config.ConfigService.GetKeyPair:input_type -> pomerium.config.GetKeyPairRequest
+	64,  // 219: pomerium.config.ConfigService.GetPolicy:input_type -> pomerium.config.GetPolicyRequest
+	66,  // 220: pomerium.config.ConfigService.GetRoute:input_type -> pomerium.config.GetRouteRequest
+	84,  // 221: pomerium.config.ConfigService.GetServerInfo:input_type -> pomerium.config.GetServerInfoRequest
+	68,  // 222: pomerium.config.ConfigService.GetServiceAccount:input_type -> pomerium.config.GetServiceAccountRequest
+	70,  // 223: pomerium.config.ConfigService.GetSettings:input_type -> pomerium.config.GetSettingsRequest
+	72,  // 224: pomerium.config.ConfigService.ListAvailableLogFields:input_type -> pomerium.config.ListAvailableLogFieldsRequest
+	74,  // 225: pomerium.config.ConfigService.ListKeyPairs:input_type -> pomerium.config.ListKeyPairsRequest
+	76,  // 226: pomerium.config.ConfigService.ListPolicies:input_type -> pomerium.config.ListPoliciesRequest
+	78,  // 227: pomerium.config.ConfigService.ListRoutes:input_type -> pomerium.config.ListRoutesRequest
+	80,  // 228: pomerium.config.ConfigService.ListServiceAccounts:input_type -> pomerium.config.ListServiceAccountsRequest
+	82,  // 229: pomerium.config.ConfigService.ListSettings:input_type -> pomerium.config.ListSettingsRequest
+	86,  // 230: pomerium.config.ConfigService.UpdateKeyPair:input_type -> pomerium.config.UpdateKeyPairRequest
+	88,  // 231: pomerium.config.ConfigService.UpdatePolicy:input_type -> pomerium.config.UpdatePolicyRequest
+	90,  // 232: pomerium.config.ConfigService.UpdateRoute:input_type -> pomerium.config.UpdateRouteRequest
+	92,  // 233: pomerium.config.ConfigService.UpdateServiceAccount:input_type -> pomerium.config.UpdateServiceAccountRequest
+	94,  // 234: pomerium.config.ConfigService.UpdateSettings:input_type -> pomerium.config.UpdateSettingsRequest
+	47,  // 235: pomerium.config.ConfigService.CreateKeyPair:output_type -> pomerium.config.CreateKeyPairResponse
+	49,  // 236: pomerium.config.ConfigService.CreatePolicy:output_type -> pomerium.config.CreatePolicyResponse
+	51,  // 237: pomerium.config.ConfigService.CreateRoute:output_type -> pomerium.config.CreateRouteResponse
+	53,  // 238: pomerium.config.ConfigService.CreateServiceAccount:output_type -> pomerium.config.CreateServiceAccountResponse
+	55,  // 239: pomerium.config.ConfigService.DeleteKeyPair:output_type -> pomerium.config.DeleteKeyPairResponse
+	57,  // 240: pomerium.config.ConfigService.DeletePolicy:output_type -> pomerium.config.DeletePolicyResponse
+	59,  // 241: pomerium.config.ConfigService.DeleteRoute:output_type -> pomerium.config.DeleteRouteResponse
+	61,  // 242: pomerium.config.ConfigService.DeleteServiceAccount:output_type -> pomerium.config.DeleteServiceAccountResponse
+	63,  // 243: pomerium.config.ConfigService.GetKeyPair:output_type -> pomerium.config.GetKeyPairResponse
+	65,  // 244: pomerium.config.ConfigService.GetPolicy:output_type -> pomerium.config.GetPolicyResponse
+	67,  // 245: pomerium.config.ConfigService.GetRoute:output_type -> pomerium.config.GetRouteResponse
+	85,  // 246: pomerium.config.ConfigService.GetServerInfo:output_type -> pomerium.config.GetServerInfoResponse
+	69,  // 247: pomerium.config.ConfigService.GetServiceAccount:output_type -> pomerium.config.GetServiceAccountResponse
+	71,  // 248: pomerium.config.ConfigService.GetSettings:output_type -> pomerium.config.GetSettingsResponse
+	73,  // 249: pomerium.config.ConfigService.ListAvailableLogFields:output_type -> pomerium.config.ListAvailableLogFieldsResponse
+	75,  // 250: pomerium.config.ConfigService.ListKeyPairs:output_type -> pomerium.config.ListKeyPairsResponse
+	77,  // 251: pomerium.config.ConfigService.ListPolicies:output_type -> pomerium.config.ListPoliciesResponse
+	79,  // 252: pomerium.config.ConfigService.ListRoutes:output_type -> pomerium.config.ListRoutesResponse
+	81,  // 253: pomerium.config.ConfigService.ListServiceAccounts:output_type -> pomerium.config.ListServiceAccountsResponse
+	83,  // 254: pomerium.config.ConfigService.ListSettings:output_type -> pomerium.config.ListSettingsResponse
+	87,  // 255: pomerium.config.ConfigService.UpdateKeyPair:output_type -> pomerium.config.UpdateKeyPairResponse
+	89,  // 256: pomerium.config.ConfigService.UpdatePolicy:output_type -> pomerium.config.UpdatePolicyResponse
+	91,  // 257: pomerium.config.ConfigService.UpdateRoute:output_type -> pomerium.config.UpdateRouteResponse
+	93,  // 258: pomerium.config.ConfigService.UpdateServiceAccount:output_type -> pomerium.config.UpdateServiceAccountResponse
+	95,  // 259: pomerium.config.ConfigService.UpdateSettings:output_type -> pomerium.config.UpdateSettingsResponse
+	235, // [235:260] is the sub-list for method output_type
+	210, // [210:235] is the sub-list for method input_type
+	210, // [210:210] is the sub-list for extension type_name
+	210, // [210:210] is the sub-list for extension extendee
+	0,   // [0:210] is the sub-list for field type_name
 }
 
 func init() { file_config_proto_init() }
@@ -12284,7 +12407,7 @@ func file_config_proto_init() {
 	}
 	file_config_proto_msgTypes[82].OneofWrappers = []any{}
 	file_config_proto_msgTypes[91].OneofWrappers = []any{}
-	file_config_proto_msgTypes[101].OneofWrappers = []any{
+	file_config_proto_msgTypes[103].OneofWrappers = []any{
 		(*HealthCheck_Payload_Text)(nil),
 		(*HealthCheck_Payload_Binary)(nil),
 	}
@@ -12294,7 +12417,7 @@ func file_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_config_proto_rawDesc), len(file_config_proto_rawDesc)),
 			NumEnums:      16,
-			NumMessages:   105,
+			NumMessages:   107,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

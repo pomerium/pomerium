@@ -2,6 +2,7 @@
 package generator
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -62,6 +63,9 @@ func (g *Generator) Generate(policy *parser.Policy) (*ast.Module, error) {
 		for _, policyRule := range policy.Rules {
 			if policyRule.Action != action {
 				continue
+			}
+			if policyRule.CEL != "" {
+				return nil, errors.New("a CEL rule cannot be converted to rego")
 			}
 
 			if len(policyRule.And) > 0 {

@@ -235,7 +235,7 @@ func (src *ConfigSource) buildNewConfigLocked(ctx context.Context, cfg *config.C
 	}
 
 	src.addPolicies(ctx, cfg, policies)
-	return nil
+	return cfg.Options.ValidatePolicies()
 }
 
 func (src *ConfigSource) applySettingsLocked(ctx context.Context, cfg *config.Config) {
@@ -458,6 +458,7 @@ func (s *versionedConfigSyncerHandler) UpdateRecords(ctx context.Context, _ uint
 		if cfgpb.IsApplicable(versions) {
 			s.src.dbVersionedConfigs[record.GetId()] = dbConfig{cfgpb.Config, record.Version}
 		} else {
+			delete(s.src.dbVersionedConfigs, record.GetId())
 			log.Ctx(ctx).Debug().
 				Str("id", record.Id).
 				Str("name", cfgpb.Config.GetName()).

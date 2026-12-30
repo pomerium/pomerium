@@ -9,10 +9,13 @@ import (
 )
 
 type evaluatorConfig struct {
+	DataSources                                       []config.DataSource
+	Explain                                           bool
 	Policies                                          []*config.Policy `hash:"-"`
 	ClientCA                                          []byte
 	ClientCRL                                         []byte
 	AddDefaultClientCertificateRule                   bool
+	CompareWithOPA                                    bool
 	ClientCertConstraints                             ClientCertConstraints
 	SigningKey                                        []byte
 	AuthenticateURL                                   string
@@ -37,6 +40,28 @@ func getConfig(options ...Option) *evaluatorConfig {
 		o(cfg)
 	}
 	return cfg
+}
+
+// WithDataSources sets the external data sources in the config.
+func WithDataSources(sources ...config.DataSource) Option {
+	return func(cfg *evaluatorConfig) {
+		cfg.DataSources = sources
+	}
+}
+
+// WithExplanations makes the evaluator explain every decision, which costs more
+// than deciding it.
+func WithExplanations(enabled bool) Option {
+	return func(cfg *evaluatorConfig) {
+		cfg.Explain = enabled
+	}
+}
+
+// WithCompareWithOPA lets OPA decide and logs where the policy engine differs.
+func WithCompareWithOPA(enabled bool) Option {
+	return func(cfg *evaluatorConfig) {
+		cfg.CompareWithOPA = enabled
+	}
 }
 
 // WithPolicies sets the policies in the config.

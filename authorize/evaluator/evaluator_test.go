@@ -3,25 +3,32 @@ package evaluator
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/databroker"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
+	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
@@ -645,6 +652,40 @@ func TestPolicyEvaluatorReuse(t *testing.T) {
 		assertNoneReused(t, WithJWTGroupsFilter(config.NewJWTGroupsFilter([]string{"group1", "group2"})))
 	})
 
+	t.Run("only the rules matter", func(t *testing.T) {
+		route := func(change func(*config.Policy)) *config.Policy {
+			ppl, err := parser.ParseYAML(strings.NewReader("allow: user.authenticated"))
+			require.NoError(t, err)
+			p := &config.Policy{
+				ID: "r", From: "https://a.example.com", To: singleToURL("https://to1.example.com"),
+				Policy:         &config.PPLPolicy{Policy: ppl},
+				SubPolicies:    []config.SubPolicy{{ID: "p", SourcePPL: "deny: device.approved"}},
+				UpstreamTunnel: &config.UpstreamTunnel{SSHPolicy: &config.PPLPolicy{Policy: ppl}},
+			}
+			change(p)
+			return p
+		}
+		before, err := New(ctx, store, nil, WithPolicies([]*config.Policy{route(func(*config.Policy) {})}))
+		require.NoError(t, err)
+		reused := func(change func(*config.Policy)) bool {
+			after, err := New(ctx, store, before, WithPolicies([]*config.Policy{route(change)}))
+			require.NoError(t, err)
+			return before.policyEvaluators["r"] == after.policyEvaluators["r"]
+		}
+		other, err := parser.ParseYAML(strings.NewReader("allow: device.approved"))
+		require.NoError(t, err)
+
+		assert.True(t, reused(func(p *config.Policy) { p.To = singleToURL("https://to2.example.com") }))
+		assert.True(t, reused(func(p *config.Policy) { p.SetRequestHeaders = map[string]string{"a": "b"} }))
+		assert.False(t, reused(func(p *config.Policy) { p.Policy = &config.PPLPolicy{Policy: other} }))
+		assert.False(t, reused(func(p *config.Policy) { p.AllowAnyAuthenticatedUser = true }))
+		assert.False(t, reused(func(p *config.Policy) { p.SubPolicies[0].SourcePPL = "deny: device.registered" }))
+		assert.False(t, reused(func(p *config.Policy) { p.SubPolicies[0].Remediation = "ask IT" }))
+		assert.False(t, reused(func(p *config.Policy) { p.SubPolicies = nil }))
+		assert.False(t, reused(func(p *config.Policy) { p.UpstreamTunnel.SSHPolicy = &config.PPLPolicy{Policy: other} }))
+		assert.False(t, reused(func(p *config.Policy) { p.UpstreamTunnel = nil }))
+	})
+
 	// If some policies have changed, but the evaluatorConfig is otherwise
 	// identical, only evaluators for the changed policies should be updated.
 	t.Run("policies changed", func(t *testing.T) {
@@ -727,4 +768,145 @@ func TestGetJWTAssertionKeys(t *testing.T) {
 	keys = getJWTAssertionKeys(t.Context(), getConfig(WithSigningKey(invalid)))
 	assert.Empty(t, keys.Keys)
 	assert.Error(t, verifyJWTAssertion(signTestJWT(t, jwks[0], "user1", now.Add(time.Minute)), keys, now))
+}
+
+type countingQuerier struct {
+	storage.Querier
+	reads map[string]int
+}
+
+func (q countingQuerier) Query(ctx context.Context, req *databrokerpb.QueryRequest, opts ...grpc.CallOption) (*databrokerpb.QueryResponse, error) {
+	q.reads[req.GetType()]++
+	return q.Querier.Query(ctx, req, opts...)
+}
+
+func TestHeadersOnlyIfAllowed(t *testing.T) {
+	t.Parallel()
+
+	key, err := cryptutil.NewSigningKey()
+	require.NoError(t, err)
+	encodedKey, err := cryptutil.EncodePrivateKey(key)
+	require.NoError(t, err)
+
+	for source, allowed := range map[string]bool{
+		"allow: user.email == 'a@example.com'": true,
+		"allow: user.email == 'b@example.com'": false,
+		"allow: device.registered":             false,
+		// an old kind of rule matches, but the client is sent to register a device
+		"allow: {nor: [{device: {is: x}}]}":                                             false,
+		"- allow: user.email == 'a@example.com'\n- deny: user.email == 'a@example.com'": false,
+	} {
+		ppl, err := parser.ParseYAML(strings.NewReader(source))
+		require.NoError(t, err)
+		route := &config.Policy{
+			From: "https://a.example.com", To: singleToURL("https://b.example.com"),
+			Policy:                        &config.PPLPolicy{Policy: ppl},
+			KubernetesServiceAccountToken: "secret",
+		}
+		q := countingQuerier{storage.NewStaticQuerier(
+			&session.Session{Id: "s", UserId: "u"}, &user.User{Id: "u", Email: "a@example.com"},
+		), map[string]int{}}
+		ctx := storage.WithQuerier(t.Context(), q)
+		e, err := New(ctx, store.New(), nil, WithPolicies([]*config.Policy{route}), WithSigningKey(encodedKey))
+		require.NoError(t, err)
+		res, err := e.Evaluate(ctx, &Request{Policy: route, Session: RequestSession{ID: "s"}})
+		require.NoError(t, err)
+
+		assert.Equal(t, allowed, res.Answer() == engine.AnswerGrant, source)
+		if allowed {
+			assert.NotEmpty(t, res.Headers.Get("X-Pomerium-Jwt-Assertion"), source)
+			assert.Equal(t, "Bearer secret", res.Headers.Get("Authorization"), source)
+		} else {
+			assert.Empty(t, res.Headers, source)
+			assert.Empty(t, res.DynamicMetadata, source)
+		}
+		for recordType, n := range q.reads {
+			assert.LessOrEqual(t, n, 1, "%s: %s", source, recordType)
+		}
+	}
+}
+
+func TestMissingPolicyRefuses(t *testing.T) {
+	t.Parallel()
+
+	bundle := databroker.NewConfigBundle()
+	bundle.Policies["p1"] = &configpb.Policy{Id: new("p1"), SourcePpl: new("allow: {or: [{accept: true}]}")}
+	bundle.Routes["r1"] = &configpb.Route{
+		Id: new("r1"), From: "https://a.example.com", To: []string{"https://b.example.com"},
+		PolicyIds: []string{"p1", "gone"}, UpstreamTunnel: &configpb.UpstreamTunnel{SshPolicyId: new("gone")},
+	}
+	p, err := config.NewPolicyFromProto(bundle.Snapshot("test").GetRoutes()[0])
+	require.NoError(t, err)
+	require.NoError(t, p.Validate())
+	e, err := NewPolicyEvaluator(t.Context(), store.New(), p, false)
+	require.NoError(t, err)
+	opa, err := NewOPAPolicyEvaluator(t.Context(), store.New(), p, false)
+	require.NoError(t, err)
+	for _, mode := range []SSHEvalMode{EvalModeDefault, EvalModeReverseTunnel} {
+		req := &PolicyRequest{SSH: RequestSSH{EvalMode: mode}}
+		res, err := e.Evaluate(t.Context(), req)
+		require.NoError(t, err)
+		assert.True(t, res.Deny.Value)
+		res, err = opa.EvaluateAt(t.Context(), req, time.Now())
+		require.NoError(t, err)
+		assert.True(t, res.Deny.Value, "an older proxy must refuse too")
+	}
+}
+
+func BenchmarkRequest(b *testing.B) {
+	key, err := cryptutil.NewSigningKey()
+	require.NoError(b, err)
+	encodedKey, err := cryptutil.EncodePrivateKey(key)
+	require.NoError(b, err)
+	current := &session.Session{Id: "s", UserId: "u"}
+	ctx := storage.WithQuerier(b.Context(), storage.NewStaticQuerier(current, &user.User{Id: "u", Email: "a@example.com"}))
+	for name, source := range map[string]string{
+		"allowed": "allow: user.email == 'a@example.com'",
+		"refused": "allow: user.email == 'b@example.com'",
+	} {
+		ppl, err := parser.ParseYAML(strings.NewReader(source))
+		require.NoError(b, err)
+		route := &config.Policy{From: "https://a.example.com", To: singleToURL("https://b.example.com"), Policy: &config.PPLPolicy{Policy: ppl}}
+		e, err := New(ctx, store.New(), nil, WithPolicies([]*config.Policy{route}), WithSigningKey(encodedKey))
+		require.NoError(b, err)
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				req := &Request{Policy: route}
+				req.SetSession(current)
+				if _, err := e.Evaluate(ctx, req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkChangeOneOf1000(b *testing.B) {
+	routes := func(change func(*config.Policy)) []*config.Policy {
+		out := make([]*config.Policy, 1000)
+		for i := range out {
+			ppl, err := parser.ParseYAML(strings.NewReader(fmt.Sprintf("allow: user.email == 'u%d@example.com'", i)))
+			require.NoError(b, err)
+			out[i] = &config.Policy{ID: fmt.Sprint(i), From: "https://a.example.com", To: singleToURL("https://b.example.com"), Policy: &config.PPLPolicy{Policy: ppl}}
+		}
+		change(out[500])
+		return out
+	}
+	st := store.New()
+	before, err := New(b.Context(), st, nil, WithPolicies(routes(func(*config.Policy) {})))
+	require.NoError(b, err)
+	for name, change := range map[string]func(*config.Policy){
+		"policy": func(p *config.Policy) { p.AllowAnyAuthenticatedUser = true },
+		"header": func(p *config.Policy) { p.SetRequestHeaders = map[string]string{"a": "b"} },
+	} {
+		after := routes(change)
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := New(b.Context(), st, before, WithPolicies(after)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
 }

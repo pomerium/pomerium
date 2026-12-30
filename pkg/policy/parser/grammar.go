@@ -2,7 +2,9 @@ package parser
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -10,6 +12,16 @@ import (
 // A Policy is a policy made up of multiple allow or deny rules.
 type Policy struct {
 	Rules []Rule
+}
+
+// HasCEL reports whether any rule is a CEL expression.
+func (p *Policy) HasCEL() bool {
+	return p != nil && slices.ContainsFunc(p.Rules, func(r Rule) bool { return r.CEL != "" })
+}
+
+// HasPPL reports whether any rule is PPL.
+func (p *Policy) HasPPL() bool {
+	return p != nil && slices.ContainsFunc(p.Rules, func(r Rule) bool { return r.CEL == "" })
 }
 
 // MarshalJSON marshals the policy as JSON.
@@ -40,15 +52,18 @@ func PolicyFromValue(v Value) (*Policy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid rules in policy: %w", err)
 	}
-	return &Policy{
-		Rules: rules,
-	}, nil
+	p := &Policy{Rules: rules}
+	if p.HasCEL() && p.HasPPL() {
+		return nil, errors.New("a policy is PPL or CEL, not both: under allow and deny, use only objects (PPL) or only strings (CEL)")
+	}
+	return p, nil
 }
 
 // A Rule is a policy rule with a corresponding action ("allow" or "deny"),
-// and conditionals to determine if the rule matches or not.
+// and either PPL conditionals or a CEL expression to determine if the rule matches or not.
 type Rule struct {
 	Action Action
+	CEL    string
 	And    []Criterion
 	Or     []Criterion
 	Not    []Criterion
@@ -89,10 +104,12 @@ func RulesFromArray(a Array) ([]Rule, error) {
 
 // RulesFromObject converts an Object into a slice of Rules.
 //
-// One form is supported:
+// The keys are the actions. Two forms are supported for the values:
 //
-//  1. An object where the keys are the actions and the values are an object with "and", "or", or "not" fields:
+//  1. An object with "and", "or", "not" or "nor" fields is PPL:
 //     `{ "allow": { "and": [ {"groups": "group1"} ] } }`
+//  2. A string is a CEL expression:
+//     `{ "allow": "\"group1\" in user.groups.ids" }`
 func RulesFromObject(o Object) ([]Rule, error) {
 	var rules []Rule
 	for k, v := range o {
@@ -101,17 +118,23 @@ func RulesFromObject(o Object) ([]Rule, error) {
 			return nil, fmt.Errorf("invalid action in rule: %w", err)
 		}
 
-		oo, ok := v.(Object)
-		if !ok {
-			return nil, fmt.Errorf("invalid value for action in rule, expected Object, got %T", v)
-		}
-
 		rule := Rule{
 			Action: action,
 		}
-		err = rule.fillConditionalsFromObject(oo)
-		if err != nil {
-			return nil, err
+		switch v := v.(type) {
+		case Object:
+			err = rule.fillConditionalsFromObject(v)
+			if err != nil {
+				return nil, err
+			}
+		case String:
+			rule.CEL = strings.TrimSpace(string(v))
+			if rule.CEL == "" {
+				return nil, fmt.Errorf("empty expression for %s; in YAML, quote an expression that starts with \"!\"", action)
+			}
+		default:
+			return nil, fmt.Errorf("invalid value for %s, expected Object (PPL) or String (CEL), got %T; "+
+				"in YAML, quote an expression that starts with \"!\"", action, v)
 		}
 
 		rules = append(rules, rule)
@@ -136,6 +159,10 @@ func (r *Rule) String() string {
 
 // ToJSON converts the rule to JSON.
 func (r *Rule) ToJSON() Value {
+	if r.CEL != "" {
+		return Object{string(r.Action): String(r.CEL)}
+	}
+
 	body := Object{}
 
 	for _, op := range []struct {

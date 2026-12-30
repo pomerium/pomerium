@@ -184,17 +184,18 @@ func TestPolicyEvaluator(t *testing.T) {
 
 	t.Run("ppl", func(t *testing.T) {
 		t.Run("allow", func(t *testing.T) {
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+			source := `
 - allow:
     and:
       - accept: 1
-`))
+`
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
 			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
 				},
 			}
 			output, err := eval(t,
@@ -214,17 +215,18 @@ func TestPolicyEvaluator(t *testing.T) {
 			}, output)
 		})
 		t.Run("deny", func(t *testing.T) {
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+			source := `
 - deny:
     and:
       - accept: 1
-`))
+`
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
 			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
 				},
 			}
 			output, err := eval(t,
@@ -244,18 +246,19 @@ func TestPolicyEvaluator(t *testing.T) {
 			}, output)
 		})
 		t.Run("client certificate", func(t *testing.T) {
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+			source := `
 - deny:
     and:
       - invalid_client_certificate: 1
       - accept: 1
-`))
+`
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
 			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
 				},
 			}
 			output, err := eval(t,
@@ -275,18 +278,19 @@ func TestPolicyEvaluator(t *testing.T) {
 			}, output)
 		})
 		t.Run("allow quoted literal email domain", func(t *testing.T) {
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+			source := `
 allow:
   and:
     - domain:
         is: example.com
-`))
+`
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
 			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
 				},
 			}
 			output, err := eval(t,
@@ -306,18 +310,19 @@ allow:
 			}, output)
 		})
 		t.Run("deny quoted literal email domain", func(t *testing.T) {
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(`
+			source := `
 allow:
   and:
     - domain:
         is: example.test
-`))
+`
+			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
 			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
 				},
 			}
 			output, err := eval(t,
@@ -359,21 +364,24 @@ allow:
 				`}},
 			},
 		}
-		output, err := eval(t,
-			p,
-			[]proto.Message{s1, u1, s2, u2, r1},
-			&PolicyRequest{
-				HTTP:    RequestHTTP{Method: http.MethodGet, URL: "https://from.example.com/path"},
-				Session: RequestSession{ID: "s1"},
+		_, err := NewPolicyEvaluator(t.Context(), store.New(), p, true)
+		require.ErrorIs(t, err, config.ErrCustomRego)
 
-				IsValidClientCertificate: true,
-			})
+		create, err := NewPolicyEvaluatorFactory([]config.DataSource{{
+			Name: "geo", RecordType: "type.googleapis.com/google.protobuf.Struct", ForeignKey: "request.ip",
+		}}, true)
 		require.NoError(t, err)
-		assert.Equal(t, &PolicyResponse{
-			Allow:  NewRuleResult(true),
-			Deny:   NewRuleResult(false, criteria.ReasonValidClientCertificate),
-			Traces: []contextutil.PolicyEvaluationTrace{{}, {ID: "p1", Allow: true}},
-		}, output)
+		p.SubPolicies = []config.SubPolicy{{ID: "p1", SourcePPL: `allow: has(data.geo) && data.geo.country == "US"`}}
+		e, err := create(store.New(), p)
+		require.NoError(t, err)
+		for ip, allowed := range map[string]bool{"192.168.0.7": true, "10.0.0.1": false} {
+			output, err := e.Evaluate(
+				storage.WithQuerier(t.Context(), storage.NewStaticQuerier(r1)),
+				&PolicyRequest{HTTP: RequestHTTP{IP: ip}, IsValidClientCertificate: true})
+			require.NoError(t, err)
+			assert.Equal(t, allowed, output.Allow.Value, ip)
+			assert.False(t, output.Deny.Value)
+		}
 	})
 	t.Run("service account", func(t *testing.T) {
 		output, err := eval(t,

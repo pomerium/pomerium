@@ -43,6 +43,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/identity/oauth/apple"
 	"github.com/pomerium/pomerium/pkg/logfields"
 	"github.com/pomerium/pomerium/pkg/nullable"
+	"github.com/pomerium/pomerium/pkg/policy"
 	"github.com/pomerium/pomerium/pkg/storage/blob"
 	"github.com/pomerium/protoutil/protorand"
 )
@@ -1705,8 +1706,12 @@ func TestRoute_FromToProto(t *testing.T) {
 		// if the upstream tunnel ssh policy is set, reset it to a valid policy
 		if pb.UpstreamTunnel != nil {
 			pb.UpstreamTunnel.SshPolicyId = nil
+			pb.UpstreamTunnel.SshPolicySource = nil
 			if pb.UpstreamTunnel.SshPolicy != nil {
 				pb.UpstreamTunnel.SshPolicy.Raw = []byte(`{"allow":{"or":[{"email":{"is":"user1@example.com"}}]}}`)
+			} else if mathrand.IntN(2) == 0 {
+				pb.UpstreamTunnel.SshPolicySource = new("allow: ssh.access_approved")
+				pb.UpstreamTunnel.SshPolicyRego = []string{policy.DenyScript}
 			}
 		}
 

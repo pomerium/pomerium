@@ -102,6 +102,18 @@ func TestMCPIntegration(t *testing.T) {
 			}
 		})
 
+	celRoute := serverUpstream.Route().
+		From(env.SubdomainURL("mcp-cel")).
+		PPL(`
+- allow: user.email == "user@example.com"
+- deny: mcp.method == "tools/call" && !(mcp.tool == "echo" && mcp.arguments.message == "hi")
+`).
+		Policy(func(p *config.Policy) {
+			p.MCP = &config.MCP{
+				Server: &config.MCPServer{},
+			}
+		})
+
 	otherUserRoute := serverUpstream.Route().
 		From(env.SubdomainURL("mcp-other-user")).
 		PPL(`
@@ -192,6 +204,32 @@ func TestMCPIntegration(t *testing.T) {
 		{
 			name:     "echo only route hello failure",
 			endpoint: echoOnlyRoute.URL().Value(),
+			tool:     "hello",
+			wantErr:  true,
+		},
+		{
+			name:      "cel route allowed argument",
+			endpoint:  celRoute.URL().Value(),
+			tool:      "echo",
+			arguments: map[string]any{"message": "hi"},
+		},
+		{
+			name:      "cel route other argument",
+			endpoint:  celRoute.URL().Value(),
+			tool:      "echo",
+			arguments: map[string]any{"message": "bye"},
+			wantErr:   true,
+		},
+		{
+			name:      "cel route missing argument",
+			endpoint:  celRoute.URL().Value(),
+			tool:      "echo",
+			arguments: map[string]any{},
+			wantErr:   true,
+		},
+		{
+			name:     "cel route other tool",
+			endpoint: celRoute.URL().Value(),
 			tool:     "hello",
 			wantErr:  true,
 		},

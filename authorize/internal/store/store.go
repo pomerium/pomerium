@@ -4,6 +4,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -17,13 +18,13 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/nullable"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/storage"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
@@ -231,7 +232,28 @@ func (s *Store) GetDataBrokerRecordOption() func(*rego.Rego) {
 	})
 }
 
+// GetDataBrokerRecord returns a record, or nil if there is no usable record for
+// any reason.
 func (s *Store) GetDataBrokerRecord(ctx context.Context, recordType, recordIDOrIndex string) proto.Message {
+	return s.UsableRecord(ctx, s.LookupDataBrokerRecord, recordType, recordIDOrIndex, time.Now())
+}
+
+// UsableRecord is GetDataBrokerRecord with another way to look up the record and
+// the time at which it must not have expired.
+func (s *Store) UsableRecord(ctx context.Context, lookup engine.Lookup, recordType, recordIDOrIndex string, now time.Time) proto.Message {
+	msg, err := lookup(ctx, recordType, recordIDOrIndex)
+	if err != nil && !errors.Is(err, engine.ErrNotFound) {
+		log.Ctx(ctx).Error().Err(err).Msg("authorize/store: error retrieving record")
+	}
+	if engine.Expired(msg, now) {
+		return nil
+	}
+	return msg
+}
+
+// LookupDataBrokerRecord returns a record, or an error that says why there is
+// none. The record may have expired.
+func (s *Store) LookupDataBrokerRecord(ctx context.Context, recordType, recordIDOrIndex string) (proto.Message, error) {
 	req := &databroker.QueryRequest{
 		Type:  recordType,
 		Limit: 1,
@@ -240,27 +262,14 @@ func (s *Store) GetDataBrokerRecord(ctx context.Context, recordType, recordIDOrI
 
 	res, err := storage.GetQuerier(ctx).Query(ctx, req, grpc.WaitForReady(true))
 	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Msg("authorize/store: error retrieving record")
-		return nil
+		return nil, err
 	}
 
 	if len(res.GetRecords()) == 0 {
-		return nil
+		return nil, engine.ErrNotFound
 	}
 
-	msg, _ := res.GetRecords()[0].GetData().UnmarshalNew()
-	if msg == nil {
-		return nil
-	}
-
-	// exclude expired records
-	if hasExpiresAt, ok := msg.(interface{ GetExpiresAt() *timestamppb.Timestamp }); ok && hasExpiresAt.GetExpiresAt() != nil {
-		if hasExpiresAt.GetExpiresAt().AsTime().Before(time.Now()) {
-			return nil
-		}
-	}
-
-	return msg
+	return res.GetRecords()[0].GetData().UnmarshalNew()
 }
 
 func toMap(msg proto.Message) map[string]any {

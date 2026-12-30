@@ -546,6 +546,10 @@ message UpstreamTunnel {
   repeated string ssh_policy_rego = 2;
   // ID of a shared policy whose rules also gate this SSH tunnel.
   optional string ssh_policy_id = 3;
+  // Used in place of `ssh_policy` in stored configuration if the policy has
+  // CEL. Older proxies cannot read CEL in `ssh_policy` and would reject the
+  // whole configuration. API clients set `ssh_policy`.
+  optional string ssh_policy_source = 4;
 }
 
 // Configuration for an MCP route.
@@ -1048,6 +1052,23 @@ message Settings {
   // When true the effective `jwt_groups_filter` is augmented with groups
   // referenced by route PPL policies.
   optional bool jwt_groups_filter_infer_from_ppl = 175;
+  // An external data source that CEL policy reads as `data.<name>`.
+  message DataSource {
+    // Name that policy uses, for example `hr` for `data.hr`.
+    string name = 1;
+    // Type of the databroker records that hold the data.
+    string record_type = 2;
+    // Field of the request, session or user that holds the record ID, for
+    // example `user.id`.
+    string foreign_key = 3;
+    // Built-in join to use instead of `record_type` and `foreign_key`.
+    string connector = 4;
+    // Field types by field name: any, bool, int, ints, double, string, strings or
+    // timestamp. Without a schema, fields are checked when they are read.
+    map<string, string> schema = 5;
+  }
+  // External data sources available to CEL policy.
+  repeated DataSource data_sources = 196;
   // Cluster-wide default for how to interpret HTTP bearer tokens. Routes
   // may override per-route.
   optional BearerTokenFormat bearer_token_format = 138;

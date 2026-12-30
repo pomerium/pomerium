@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
@@ -230,4 +231,26 @@ func Test_UpdateOptions(t *testing.T) {
 	// Test nil
 	var p *Proxy
 	p.OnConfigChange(t.Context(), config.New(nil))
+}
+
+func TestInvalidConfigKeepsTheLastValidOne(t *testing.T) {
+	t.Parallel()
+
+	goodOpts := config.NewDefaultOptions()
+	goodOpts.AuthenticateURLString = "https://auth.example.com"
+	goodOpts.SharedKey = "gXK6ggrlIW2HyKyUF9rUO4azrDgxhDPWqw9y+lJU7B8="
+	goodOpts.CookieSecret = "15WXae6fvK9Hal0RGZ600JlCaflYHtNy9bAyOLTlvmc="
+	goodCfg := config.New(goodOpts)
+
+	p, err := New(t.Context(), goodCfg)
+	require.NoError(t, err)
+	oldState := p.state.Load()
+
+	badCfg := goodCfg.Clone()
+	badCfg.Options.DataSources = []config.DataSource{{Name: "BAD-NAME", RecordType: "example.com/x", ForeignKey: "user.id"}}
+
+	p.OnConfigChange(t.Context(), badCfg)
+
+	assert.Same(t, oldState, p.state.Load())
+	assert.Same(t, goodCfg, p.currentConfig.Load())
 }

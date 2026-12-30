@@ -1122,6 +1122,7 @@ func TestHeadersEvaluator_JWTGroupsFilter(t *testing.T) {
 		{"both filters 1", []string{"1"}, []string{"42"}, "SESSION-1", []any{"1", "42", "GROUP-1", "GROUP-42"}, 48},
 		{"both filters 2", []string{"1"}, []string{"42"}, "SESSION-2", []any{"42", "GROUP-42"}, 24},
 		{"cannot filter by name", []string{"GROUP-1"}, nil, "SESSION-1", []any{}, 50},
+		{"matches none", nil, []string{""}, "SESSION-1", []any{}, 50},
 		{"overlapping", []string{"1"}, []string{"1"}, "SESSION-1", []any{"1", "GROUP-1"}, 49},
 		{"empty route filter", []string{"1", "2", "3"}, []string{}, "SESSION-1", []any{"1", "2", "3", "GROUP-1", "GROUP-2", "GROUP-3"}, 47},
 		{

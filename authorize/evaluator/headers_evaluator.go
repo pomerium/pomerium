@@ -12,6 +12,7 @@ import (
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/logfields"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -47,12 +48,6 @@ func NewHeadersEvaluator(store *store.Store) *HeadersEvaluator {
 
 // Evaluate evaluates the headers.rego script.
 func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, options ...rego.EvalOption) (*HeadersResponse, error) {
-	ctx, span := trace.Continue(ctx, "authorize.HeadersEvaluator.Evaluate")
-	defer span.End()
-
-	e.evaluationCount.Add(ctx, 1)
-	start := time.Now()
-
 	ectx := new(rego.EvalContext)
 	for _, option := range options {
 		option(ectx)
@@ -61,7 +56,16 @@ func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, options .
 	if now.IsZero() {
 		now = time.Now()
 	}
-	res, err := newHeadersEvaluatorEvaluation(e, req, now).execute(ctx)
+	return e.evaluate(ctx, req, now, e.store.LookupDataBrokerRecord)
+}
+
+func (e *HeadersEvaluator) evaluate(ctx context.Context, req *Request, now time.Time, lookup engine.Lookup) (*HeadersResponse, error) {
+	ctx, span := trace.Continue(ctx, "authorize.HeadersEvaluator.Evaluate")
+	defer span.End()
+
+	e.evaluationCount.Add(ctx, 1)
+	start := time.Now()
+	res, err := newHeadersEvaluatorEvaluation(e, req, now, lookup).execute(ctx)
 	e.evaluationDuration.Record(ctx, time.Since(start).Milliseconds())
 	return res, err
 }

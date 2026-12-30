@@ -33,6 +33,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/telemetry/requestid"
 	"github.com/pomerium/pomerium/pkg/webauthnutil"
 )
@@ -43,36 +44,20 @@ func (a *Authorize) handleResult(
 	request *evaluator.Request,
 	result *evaluator.Result,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
-	// If a client certificate is required, but the client did not provide a
-	// valid certificate, deny right away. Do not redirect to authenticate.
-	if invalidClientCertReason(result.Deny.Reasons) {
-		return a.handleResultDenied(ctx, in, request, result, result.Deny.Reasons)
-	}
-
-	// when the user is unauthenticated it means they haven't
-	// logged in yet, so redirect to authenticate
-	if result.HasReason(criteria.ReasonUserUnauthenticated) {
+	switch result.Answer() {
+	case engine.AnswerCertificate:
+		return a.handleResultDenied(ctx, in, request, result.Deny.Reasons)
+	case engine.AnswerSignIn:
 		return a.requireLoginResponse(ctx, in, request)
-	}
-
-	// when the user's device is unauthenticated it means they haven't
-	// registered a webauthn device yet, so redirect to the webauthn flow
-	if result.HasReason(criteria.ReasonDeviceUnauthenticated) {
+	case engine.AnswerDevice:
 		return a.requireWebAuthnResponse(ctx, in, request, result)
-	}
-
-	// if there's a deny, the result is denied using the deny reasons.
-	if result.Deny.Value {
-		return a.handleResultDenied(ctx, in, request, result, result.Deny.Reasons)
-	}
-
-	// if there's an allow, the result is allowed.
-	if result.Allow.Value {
+	case engine.AnswerGrant:
 		return a.handleResultAllowed(ctx, in, request, result)
 	}
-
-	// otherwise, the result is denied using the allow reasons.
-	return a.handleResultDenied(ctx, in, request, result, result.Allow.Reasons)
+	if result.Deny.Value {
+		return a.handleResultDenied(ctx, in, request, result.Deny.Reasons)
+	}
+	return a.handleResultDenied(ctx, in, request, result.Allow.Reasons)
 }
 
 func (a *Authorize) handleResultAllowed(
@@ -88,7 +73,6 @@ func (a *Authorize) handleResultDenied(
 	ctx context.Context,
 	in *envoy_service_auth_v3.CheckRequest,
 	request *evaluator.Request,
-	result *evaluator.Result,
 	reasons criteria.Reasons,
 ) (*envoy_service_auth_v3.CheckResponse, error) {
 	denyStatusCode := int32(http.StatusForbidden)
@@ -96,17 +80,18 @@ func (a *Authorize) handleResultDenied(
 	var headers http.Header
 
 	switch {
-	case reasons.Has(criteria.ReasonDeviceUnauthenticated):
-		return a.requireWebAuthnResponse(ctx, in, request, result)
-	case reasons.Has(criteria.ReasonDeviceUnauthorized):
-		denyStatusCode = httputil.StatusDeviceUnauthorized
-		denyStatusText = httputil.DetailsText(httputil.StatusDeviceUnauthorized)
-	case reasons.Has(criteria.ReasonRouteNotFound):
-		denyStatusCode = http.StatusNotFound
-		denyStatusText = httputil.DetailsText(http.StatusNotFound)
 	case invalidClientCertReason(reasons):
 		denyStatusCode = httputil.StatusInvalidClientCertificate
 		denyStatusText = httputil.DetailsText(httputil.StatusInvalidClientCertificate)
+	case reasons.Has(criteria.ReasonDeviceUnauthorized):
+		denyStatusCode = httputil.StatusDeviceUnauthorized
+		denyStatusText = httputil.DetailsText(httputil.StatusDeviceUnauthorized)
+	case reasons.Has(criteria.ReasonDataUnavailable):
+		denyStatusCode = http.StatusServiceUnavailable
+		denyStatusText = httputil.DetailsText(http.StatusServiceUnavailable)
+	case reasons.Has(criteria.ReasonRouteNotFound):
+		denyStatusCode = http.StatusNotFound
+		denyStatusText = httputil.DetailsText(http.StatusNotFound)
 	case request.MCP.Method != "":
 		return deniedResponseForMCP(ctx, request.MCP.ID), nil
 	case request.Policy.IsMCPServer():

@@ -2,16 +2,21 @@ package authorize
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/pomerium/pomerium/authorize/evaluator"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
+// errInvalidSession means that the session was read and is no longer valid.
+var errInvalidSession = errors.New("invalid session or service account")
+
 type sessionOrServiceAccount interface {
-	GetId() string
-	GetUserId() string
+	evaluator.SessionRecord
 	Validate() error
 }
 
@@ -35,9 +40,12 @@ func (a *Authorize) getDataBrokerSessionOrServiceAccount(
 	if err != nil {
 		return nil, err
 	}
-	s = msg.(sessionOrServiceAccount)
+	s, ok := msg.(sessionOrServiceAccount)
+	if !ok {
+		return nil, fmt.Errorf("unexpected session record: %T", msg)
+	}
 	if err := s.Validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errInvalidSession, err)
 	}
 
 	if _, ok := s.(*session.Session); ok {

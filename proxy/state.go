@@ -14,6 +14,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/storage"
 )
 
@@ -33,6 +34,7 @@ type proxyState struct {
 	authenticateFlow                    authenticateFlow
 	incomingIDPTokenSessionCreator      config.IncomingIDPTokenSessionCreator
 	idpResolver                         *config.IdentityProviderResolver
+	policyCompiler                      *engine.Compiler
 }
 
 func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tracerProvider oteltrace.TracerProvider, cfg *config.Config, outboundGrpcConn *grpc.CachedOutboundGRPClientConn) (*proxyState, error) {
@@ -50,6 +52,11 @@ func newProxyStateFromConfig(ctx context.Context, previousState *proxyState, tra
 	state.authenticateDashboardURL = state.authenticateURL.ResolveReference(&url.URL{Path: endpoints.PathPomeriumDashboard + "/"})
 
 	state.sharedKey, err = cfg.Options.GetSharedKey()
+	if err != nil {
+		return nil, err
+	}
+
+	state.policyCompiler, err = config.NewPolicyCompiler(cfg.Options.DataSources)
 	if err != nil {
 		return nil, err
 	}

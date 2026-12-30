@@ -59,9 +59,11 @@ func (p *Proxy) routesPortalJSON(w http.ResponseWriter, r *http.Request) error {
 func (p *Proxy) getPortalRoutes(ctx context.Context, u handlers.UserInfoData) ([]portal.Route, string) {
 	options := p.currentConfig.Load().Options
 	pu := p.getPortalUser(u)
+	pu.Facts = portal.NewFacts(ctx, pu.SessionID)
+	compiler := p.state.Load().policyCompiler
 	var routes []*config.Policy
 	for route := range options.GetAllPolicies() {
-		if portal.CheckRouteAccess(pu, route) {
+		if portal.CheckRouteAccess(pu, route, compiler) {
 			routes = append(routes, route)
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,7 +17,7 @@ import (
 	"github.com/hashicorp/go-set/v3"
 	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
-	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/checkrequest"
@@ -29,8 +30,12 @@ import (
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
+	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/grpcutil"
 	"github.com/pomerium/pomerium/pkg/logfields"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -46,22 +51,27 @@ type Request struct {
 	BearerTokenFormat  configpb.BearerTokenFormat
 	EnvoyRouteChecksum uint64
 	EnvoyRouteID       string
+
+	session proto.Message
+}
+
+// A SessionRecord is a session or a service account.
+type SessionRecord interface {
+	proto.Message
+	GetId() string
+	GetUserId() string
+}
+
+// SetSession sets the session or service account that the request acts as.
+// Evaluation uses the record as it is, because reading it again could miss a
+// session that was just written.
+func (r *Request) SetSession(s SessionRecord) {
+	r.Session = RequestSession{ID: s.GetId(), UserID: s.GetUserId()}
+	r.session = s
 }
 
 // RequestHTTP is the HTTP field in the request.
-type RequestHTTP struct {
-	Method            string                `json:"method"`
-	Host              string                `json:"host"`
-	Hostname          string                `json:"hostname"`
-	Path              string                `json:"path"`
-	RawPath           string                `json:"raw_path"`
-	RawQuery          string                `json:"raw_query"`
-	URL               string                `json:"url"`
-	Headers           map[string]string     `json:"headers"`
-	ClientCertificate ClientCertificateInfo `json:"client_certificate"`
-	IP                string                `json:"ip"`
-	Body              string                `json:"body"`
-}
+type RequestHTTP = engine.HTTP
 
 // RequestHTTPFromCheckRequest populates a RequestHTTP from an Envoy CheckRequest proto.
 func RequestHTTPFromCheckRequest(
@@ -89,17 +99,7 @@ func RequestHTTPFromCheckRequest(
 
 // ClientCertificateInfo contains information about the certificate presented
 // by the client (if any).
-type ClientCertificateInfo struct {
-	// Presented is true if the client presented a certificate.
-	Presented bool `json:"presented"`
-
-	// Leaf contains the leaf client certificate (unvalidated).
-	Leaf string `json:"leaf,omitempty"`
-
-	// Intermediates contains the remainder of the client certificate chain as
-	// it was originally presented by the client (unvalidated).
-	Intermediates string `json:"intermediates,omitempty"`
-}
+type ClientCertificateInfo = engine.ClientCertificate
 
 // getClientCertificateInfo translates from the client certificate Envoy
 // metadata to the ClientCertificateInfo type.
@@ -166,11 +166,15 @@ type Result struct {
 	DynamicMetadata     map[string]*structpb.Value
 	Traces              []contextutil.PolicyEvaluationTrace
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
+	PolicyErrors        []string
 }
 
 func (r *Result) HasReason(reason criteria.Reason) bool {
 	return r.Allow.Reasons.Has(reason) || r.Deny.Reasons.Has(reason)
 }
+
+// Answer returns what the client gets.
+func (r *Result) Answer() engine.Answer { return answer(r.Allow, r.Deny) }
 
 // An Evaluator evaluates policies.
 type Evaluator struct {
@@ -192,11 +196,6 @@ func New(
 	ctx context.Context, store *store.Store, previous *Evaluator, options ...Option,
 ) (*Evaluator, error) {
 	cfg := getConfig(options...)
-
-	err := updateStore(ctx, store, cfg)
-	if err != nil {
-		return nil, err
-	}
 
 	e := &Evaluator{
 		evaluationCount: metrics.Int64Counter("authorize.evaluator.evaluations",
@@ -229,8 +228,18 @@ func New(
 	} else {
 		e.headersEvaluators = NewHeadersEvaluator(store)
 	}
-	e.policyEvaluators, err = getOrCreatePolicyEvaluators(ctx, cfg, store, cachedPolicyEvaluators)
+	create, err := NewPolicyEvaluatorFactory(cfg.DataSources, cfg.AddDefaultClientCertificateRule)
 	if err != nil {
+		return nil, fmt.Errorf("authorize: %w", err)
+	}
+	if cfg.CompareWithOPA {
+		create = compareWithOPA(ctx, create, cfg.AddDefaultClientCertificateRule)
+	}
+	e.policyEvaluators, err = getOrCreatePolicyEvaluators(ctx, cfg, store, create, cachedPolicyEvaluators)
+	if err != nil {
+		return nil, err
+	}
+	if err := updateStore(ctx, store, cfg); err != nil {
 		return nil, err
 	}
 
@@ -244,6 +253,7 @@ type routeEvaluator struct {
 
 func getOrCreatePolicyEvaluators(
 	ctx context.Context, cfg *evaluatorConfig, store *store.Store,
+	create func(*store.Store, *config.Policy) (*PolicyEvaluator, error),
 	cachedPolicyEvaluators map[string]*PolicyEvaluator,
 ) (map[string]*PolicyEvaluator, error) {
 	now := time.Now()
@@ -258,16 +268,17 @@ func getOrCreatePolicyEvaluators(
 			return nil, fmt.Errorf("authorize: error computing policy route id: %w", err)
 		}
 		p := cachedPolicyEvaluators[id]
-		if p != nil && p.policyChecksum == configPolicy.Checksum() {
+		if p != nil && p.policyChecksum == configPolicy.PolicyChecksum() {
 			m[id] = p
 			reusedCount++
 			continue
 		}
-		builders = append(builders, func(ctx context.Context) (*routeEvaluator, error) {
-			evaluator, err := NewPolicyEvaluator(ctx, store, configPolicy, cfg.AddDefaultClientCertificateRule)
+		builders = append(builders, func(context.Context) (*routeEvaluator, error) {
+			evaluator, err := create(store, configPolicy)
 			if err != nil {
-				return nil, fmt.Errorf("authorize: error building evaluator for route id=%s: %w", configPolicy.ID, err)
+				return nil, fmt.Errorf("authorize: error building evaluator for route %s: %w", configPolicy.From, err)
 			}
+			evaluator.explain = cfg.Explain
 			return &routeEvaluator{
 				id:        id,
 				evaluator: evaluator,
@@ -280,7 +291,7 @@ func getOrCreatePolicyEvaluators(
 		for _, err := range errs {
 			log.Ctx(ctx).Error().Msg(err.Error())
 		}
-		return nil, fmt.Errorf("authorize: error building policy evaluators")
+		return nil, fmt.Errorf("authorize: error building policy evaluators: %w", errors.Join(errs...))
 	}
 
 	for _, p := range evals {
@@ -295,36 +306,36 @@ func getOrCreatePolicyEvaluators(
 	return m, nil
 }
 
-// Evaluate evaluates the rego for the given policy and generates the identity headers.
+// Evaluate evaluates the policy and, if it allows the request, generates the
+// identity headers.
 func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error) {
 	ctx, span := trace.Continue(ctx, "authorize.Evaluator.Evaluate")
 	defer span.End()
 
 	start := time.Now()
 
-	eg, ctx := errgroup.WithContext(ctx)
+	// The headers describe the identity that the policy was evaluated for, so
+	// both read each record once and use the same time.
+	lookup := lookupOnce(e.store.LookupDataBrokerRecord, req.session)
 
 	var policyOutput *PolicyResponse
-	eg.Go(func() error {
-		var err error
-		if req.IsInternal {
-			policyOutput, err = e.evaluateInternal(ctx, req)
-		} else {
-			policyOutput, err = e.evaluatePolicy(ctx, req)
-		}
-		return err
-	})
-
-	var headersOutput *HeadersResponse
-	eg.Go(func() error {
-		var err error
-		headersOutput, err = e.headersEvaluators.Evaluate(ctx, req)
-		return err
-	})
-
-	err := eg.Wait()
+	var err error
+	if req.IsInternal {
+		policyOutput, err = e.evaluateInternal(ctx, req)
+	} else {
+		policyOutput, err = e.evaluatePolicy(ctx, req, start, lookup)
+	}
 	if err != nil {
 		return nil, err
+	}
+
+	// The headers hold credentials. Only a request that is allowed needs them.
+	headersOutput := new(HeadersResponse)
+	if answer(policyOutput.Allow, policyOutput.Deny) == engine.AnswerGrant {
+		headersOutput, err = e.headersEvaluators.evaluate(ctx, req, start, lookup)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	e.evaluationCount.Add(ctx, 1)
@@ -343,8 +354,42 @@ func (e *Evaluator) Evaluate(ctx context.Context, req *Request) (*Result, error)
 		DynamicMetadata:     headersOutput.DynamicMetadata,
 		Traces:              policyOutput.Traces,
 		AdditionalLogFields: headersOutput.AdditionalLogFields,
+		PolicyErrors:        policyOutput.Errors,
+	}
+	if policyOutput.Explanation != "" {
+		if res.AdditionalLogFields == nil {
+			res.AdditionalLogFields = map[logfields.AuthorizeLogField]any{}
+		}
+		res.AdditionalLogFields[logfields.AuthorizeLogFieldPolicyExplanation] = policyOutput.Explanation
 	}
 	return res, nil
+}
+
+// lookupOnce remembers every record and every failure, for one request. It
+// starts with the session or service account that the request acts as, if any.
+func lookupOnce(lookup engine.Lookup, identity proto.Message) engine.Lookup {
+	type key struct{ recordType, id string }
+	type result struct {
+		msg proto.Message
+		err error
+	}
+	seen := map[key]result{}
+	switch m := identity.(type) {
+	case *session.Session:
+		seen[key{grpcutil.GetTypeURL(m), m.GetId()}] = result{msg: m}
+		seen[key{grpcutil.GetTypeURL(new(user.ServiceAccount)), m.GetId()}] = result{err: engine.ErrNotFound}
+	case *user.ServiceAccount:
+		seen[key{grpcutil.GetTypeURL(m), m.GetId()}] = result{msg: m}
+	}
+	return func(ctx context.Context, recordType, id string) (proto.Message, error) {
+		k := key{recordType, id}
+		r, ok := seen[k]
+		if !ok {
+			r.msg, r.err = lookup(ctx, recordType, id)
+			seen[k] = r
+		}
+		return r.msg, r.err
+	}
 }
 
 // Internal endpoints that require a logged-in user.
@@ -374,7 +419,7 @@ func (e *Evaluator) evaluateInternal(_ context.Context, req *Request) (*PolicyRe
 	}, nil
 }
 
-func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyResponse, error) {
+func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request, now time.Time, lookup engine.Lookup) (*PolicyResponse, error) {
 	if req.Policy == nil {
 		return &PolicyResponse{
 			Deny: NewRuleResult(true, criteria.ReasonRouteNotFound),
@@ -404,13 +449,16 @@ func (e *Evaluator) evaluatePolicy(ctx context.Context, req *Request) (*PolicyRe
 		return nil, fmt.Errorf("authorize: error validating client certificate: %w", err)
 	}
 
-	return policyEvaluator.Evaluate(ctx, &PolicyRequest{
+	return policyEvaluator.EvaluateAt(ctx, &PolicyRequest{
 		HTTP:                     req.HTTP,
 		SSH:                      req.SSH,
 		MCP:                      req.MCP,
 		Session:                  req.Session,
 		IsValidClientCertificate: isValidClientCertificate,
-	})
+
+		ClientCertificateVerified: isValidClientCertificate && clientCA != "",
+		lookup:                    lookup,
+	}, now)
 }
 
 func (e *Evaluator) getClientCA(policy *config.Policy) (string, error) {
@@ -438,7 +486,9 @@ func updateStore(ctx context.Context, store *store.Store, cfg *evaluatorConfig) 
 	store.UpdateJWTClaimHeaders(cfg.JWTClaimsHeaders)
 	store.UpdateJWTGroupsFilter(cfg.JWTGroupsFilter)
 	store.UpdateDefaultJWTIssuerFormat(cfg.DefaultJWTIssuerFormat)
-	store.UpdateRoutePolicies(cfg.Policies)
+	if cfg.CompareWithOPA { // only custom Rego can read them
+		store.UpdateRoutePolicies(cfg.Policies)
+	}
 	store.UpdateSigningKey(jwk)
 	store.UpdateJWTAssertionKeys(jwtAssertionKeys)
 	store.UpdateMCPAccessTokenProvider(cfg.MCPAccessTokenProvider)
