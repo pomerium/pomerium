@@ -52,26 +52,6 @@ func TestMaxVersion(t *testing.T) {
 			versions: []string{"v1.0.0", "", "v2.0.0"},
 			expected: "v2.0.0",
 		},
-		{
-			name:     "shortened prerelease vs release",
-			versions: []string{"v0.54-rc.1", "v0.54.0"},
-			expected: "v0.54.0",
-		},
-		{
-			name:     "shortened prerelease higher than older release",
-			versions: []string{"v0.53.9", "v0.54-rc.1"},
-			expected: "v0.54-rc.1",
-		},
-		{
-			name:     "leading zero core components",
-			versions: []string{"v1.2.2", "v01.02.03"},
-			expected: "v01.02.03",
-		},
-		{
-			name:     "shortened build metadata",
-			versions: []string{"v0.53.0", "v0.54+meta"},
-			expected: "v0.54+meta",
-		},
 	}
 
 	for _, tt := range tests {

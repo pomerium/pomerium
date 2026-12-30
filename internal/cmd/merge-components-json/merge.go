@@ -1,9 +1,7 @@
 package main
 
 import (
-	"strings"
-
-	"golang.org/x/mod/semver"
+	"github.com/Masterminds/semver/v3"
 )
 
 // MergeComponents merges three versions of a components map by picking the highest
@@ -32,61 +30,33 @@ func MergeComponents(ancestor, ours, theirs map[string]string) map[string]string
 // maxVersion returns the highest semver version from the given versions.
 // Empty strings are ignored. If all versions are empty, returns empty string.
 func maxVersion(versions ...string) string {
-	var highestSemver string
-	var highestRaw string
+	var highest *semver.Version
+	var highestStr string
 
 	for _, v := range versions {
 		if v == "" {
 			continue
 		}
 
-		parsed := normalizeSemVer(v)
-		if parsed == "" {
+		parsed, err := semver.NewVersion(v)
+		if err != nil {
 			// If we can't parse it, treat it as a valid version string
 			// and use string comparison as fallback
-			if highestRaw == "" || v > highestRaw {
-				highestRaw = v
-				highestSemver = ""
+			if highestStr == "" || v > highestStr {
+				highestStr = v
+				highest = nil
 			}
 			continue
 		}
 
-		if highestSemver == "" || semver.Compare(parsed, highestSemver) > 0 {
-			highestSemver = parsed
-			highestRaw = v
+		if highest == nil {
+			highest = parsed
+			highestStr = v
+		} else if parsed.GreaterThan(highest) {
+			highest = parsed
+			highestStr = v
 		}
 	}
 
-	return highestRaw
-}
-
-func normalizeSemVer(version string) string {
-	v := strings.TrimPrefix(version, "v")
-	core, suffix := v, ""
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		core, suffix = v[:i], v[i:]
-	}
-	parts := strings.Split(core, ".")
-	if len(parts) > 3 {
-		return ""
-	}
-	for i, p := range parts {
-		if p == "" {
-			return ""
-		}
-		for j := range len(p) {
-			if p[j] < '0' || p[j] > '9' {
-				return ""
-			}
-		}
-		p = strings.TrimLeft(p, "0")
-		if p == "" {
-			p = "0"
-		}
-		parts[i] = p
-	}
-	for len(parts) < 3 {
-		parts = append(parts, "0")
-	}
-	return semver.Canonical("v" + strings.Join(parts, ".") + suffix)
+	return highestStr
 }

@@ -2,9 +2,7 @@
 package config
 
 import (
-	"strings"
-
-	"golang.org/x/mod/semver"
+	"github.com/Masterminds/semver/v3"
 )
 
 // IsSet returns true if one of the route redirect options has been chosen.
@@ -48,55 +46,30 @@ func (x *VersionedConfig) IsApplicable(versions map[string]string) bool {
 
 func (c *VersionedConfig_Condition) IsApplicable(versions map[string]string) bool {
 	v, exists := versions[c.GetFeature()]
-	version := stripPrerelease(v)
+	version := parseSemVer(v)
 	if c.AtLeast != nil {
-		required := normalizeSemVer(*c.AtLeast)
-		if version == "" || required == "" || semver.Compare(version, required) < 0 {
+		if !exists {
+			return false
+		}
+		required, _ := semver.NewVersion(*c.AtLeast)
+		if !version.GreaterThanEqual(required) {
 			return false
 		}
 	}
 	if c.LessThan != nil && exists {
-		required := normalizeSemVer(*c.LessThan)
-		if version == "" || required == "" || semver.Compare(version, required) >= 0 {
+		required, _ := semver.NewVersion(*c.LessThan)
+		if !version.LessThan(required) {
 			return false
 		}
 	}
 	return true
 }
 
-func normalizeSemVer(version string) string {
-	v := strings.TrimPrefix(version, "v")
-	core, suffix := v, ""
-	if i := strings.IndexAny(v, "-+"); i >= 0 {
-		core, suffix = v[:i], v[i:]
+func parseSemVer(version string) *semver.Version {
+	v, _ := semver.NewVersion(version)
+	if v == nil {
+		return nil
 	}
-	parts := strings.Split(core, ".")
-	if len(parts) > 3 {
-		return ""
-	}
-	for i, p := range parts {
-		if p == "" {
-			return ""
-		}
-		for j := range len(p) {
-			if p[j] < '0' || p[j] > '9' {
-				return ""
-			}
-		}
-		p = strings.TrimLeft(p, "0")
-		if p == "" {
-			p = "0"
-		}
-		parts[i] = p
-	}
-	for len(parts) < 3 {
-		parts = append(parts, "0")
-	}
-	return semver.Canonical("v" + strings.Join(parts, ".") + suffix)
-}
-
-// stripPrerelease strips prerelease and build metadata so dev builds match their base release.
-func stripPrerelease(version string) string {
-	v := normalizeSemVer(version)
-	return strings.TrimSuffix(v, semver.Prerelease(v))
+	v2, _ := v.SetPrerelease("")
+	return &v2
 }

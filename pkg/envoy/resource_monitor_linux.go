@@ -393,7 +393,12 @@ func (s *sharedResourceMonitor) writeMetricFile(group, name, data string, mode f
 		return err
 	}
 	tempFilename := f.Name()
-	defer os.Remove(tempFilename)
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tempFilename)
+		}
+	}()
 	defer f.Close()
 	if _, err := f.Write([]byte(data)); err != nil {
 		return err
@@ -407,7 +412,11 @@ func (s *sharedResourceMonitor) writeMetricFile(group, name, data string, mode f
 	if err := os.Chmod(tempFilename, mode); err != nil {
 		return err
 	}
-	return os.Rename(tempFilename, filepath.Join(s.tempDir, group, name))
+	if err := os.Rename(tempFilename, filepath.Join(s.tempDir, group, name)); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }
 
 type cgroupV2Driver struct {

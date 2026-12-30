@@ -29,6 +29,7 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
+	"github.com/pomerium/pomerium/internal/fileutil"
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/recording"
@@ -416,23 +417,11 @@ func (srv *Server) writeConfig(ctx context.Context, cfg *config.Config, dynCfg *
 	}
 
 	cfgPath := filepath.Join(srv.wd, configFileName)
+	if err := fileutil.WriteFileAtomically(cfgPath, confBytes, 0o600); err != nil {
+		return err
+	}
 	log.Ctx(ctx).Debug().Str("service", "envoy").Str("location", cfgPath).Msg("wrote config file to location")
-
-	f, err := os.CreateTemp(srv.wd, configFileName)
-	if err != nil {
-		return err
-	}
-	tempName := f.Name()
-	defer os.Remove(tempName)
-
-	if _, err := f.Write(confBytes); err != nil {
-		_ = f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tempName, cfgPath)
+	return nil
 }
 
 func (srv *Server) buildBootstrapConfig(ctx context.Context, cfg *config.Config, dynCfg *envoyconfig.DynamicExtensionsConfig) ([]byte, error) {
