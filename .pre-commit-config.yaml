@@ -3,6 +3,7 @@ repos:
     rev: v3.4.0
     hooks:
       - id: trailing-whitespace
+        exclude: "^internal/(mcp/spec|testutil/spectest/coverage/testdata)/.*\\.(txt|mdx|LICENSE)$" # published texts, kept as they are
       - id: end-of-file-fixer
         exclude: "(docs/.*|integration/tpl/files/.*|config/testdata/.*|examples/.*|LICENSE|.*.pb.json)"
       - id: check-yaml

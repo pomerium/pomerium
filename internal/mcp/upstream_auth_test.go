@@ -20,8 +20,12 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpdiscovery"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 )
@@ -34,6 +38,7 @@ func TestHandleUpstreamResponse_DownstreamHostRouting(t *testing.T) {
 
 	t.Run("downstream host routes to upstream URL for discovery", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpdiscovery.ClientsAbleParseWWWAuthenticate)
 
 		// Start an upstream server that serves PRM and AS metadata.
 		// Mimics GitHub's pattern: PRM resource includes the /mcp path.
@@ -492,6 +497,7 @@ func TestRefreshToken_ClientSecret(t *testing.T) {
 
 	t.Run("includes client_secret when configClientSecret is set", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, oauth21.ConfidentialClientsAuthenticateASMaking)
 
 		var capturedFormValues url.Values
 		tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -601,6 +607,7 @@ func TestHandle401_ResourceParamStoredInPending(t *testing.T) {
 
 	t.Run("fallback discovery stores origin as ResourceParam, not full URL", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpauth.ResourceCanonicalURIServerRFC8707)
 
 		// Upstream server has NO PRM (returns 404 for everything PRM-related),
 		// but DOES serve AS metadata at its origin.
@@ -683,6 +690,7 @@ func TestHandle401_ResourceParamStoredInPending(t *testing.T) {
 // URL uses the same resource parameter that will be used in the token exchange.
 func TestReusePendingAuth_ResourceParamConsistency(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, mcpauth.ResourceAuthorizationRequestsToken, mcpauth.ClientsImplementResourceIndicators)
 
 	// Simulate a pending auth state created by ext_proc handle401 in the fallback path:
 	// ResourceParam is the origin (from fallback AS discovery), while OriginalUrl is the

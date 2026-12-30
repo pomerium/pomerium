@@ -15,10 +15,13 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
@@ -164,6 +167,14 @@ func TestMCPAccessTokenHostBinding(t *testing.T) {
 
 	for name, tokenOrigin := range map[string]string{"A": a, "B": b} {
 		t.Run("grants redeemed at "+name, func(t *testing.T) {
+			spectest.Covers(t,
+				mcpauth.ServersValidateAccessTokensIssued,
+				mcpauth.ServersNotAcceptTransitTokens,
+				oauth21.ASIssueBearerTokensContainAudience,
+				oauth21.RSRefuseServeRespectiveRequestInAccessTokenSecurity,
+				oauth21.AccessTokensRestrictedRSPreferablyInAccessTokenSecurity,
+				oauth21.RefreshTokensBoundScopeRSConsented,
+			)
 			accessToken, refreshToken := token(t, tokenOrigin, codeGrant(authorizationCode(t, a)))
 			assert.Equal(t, onlyA, statusByRoute(t, accessToken))
 

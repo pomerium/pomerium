@@ -17,9 +17,11 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	"github.com/pomerium/pomerium/internal/opaquetoken"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 )
@@ -131,6 +133,7 @@ func TestTokenAuthorizationCodeServerErrors(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, oauth21.ContentHTTPResponseApplicationJSON)
 			base := setupTestDatabroker(ctx, t)
 			testCipher, err := cryptutil.NewAEADCipher(cryptutil.NewKey())
 			require.NoError(t, err)

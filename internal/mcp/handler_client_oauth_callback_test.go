@@ -16,8 +16,13 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -91,6 +96,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("missing state returns 400", func(t *testing.T) {
+		spectest.Covers(t, mcpauthsec.ClientsVerifyStateAuthorization, mcpsec.ProxyServersImplementingReject)
 		srv := &Handler{}
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, "/callback?code=some-code", nil)
@@ -109,6 +115,11 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("unknown state ID returns 400", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpauthsec.ClientsVerifyStateAuthorization,
+			mcpsec.ProxyServersImplementingReject,
+			oauth21.ClientsPreventCrossSiteRequest,
+		)
 		storage := setupTestDatabroker(ctx, t)
 		srv := &Handler{storage: storage}
 
@@ -120,6 +131,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("expired pending state returns 400 and cleans up", func(t *testing.T) {
+		spectest.Covers(t, mcpsec.ProxyServersImplementingEnsure)
 		storage := setupTestDatabroker(ctx, t)
 		srv := &Handler{storage: storage}
 
@@ -140,6 +152,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("another user gets the unknown state response and consumes the state", func(t *testing.T) {
+		spectest.Covers(t, oauth21.ClientsPreventCrossSiteRequest)
 		storage := setupTestDatabroker(ctx, t)
 		srv := &Handler{storage: storage}
 
@@ -256,6 +269,15 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("happy path verifies token request params", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpauthsec.ClientsImplementPKCEAccordingOAuth,
+			mcpauth.ClientsImplementResourceIndicators,
+			mcpauth.ResourceAuthorizationRequestsToken,
+			oauth21.GrantTypeIdentifierGrantTypeClient,
+			oauth21.CodeAuthorizationCodeReceivedAS,
+			oauth21.ClientIDClientNotAuthenticatingAS,
+			oauth21.CodeVerifierCodeChallenge,
+		)
 		storage := setupTestDatabroker(ctx, t)
 
 		tokenServer, capturedForm := newTokenServer(t, successfulTokenResponse)
@@ -285,6 +307,11 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("client_secret included when set", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ClientSecretClientSecret,
+			oauth21.CanOnlyTransmittedNotRequestURI,
+			oauth21.ConfidentialClientsAuthenticateASMaking,
+		)
 		storage := setupTestDatabroker(ctx, t)
 
 		tokenServer, capturedForm := newTokenServer(t, successfulTokenResponse)
@@ -395,6 +422,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("proactive flow stores token and completes MCP auth", func(t *testing.T) {
+		spectest.Covers(t, oauth21.ASRedirectsUserAgentOneClients)
 		storage := setupTestDatabroker(ctx, t)
 
 		key := cryptutil.NewKey()
@@ -462,6 +490,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("state reuse after successful callback returns 400", func(t *testing.T) {
+		spectest.Covers(t, oauth21.OneTimeCSRFUsedCSRFProtection, mcpsec.ProxyServersImplementingEnsure)
 		storage := setupTestDatabroker(ctx, t)
 
 		tokenServer, _ := newTokenServer(t, successfulTokenResponse)
@@ -508,6 +537,12 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("issuer mismatch from remote should be rejected", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ClientsPreventMixUpAttacksInASMixUp,
+			oauth21.ClientCompareReceivedIssuer,
+			oauth21.ClientAbortInteraction,
+			oauth21.IssEvaluatedAccording,
+		)
 		storage := setupTestDatabroker(ctx, t)
 		tokenServer, _ := newTokenServer(t, successfulTokenResponse)
 
@@ -550,6 +585,7 @@ func TestClientOAuthCallback(t *testing.T) {
 	})
 
 	t.Run("absent issuer from remote should be rejected", func(t *testing.T) {
+		spectest.Covers(t, oauth21.IssEvaluatedAccording)
 		storage := setupTestDatabroker(ctx, t)
 		tokenServer, _ := newTokenServer(t, successfulTokenResponse)
 

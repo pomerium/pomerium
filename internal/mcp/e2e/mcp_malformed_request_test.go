@@ -13,7 +13,11 @@ import (
 	"hegel.dev/go/hegel"
 
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpbase"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcphttp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcptools"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // TestMCPMalformedRequestFailsClosed verifies that a POST to an MCP server
@@ -22,6 +26,11 @@ import (
 // route permits. Authorization of a request it cannot parse must not depend on
 // how the upstream parses it.
 func TestMCPMalformedRequestFailsClosed(t *testing.T) {
+	spectest.Covers(t,
+		mcptools.ServersImplementProperAccess,
+		mcphttp.BodyHTTPPOSTSingleJSONRPCRequest,
+		mcpbase.MessagesBetweenClientsFollowJSON,
+	)
 	srv := startMCPEchoOnlyServer(t, upstreams.DialHTTP2)
 	ctx := t.Context()
 
@@ -62,6 +71,7 @@ func TestMCPMalformedRequestFailsClosed(t *testing.T) {
 // case-sensitively, so a member whose name differs only in case cannot make a
 // forbidden tool call look like a permitted one.
 func TestMCPToolCallMemberNamesAreCaseSensitive(t *testing.T) {
+	spectest.Covers(t, mcptools.ServersImplementProperAccess)
 	srv := startMCPEchoOnlyServer(t, upstreams.DialHTTP2)
 
 	call := toolCall("case-variant", "hello")
@@ -75,6 +85,7 @@ func TestMCPToolCallMemberNamesAreCaseSensitive(t *testing.T) {
 func TestMCPMethodFailsClosed(t *testing.T) {
 	for _, tc := range downstreamProtocols {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, mcptools.ServersImplementProperAccess)
 			srv := startMCPEchoOnlyServer(t, tc.proto)
 			forbidden := mustMarshal(t, toolCall("forbidden", "hello"))
 

@@ -22,8 +22,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 )
@@ -497,6 +499,7 @@ func TestNegotiateTokenEndpointAuthMethod(t *testing.T) {
 		supported []string
 		expect    string
 		expectErr bool
+		covers    []spectest.Requirement
 	}{
 		{
 			name:      "preferred_supported",
@@ -509,6 +512,7 @@ func TestNegotiateTokenEndpointAuthMethod(t *testing.T) {
 			preferred: "private_key_jwt",
 			supported: []string{"private_key_jwt", rfc7591v1.TokenEndpointAuthMethodNone},
 			expect:    rfc7591v1.TokenEndpointAuthMethodNone,
+			covers:    []spectest.Requirement{cimd.ASRecognisePresenceTokenEndpoint, cimd.ASSelectOneTokenEndpointAuth},
 		},
 		{
 			name:      "no_overlap",
@@ -535,6 +539,7 @@ func TestNegotiateTokenEndpointAuthMethod(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, tc.covers...)
 			doc := &ClientIDMetadataDocument{
 				ClientID:                           "https://example.com/oauth/client.json",
 				RedirectURIs:                       []string{"https://client.example.com/callback"},

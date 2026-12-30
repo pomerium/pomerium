@@ -17,10 +17,14 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/controlplane"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	pomerium "github.com/pomerium/pomerium/pkg/cmd/pomerium"
 )
 
@@ -295,6 +299,11 @@ func TestExtProcHandlerIntegration(t *testing.T) {
 	}
 
 	t.Run("token injection", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpauth.ClientAuthorizationRequestHeader,
+			mcpauthsec.ServerNotPassThroughTokenReceived,
+			oauth21.ClientsMakeAuthenticatedRequests,
+		)
 		handler.resetCalls()
 		drainReceivedAuth()
 
@@ -328,6 +337,12 @@ func TestExtProcHandlerIntegration(t *testing.T) {
 	})
 
 	t.Run("no token available passes through without injection", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpauthsec.ServerNotPassThroughTokenReceived,
+			oauth21.SufficientMeasuresEmployedEnsure,
+			mcpauth.ServersNotAcceptTransitTokens,
+			mcpauth.ClientsNotSendTokensServerThanOnes,
+		)
 		handler.resetCalls()
 		drainReceivedAuth()
 

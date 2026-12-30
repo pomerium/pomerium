@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // TestNewSharesClientMetadataClient checks that handlers rebuilt on config
@@ -15,6 +17,7 @@ import (
 // client.
 func TestNewSharesClientMetadataClient(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, mcpauthsec.ASFetchingMetadataConsiderServer)
 
 	cfg := config.New(config.NewDefaultOptions())
 	h1, err := New(t.Context(), DefaultPrefix, cfg, nil, http.DefaultClient)
