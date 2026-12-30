@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pomerium/pomerium/pkg/contextutil"
 )
 
 func TestRenderPage_SignOutConfirm(t *testing.T) {
@@ -66,6 +68,41 @@ func TestRenderPage_Favicon(t *testing.T) {
 	bs, err = RenderPage("SignedOut", "Signed Out", map[string]any{"faviconUrl": "https://example.com/icon.png"})
 	require.NoError(t, err)
 	assert.Contains(t, string(bs), `<link rel="icon" href="https://example.com/icon.png" />`)
+}
+
+func TestRenderPage_LogoURL(t *testing.T) {
+	t.Parallel()
+
+	for in, expect := range map[string]string{
+		"data:image/png;base64,AA==":   `src="data:image/png;base64,AA=="`,
+		"https://example.com/logo.png": `src="https://example.com/logo.png"`,
+		"data:text/html,x":             `src="#ZgotmplZ"`,
+		"javascript:alert(1)":          `src="#ZgotmplZ"`,
+	} {
+		bs, err := RenderPage("SignedOut", "Signed Out", map[string]any{"logoUrl": in})
+		require.NoError(t, err)
+		assert.Contains(t, string(bs), `<img alt="Logo" `+expect)
+	}
+}
+
+func TestRenderPage_ErrorMarkdown(t *testing.T) {
+	t.Parallel()
+
+	bs, err := RenderPage("Error", "Error", map[string]any{
+		"status":                     403,
+		"statusText":                 "**not markdown**",
+		"description":                "**description**",
+		"errorMessageFirstParagraph": "**message**",
+		"policyEvaluationTraces": []contextutil.PolicyEvaluationTrace{
+			{ID: "p1", Deny: true, Explanation: "**explanation**", Remediation: "**remediation**"},
+		},
+	})
+	require.NoError(t, err)
+
+	for _, s := range []string{"description", "message", "explanation", "remediation"} {
+		assert.Contains(t, string(bs), "<strong>"+s+"</strong>")
+	}
+	assert.Contains(t, string(bs), "403 **not markdown**")
 }
 
 func TestRenderPage_Unknown(t *testing.T) {

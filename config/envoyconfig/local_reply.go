@@ -80,15 +80,6 @@ func (b *Builder) BuildLocalReplyConfig(
 		return nil, fmt.Errorf("error rendering error json for local reply: %w", err)
 	}
 
-	htmlBody, err := renderLocalReplyHTML(options, "Error")
-	if err != nil {
-		return nil, err
-	}
-	upstreamHTMLBody, err := renderLocalReplyHTML(options, "UpstreamError")
-	if err != nil {
-		return nil, err
-	}
-
 	responseFlagFilter := &envoy_config_accesslog_v3.AccessLogFilter_ResponseFlagFilter{
 		ResponseFlagFilter: &envoy_config_accesslog_v3.ResponseFlagFilter{},
 	}
@@ -161,16 +152,26 @@ func (b *Builder) BuildLocalReplyConfig(
 	allMappers = append(allMappers, grpcMappers...)
 
 	// add the final fallback HTML error handlers, the first matching mapper is used
-	allMappers = append(allMappers,
-		buildLocalReplyMapperForHTML(headers, upstreamResponseFlags, upstreamHTMLBody),
-		buildLocalReplyMapperForHTML(headers, responseFlagFilter.ResponseFlagFilter.Flags, htmlBody),
-	)
+	upstreamMapper, err := buildLocalReplyMapperForHTML(options, headers, upstreamResponseFlags, "UpstreamError")
+	if err != nil {
+		return nil, err
+	}
+	errorMapper, err := buildLocalReplyMapperForHTML(options, headers, responseFlagFilter.ResponseFlagFilter.Flags, "Error")
+	if err != nil {
+		return nil, err
+	}
+	allMappers = append(allMappers, upstreamMapper, errorMapper)
 
 	return &envoy_http_connection_manager.LocalReplyConfig{Mappers: allMappers}, nil
 }
 
-// renderLocalReplyHTML renders a page as an envoy substitution format string.
-func renderLocalReplyHTML(options *config.Options, page string) ([]byte, error) {
+// buildLocalReplyMapperForHTML renders a page as an envoy substitution format string.
+func buildLocalReplyMapperForHTML(
+	options *config.Options,
+	headers []*envoy_config_core_v3.HeaderValueOption,
+	flags []string,
+	page string,
+) (*envoy_http_connection_manager.ResponseMapper, error) {
 	// Any % in the page has to be escaped, so render with placeholders and only
 	// add the envoy command operators after escaping.
 	data := map[string]any{
@@ -185,19 +186,13 @@ func renderLocalReplyHTML(options *config.Options, page string) ([]byte, error) 
 		return nil, fmt.Errorf("error rendering %s page for local reply: %w", page, err)
 	}
 
-	return []byte(strings.NewReplacer(
+	formatted := []byte(strings.NewReplacer(
 		"%", "%%",
 		"POMERIUM_RESPONSE_CODE_PLACEHOLDER", "%RESPONSE_CODE%",
 		"POMERIUM_RESPONSE_DETAILS_PLACEHOLDER", "%RESPONSE_CODE_DETAILS%",
 		"POMERIUM_STREAM_ID_PLACEHOLDER", "%STREAM_ID%",
-	).Replace(string(body))), nil
-}
+	).Replace(string(body)))
 
-func buildLocalReplyMapperForHTML(
-	headers []*envoy_config_core_v3.HeaderValueOption,
-	flags []string,
-	body []byte,
-) *envoy_http_connection_manager.ResponseMapper {
 	return &envoy_http_connection_manager.ResponseMapper{
 		Filter: &envoy_config_accesslog_v3.AccessLogFilter{
 			FilterSpecifier: &envoy_config_accesslog_v3.AccessLogFilter_ResponseFlagFilter{
@@ -209,13 +204,13 @@ func buildLocalReplyMapperForHTML(
 			Format: &envoy_config_core_v3.SubstitutionFormatString_TextFormatSource{
 				TextFormatSource: &envoy_config_core_v3.DataSource{
 					Specifier: &envoy_config_core_v3.DataSource_InlineBytes{
-						InlineBytes: body,
+						InlineBytes: formatted,
 					},
 				},
 			},
 		},
 		HeadersToAdd: headers,
-	}
+	}, nil
 }
 
 func (b *Builder) buildLocalReplyMappersForGRPC(

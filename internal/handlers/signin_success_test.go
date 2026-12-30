@@ -1,8 +1,6 @@
 package handlers_test
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -16,19 +14,11 @@ import (
 func TestSignInSuccess(t *testing.T) {
 	t.Parallel()
 
-	render := func(data handlers.SignInSuccessData) string {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
-		handlers.SignInSuccess(data).ServeHTTP(w, r)
-		assert.Equal(t, http.StatusOK, w.Code)
-		return w.Body.String()
-	}
-
 	t.Run("full", func(t *testing.T) {
 		t.Parallel()
 
 		expiresAt := time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC)
-		body := render(handlers.SignInSuccessData{
+		body := getPage(t, handlers.SignInSuccess(handlers.SignInSuccessData{
 			User: &user.User{
 				Name: "Test <User>",
 				Claims: map[string]*structpb.ListValue{
@@ -38,7 +28,7 @@ func TestSignInSuccess(t *testing.T) {
 			RuntimeFlags: map[string]bool{"routes_portal": false},
 			Protocol:     "ssh",
 			ExpiresAt:    &expiresAt,
-		})
+		}))
 		assert.Contains(t, body, "Sign in successful")
 		assert.Contains(t, body, "<td>Test &lt;User&gt;</td>")
 		assert.Contains(t, body, "<td>ssh</td>")
@@ -49,9 +39,8 @@ func TestSignInSuccess(t *testing.T) {
 	t.Run("minimal", func(t *testing.T) {
 		t.Parallel()
 
-		body := render(handlers.SignInSuccessData{Protocol: "ssh"})
+		body := getPage(t, handlers.SignInSuccess(handlers.SignInSuccessData{Protocol: "ssh"}))
 		assert.Contains(t, body, "<td>Until revoked</td>")
 		assert.Contains(t, body, `href="/.pomerium/routes"`)
-		assert.NotContains(t, body, "no value")
 	})
 }

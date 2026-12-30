@@ -1,9 +1,9 @@
 package ui
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html/template"
 	"maps"
@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/extension"
 )
 
 var templateFuncs = template.FuncMap{
@@ -26,6 +29,37 @@ var templateFuncs = template.FuncMap{
 	"imageURL":          imageURL,
 	"isExpired":         isExpired,
 	"markdown":          renderMarkdown,
+}
+
+// The Microsoft Graph photo URL requires an access token, so it can't be displayed.
+const microsoftGraphPhotoURL = "https://graph.microsoft.com/v1.0/me/photo/$value"
+
+// avatarURL returns the picture claim of the user or profile in the page data.
+func avatarURL(data map[string]any) string {
+	for _, key := range []string{"user", "profile"} {
+		m, _ := data[key].(map[string]any)
+		claims, _ := m["claims"].(map[string]any)
+		picture := claims["picture"]
+		if vs, ok := picture.([]any); ok && len(vs) > 0 {
+			picture = vs[0]
+		}
+		if s, ok := picture.(string); ok && s != "" && s != microsoftGraphPhotoURL {
+			return s
+		}
+	}
+	return ""
+}
+
+// The default renderer omits raw HTML and potentially dangerous links, so don't
+// enable html.WithUnsafe: the output is inserted into the page without escaping.
+var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
+
+func renderMarkdown(src string) (template.HTML, error) {
+	var buf bytes.Buffer
+	if err := markdown.Convert([]byte(src), &buf); err != nil {
+		return "", err
+	}
+	return template.HTML(buf.String()), nil //nolint:gosec
 }
 
 // base64Content returns a content attribute with the base64 encoding of the data.
@@ -52,19 +86,12 @@ func cssColor(value any) template.CSS {
 }
 
 // dict creates a map from alternating keys and values, to pass multiple values to a template.
-func dict(kvs ...any) (map[string]any, error) {
-	if len(kvs)%2 != 0 {
-		return nil, errors.New("dict: expected an even number of arguments")
-	}
+func dict(kvs ...any) map[string]any {
 	m := make(map[string]any, len(kvs)/2)
 	for i := 0; i < len(kvs); i += 2 {
-		k, ok := kvs[i].(string)
-		if !ok {
-			return nil, fmt.Errorf("dict: expected a string key, got %T", kvs[i])
-		}
-		m[k] = kvs[i+1]
+		m[kvs[i].(string)] = kvs[i+1]
 	}
-	return m, nil
+	return m
 }
 
 // imageURL allows data URLs for images, which html/template otherwise blocks.
@@ -159,7 +186,7 @@ func appendClaimValues(dst []string, name string, value any) []string {
 
 // startCase converts a claim name like "email_verified" or "emailVerified" to "Email Verified".
 func startCase(name string) string {
-	var words [][]rune
+	var sb strings.Builder
 	var prev rune
 	rs := []rune(name)
 	for i, r := range rs {
@@ -173,19 +200,14 @@ func startCase(name string) string {
 			// the last letter of an acronym starts the next word: "XMLHttp" is "XML Http"
 			unicode.IsUpper(prev) && unicode.IsUpper(r) && i+1 < len(rs) && unicode.IsLower(rs[i+1])
 		if startsWord {
-			words = append(words, []rune{unicode.ToUpper(r)})
+			if sb.Len() > 0 {
+				sb.WriteByte(' ')
+			}
+			sb.WriteRune(unicode.ToUpper(r))
 		} else {
-			words[len(words)-1] = append(words[len(words)-1], r)
+			sb.WriteRune(r)
 		}
 		prev = r
-	}
-
-	var sb strings.Builder
-	for i, w := range words {
-		if i > 0 {
-			sb.WriteByte(' ')
-		}
-		sb.WriteString(string(w))
 	}
 	return sb.String()
 }
@@ -195,27 +217,25 @@ func isExpired(expiry time.Time) bool {
 	return !expiry.IsZero() && expiry.Before(time.Now())
 }
 
-// describeExpiry describes an expiry relative to now.
+// describeExpiry describes an expiry relative to now using the largest unit.
 func describeExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "no expiry"
 	}
-	if d := time.Since(expiry); d > 0 {
-		return "expired " + formatDuration(d) + " ago"
-	}
-	return "expires in " + formatDuration(time.Until(expiry))
-}
-
-// formatDuration formats a duration using its largest unit, for example "42m" or "3h".
-func formatDuration(d time.Duration) string {
-	switch {
-	case d >= 24*time.Hour:
-		return fmt.Sprintf("%dd", d/(24*time.Hour))
-	case d >= time.Hour:
-		return fmt.Sprintf("%dh", d/time.Hour)
-	case d >= time.Minute:
-		return fmt.Sprintf("%dm", d/time.Minute)
+	d := time.Since(expiry)
+	var s string
+	switch a := max(d, -d); {
+	case a >= 24*time.Hour:
+		s = fmt.Sprintf("%dd", a/(24*time.Hour))
+	case a >= time.Hour:
+		s = fmt.Sprintf("%dh", a/time.Hour)
+	case a >= time.Minute:
+		s = fmt.Sprintf("%dm", a/time.Minute)
 	default:
-		return fmt.Sprintf("%ds", max(0, d/time.Second))
+		s = fmt.Sprintf("%ds", a/time.Second)
 	}
+	if d > 0 {
+		return "expired " + s + " ago"
+	}
+	return "expires in " + s
 }

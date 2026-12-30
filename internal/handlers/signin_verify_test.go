@@ -1,8 +1,6 @@
 package handlers_test
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"testing"
 	"time"
@@ -16,17 +14,13 @@ import (
 func TestSignInVerify(t *testing.T) {
 	t.Parallel()
 
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	handlers.SignInVerify(handlers.SignInVerifyData{
+	body := getPage(t, handlers.SignInVerify(handlers.SignInVerifyData{
 		RedirectURL: "/.pomerium/sign_in?user_code=abc&x=y%2Fz",
 		IssuedAt:    time.Date(2030, 1, 2, 3, 4, 5, 0, time.UTC),
 		ExpiresAt:   time.Date(2030, 1, 2, 3, 6, 5, 0, time.UTC),
 		SourceAddr:  "192.0.2.1:1234",
 		Protocol:    "ssh",
-	}).ServeHTTP(w, r)
-	require.Equal(t, http.StatusOK, w.Code)
-	body := w.Body.String()
+	}))
 
 	assert.Contains(t, body, "<td>ssh</td>")
 	assert.Contains(t, body, "<td>192.0.2.1:1234</td>")

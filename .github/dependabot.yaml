@@ -13,9 +13,6 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-    ignore:
-      - dependency-name: node
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: "docker"
     directory: "/.github/"
     schedule:
@@ -29,9 +26,6 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-    ignore:
-      - dependency-name: node
-        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
