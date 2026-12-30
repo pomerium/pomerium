@@ -58,6 +58,7 @@ type Server struct {
 	envoyPath          string
 
 	monitorProcessCancel context.CancelFunc
+	onUnexpectedExit     func(ctx context.Context, pid int, err error)
 
 	mu                                sync.Mutex
 	shutdownC                         chan error
@@ -216,10 +217,12 @@ func (srv *Server) Close() error {
 	}
 	health.ReportTerminating(health.EnvoyServer)
 	defer close(srv.shutdownC)
-	srv.monitorProcessCancel()
 
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
+	if srv.monitorProcessCancel != nil {
+		srv.monitorProcessCancel()
+	}
 	if srv.dynamicExtensionHealthProbeCancel != nil {
 		srv.dynamicExtensionHealthProbeCancel()
 	}
@@ -234,6 +237,7 @@ func (srv *Server) Close() error {
 			_ = srv.cmd.Process.Signal(shutdownSignal)
 			select {
 			case <-srv.cmdExited:
+				srv.cmd = nil
 				return nil
 			case <-time.After(srv.exitGracePeriodOrDefault()):
 			}
@@ -265,6 +269,9 @@ func (srv *Server) onConfigChange(ctx context.Context, cfg *config.Config) {
 func (srv *Server) update(ctx context.Context, cfg *config.Config) {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
+	if srv.closing.Load() {
+		return
+	}
 	// must pass in new config options in case envoy doesn't require a hot restart
 	srv.onConfigChangeRecordingServer(ctx, cfg)
 
@@ -287,7 +294,9 @@ func (srv *Server) update(ctx context.Context, cfg *config.Config) {
 
 func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	// cancel any process monitor since we will be killing the previous process
-	srv.monitorProcessCancel()
+	if srv.monitorProcessCancel != nil {
+		srv.monitorProcessCancel()
+	}
 
 	dynCfg, err := srv.configureDynamicExtensions(ctx, cfg, srv.ServerOptions.dynamicExtensionPaths)
 	if err != nil {
@@ -389,11 +398,7 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 				if waitErr != nil {
 					err = fmt.Errorf("envoy: subprocess exited: %w", waitErr)
 				}
-				log.Ctx(ctx).
-					Fatal().
-					Int("pid", pid).
-					Err(err).
-					Send()
+				srv.handleUnexpectedExit(ctx, pid, err)
 			}
 		}
 		log.Ctx(ctx).
@@ -406,7 +411,7 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	if srv.resourceMonitor != nil {
 		log.Ctx(ctx).Debug().Str("service", "envoy").Msg("starting resource monitor")
 		go func() {
-			err := srv.resourceMonitor.Run(ctx, cmd.Process.Pid)
+			err := srv.resourceMonitor.Run(ctx, pid)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
 					log.Ctx(ctx).Debug().Err(err).Str("service", "envoy").Msg("resource monitor stopped")
@@ -420,6 +425,18 @@ func (srv *Server) run(ctx context.Context, cfg *config.Config) error {
 	srv.cmdExited = exited
 
 	return nil
+}
+
+func (srv *Server) handleUnexpectedExit(ctx context.Context, pid int, err error) {
+	if srv.onUnexpectedExit != nil {
+		srv.onUnexpectedExit(ctx, pid, err)
+		return
+	}
+	log.Ctx(ctx).
+		Fatal().
+		Int("pid", pid).
+		Err(err).
+		Send()
 }
 
 func (srv *Server) writeConfig(ctx context.Context, cfg *config.Config, dynCfg *envoyconfig.DynamicExtensionsConfig) error {
