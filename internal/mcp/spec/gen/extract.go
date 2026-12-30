@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/pomerium/pomerium/internal/testutil/spectest/heading"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // A section is a heading and the blocks of text up to the next heading.
@@ -87,7 +87,7 @@ func split(text string, markdown bool) []section {
 				continue
 			}
 			line = strings.TrimPrefix(line, "> ")
-			if m := heading.Markdown.FindStringSubmatch(line); m != nil {
+			if m := spectest.MarkdownHeading.FindStringSubmatch(line); m != nil {
 				flush()
 				depth, title := strings.Index(line, " "), plain(m[1])
 				outline[strings.Repeat("#", depth)] = title
@@ -99,7 +99,7 @@ func split(text string, markdown bool) []section {
 				p.end()
 				continue
 			}
-		} else if m := heading.RFC.FindStringSubmatch(line); m != nil {
+		} else if m := spectest.RFCHeading.FindStringSubmatch(line); m != nil {
 			flush()
 			outline[m[1]] = plain(m[2])
 			all = append(all, section{
@@ -110,7 +110,7 @@ func split(text string, markdown bool) []section {
 		p.add(line)
 	}
 	flush()
-	anchors := make(heading.Anchors)
+	anchors := make(spectest.HeadingAnchors)
 	for i, s := range all {
 		all[i].anchor = anchors.Next(s.id, markdown)
 	}

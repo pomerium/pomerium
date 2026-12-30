@@ -8,7 +8,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/pomerium/pomerium/internal/testutil/spectest"
-	"github.com/pomerium/pomerium/internal/testutil/spectest/heading"
 )
 
 // A span is a range of bytes in the text of a document.
@@ -27,12 +26,12 @@ var (
 )
 
 func headings(text string, markdown bool) []head {
-	expression := heading.RFC
+	expression := spectest.RFCHeading
 	if markdown {
-		expression = heading.Markdown
+		expression = spectest.MarkdownHeading
 	}
 	var all []head
-	anchors := make(heading.Anchors)
+	anchors := make(spectest.HeadingAnchors)
 	for _, m := range expression.FindAllStringSubmatchIndex(text, -1) {
 		title := text[m[2]:m[3]]
 		anchor := anchors.Next(title, markdown)
