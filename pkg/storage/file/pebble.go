@@ -271,12 +271,6 @@ func isNotFound(err error) bool {
 	return errors.Is(err, pebble.ErrNotFound)
 }
 
-func pebbleDeletePrefix(w writer, prefix []byte) error {
-	lowerBound := prefix
-	upperBound := pebbleutil.PrefixToUpperBound(prefix)
-	return w.DeleteRange(lowerBound, upperBound, nil)
-}
-
 func pebbleSet(w writer, key, value []byte) error {
 	return w.Set(key, value, nil)
 }
@@ -296,6 +290,10 @@ func pebbleWriter(w pebble.Writer) Writer {
 
 func (i pebbleImpl) Delete(key []byte) error {
 	return i.w.Delete(key, nil)
+}
+
+func (i pebbleImpl) DeleteRange(minKeyInclusive, maxKeyExclusive []byte) error {
+	return i.w.DeleteRange(minKeyInclusive, maxKeyExclusive, nil)
 }
 
 func (i pebbleImpl) Get(key []byte, fn func(value []byte) error) error {

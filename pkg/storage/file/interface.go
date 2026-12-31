@@ -1,6 +1,10 @@
 package file
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/pomerium/pomerium/pkg/pebbleutil"
+)
 
 var ErrNotFound = errors.New("not found")
 
@@ -10,6 +14,11 @@ type Reader interface {
 
 type Writer interface {
 	Delete(key []byte) error
+	DeleteRange(minKeyInclusive, maxKeyExclusive []byte) error
+}
+
+func deletePrefix(w Writer, prefix []byte) error {
+	return w.DeleteRange(prefix, pebbleutil.PrefixToUpperBound(prefix))
 }
 
 func get[T any](r Reader, key []byte, fn func(value []byte) (T, error)) (T, error) {

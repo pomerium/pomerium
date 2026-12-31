@@ -82,7 +82,7 @@ func (ks indexableFieldsKeySpaceType) delete(
 }
 
 func (ks indexableFieldsKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixIndexableFieldsKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixIndexableFieldsKeySpace})
 }
 
 func (ks indexableFieldsKeySpaceType) deleteByIndex(
@@ -317,7 +317,7 @@ func (ks optionsKeySpaceType) delete(w writer, recordType string) error {
 }
 
 func (optionsKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixOptionsKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixOptionsKeySpace})
 }
 
 func (ks optionsKeySpaceType) encodeKey(recordType string) []byte {
@@ -391,7 +391,7 @@ func (ks recordKeySpaceType) delete(w writer, recordType, recordID string) error
 }
 
 func (recordKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixRecordKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixRecordKeySpace})
 }
 
 func (ks recordKeySpaceType) encodeKey(recordType, recordID string) []byte {
@@ -517,7 +517,7 @@ func (ks recordIndexByTypeVersionKeySpaceType) delete(w writer, recordType strin
 }
 
 func (recordIndexByTypeVersionKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixRecordIndexByTypeVersionKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixRecordIndexByTypeVersionKeySpace})
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) iterateIDsReversed(r reader, recordType string) iter.Seq2[string, error] {
@@ -558,7 +558,7 @@ func (ks recordChangeKeySpaceType) delete(w writer, version uint64) error {
 }
 
 func (recordChangeKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixRecordChangeKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixRecordChangeKeySpace})
 }
 
 func (ks recordChangeKeySpaceType) encodeKey(version uint64) []byte {
@@ -681,7 +681,7 @@ func (ks recordChangeIndexByTypeKeySpaceType) delete(w writer, recordType string
 }
 
 func (recordChangeIndexByTypeKeySpaceType) deleteAll(w writer) error {
-	return pebbleDeletePrefix(w, []byte{prefixRecordChangeIndexByTypeKeySpace})
+	return deletePrefix(pebbleWriter(w), []byte{prefixRecordChangeIndexByTypeKeySpace})
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) iterate(r reader, recordType string, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
