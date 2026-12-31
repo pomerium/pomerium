@@ -1,6 +1,9 @@
 package envoyconfig
 
 import (
+	"crypto/mldsa"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -86,6 +89,13 @@ func TestValidateCertificate(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Error(t, validateCertificate(cert), "should return an error for a must-staple TLS certificate that has no stapled OCSP response")
+
+	key, err := mldsa.GenerateKey(mldsa.MLDSA44())
+	require.NoError(t, err)
+	tpl := &x509.Certificate{DNSNames: []string{"example.com"}}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, key.Public(), key)
+	require.NoError(t, err)
+	assert.ErrorContains(t, validateCertificate(&tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}), "ML-DSA")
 }
 
 func Test_buildDownstreamTLSContext(t *testing.T) {
