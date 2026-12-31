@@ -29,7 +29,7 @@ func TestKeyspaces(t *testing.T) {
 		db := pebbleutil.MustOpenMemory(nil)
 
 		_, err := leaseKeySpace.get(db, "unknown-lease")
-		assert.ErrorIs(t, err, pebble.ErrNotFound)
+		assert.ErrorIs(t, err, ErrNotFound)
 
 		for i := range 10 {
 			err := leaseKeySpace.set(db,
@@ -208,7 +208,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, idx := range indices {
-			assert.NoError(t, indexableFieldsKeySpace.set(db, idx))
+			assert.NoError(t, indexableFieldsKeySpace.set(pebbleWriter(db), idx))
 		}
 
 		tcs := []getTc{
@@ -242,7 +242,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -272,13 +272,13 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for idx, req := range noIndexReq {
-			ids, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, req))
+			ids, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), req))
 			assert.NoError(t, err, fmt.Sprintf("no index recorded test case :%d failed", idx))
 			assert.ElementsMatch(t, []string{}, ids, fmt.Sprintf("no index recorded test case :%d failed", idx))
 		}
 
-		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(db, "session", "no-such-field"))
-		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(db, "session", "user_id"))
+		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(pebbleWriter(db), "session", "no-such-field"))
+		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(pebbleWriter(db), "session", "user_id"))
 
 		tcs2 := []getTc{
 			{
@@ -311,7 +311,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs2 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -341,7 +341,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs3 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -350,7 +350,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		// edit
-		assert.NoError(t, indexableFieldsKeySpace.set(db, index{
+		assert.NoError(t, indexableFieldsKeySpace.set(pebbleWriter(db), index{
 			recordType: "session2",
 			field:      "user_id",
 			fieldValue: "userC",
@@ -359,7 +359,7 @@ func TestKeyspaces(t *testing.T) {
 		)
 
 		// delete
-		assert.NoError(t, indexableFieldsKeySpace.delete(db, index{
+		assert.NoError(t, indexableFieldsKeySpace.delete(pebbleWriter(db), index{
 			recordType: "session2",
 			field:      "user_id",
 			fieldValue: "userA",
@@ -400,7 +400,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs4 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -416,7 +416,7 @@ func TestKeyspaces(t *testing.T) {
 
 		version, err := metadataKeySpace.getServerVersion(db)
 		assert.Equal(t, uint64(0), version)
-		assert.ErrorIs(t, err, pebble.ErrNotFound)
+		assert.ErrorIs(t, err, ErrNotFound)
 
 		err = metadataKeySpace.setServerVersion(db, 56)
 		assert.NoError(t, err)
@@ -427,7 +427,7 @@ func TestKeyspaces(t *testing.T) {
 
 		version, err = metadataKeySpace.getMigration(db)
 		assert.Equal(t, uint64(0), version)
-		assert.ErrorIs(t, err, pebble.ErrNotFound)
+		assert.ErrorIs(t, err, ErrNotFound)
 
 		err = metadataKeySpace.setMigration(db, 78)
 		assert.NoError(t, err)
@@ -507,7 +507,7 @@ func TestKeyspaces(t *testing.T) {
 		assert.Equal(t, []byte{0x07}, upperBound)
 
 		record, err := recordKeySpace.get(db, "t1", "i1")
-		assert.ErrorIs(t, err, pebble.ErrNotFound)
+		assert.ErrorIs(t, err, ErrNotFound)
 		assert.Nil(t, record)
 
 		for i := range 10 {

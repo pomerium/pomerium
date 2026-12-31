@@ -208,7 +208,7 @@ func (backend *Backend) iterateRecordsForIndexLocked(
 }
 
 func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r reader, idx getByIndex) iter.Seq2[*databrokerpb.Record, error] {
-	seq := indexableFieldsKeySpace.iterateIDs(r, idx)
+	seq := indexableFieldsKeySpace.iterateIDs(pebbleReader(r), idx)
 
 	return func(yield func(*databrokerpb.Record, error) bool) {
 		for recordID, err := range seq {
@@ -229,7 +229,7 @@ func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r reader, idx get
 			// present since v0.32.0, we keep this check to handle it
 			if errors.Is(err, storage.ErrNotFound) {
 				// clean up orphaned index
-				_ = indexableFieldsKeySpace.delete(backend.db, index{
+				_ = indexableFieldsKeySpace.delete(pebbleWriter(backend.db), index{
 					recordType: idx.recordType,
 					field:      idx.field,
 					fieldValue: idx.fieldValue,

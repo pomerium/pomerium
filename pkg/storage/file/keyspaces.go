@@ -13,8 +13,8 @@ import (
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
 )
 
-// pebble is an ordered key-value database
-// we break up keys into various keyspaces
+// we are using a flat, ordered key-value database
+// so we break up keys into various keyspaces
 
 const (
 	prefixUnusedKeySpace = iota
@@ -72,24 +72,17 @@ func (ks indexableFieldsKeySpaceType) decodeKey(data []byte) (idx index, err err
 	}, nil
 }
 
-func (ks indexableFieldsKeySpaceType) delete(
-	w writer,
-	idx index,
-) error {
-	return pebbleWriter(w).Delete(ks.encodeKey(idx))
+func (ks indexableFieldsKeySpaceType) delete(w Writer, idx index) error {
+	return w.Delete(ks.encodeKey(idx))
 }
 
-func (ks indexableFieldsKeySpaceType) deleteAll(w writer) error {
-	return deletePrefix(pebbleWriter(w), []byte{prefixIndexableFieldsKeySpace})
+func (ks indexableFieldsKeySpaceType) deleteAll(w Writer) error {
+	return deletePrefix(w, []byte{prefixIndexableFieldsKeySpace})
 }
 
-func (ks indexableFieldsKeySpaceType) deleteByIndex(
-	w writer,
-	recordType string,
-	field string,
-) error {
+func (ks indexableFieldsKeySpaceType) deleteByIndex(w Writer, recordType string, field string) error {
 	start, end := ks.fieldBounds(recordType, field)
-	return w.DeleteRange(start, end, nil)
+	return w.DeleteRange(start, end)
 }
 
 func (ks indexableFieldsKeySpaceType) encodeIndex(idx getByIndex) []byte {
@@ -102,9 +95,7 @@ func (ks indexableFieldsKeySpaceType) encodeIndex(idx getByIndex) []byte {
 	)
 }
 
-func (ks indexableFieldsKeySpaceType) encodeKey(
-	idx index,
-) []byte {
+func (ks indexableFieldsKeySpaceType) encodeKey(idx index) []byte {
 	return encodeJoinedKey(
 		prefixIndexableFieldsKeySpace,
 		[]byte(idx.recordType),
@@ -119,11 +110,8 @@ func (ks indexableFieldsKeySpaceType) fieldBounds(recordType string, field strin
 	return prefix, prefixToUpperBound(prefix)
 }
 
-func (ks indexableFieldsKeySpaceType) iterateIDs(
-	r reader,
-	idx getByIndex,
-) iter.Seq2[string, error] {
-	return convert(pebbleReader(r).Iterate(ks.bounds(idx)),
+func (ks indexableFieldsKeySpaceType) iterateIDs(r Reader, idx getByIndex) iter.Seq2[string, error] {
+	return convert(r.Iterate(ks.bounds(idx)),
 		func(kv [2][]byte) (string, error) {
 			v, err := ks.decodeKey(kv[0])
 			if err != nil {
@@ -133,11 +121,8 @@ func (ks indexableFieldsKeySpaceType) iterateIDs(
 		})
 }
 
-func (ks indexableFieldsKeySpaceType) set(
-	w writer,
-	idx index,
-) error {
-	return pebbleWriter(w).Set(ks.encodeKey(idx), []byte{})
+func (ks indexableFieldsKeySpaceType) set(w Writer, idx index) error {
+	return w.Set(ks.encodeKey(idx), []byte{})
 }
 
 // lease:

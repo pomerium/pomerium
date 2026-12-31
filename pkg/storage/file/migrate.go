@@ -25,7 +25,7 @@ func migrate(db *pebble.DB) error {
 	}
 
 	current, err := metadataKeySpace.getMigration(db)
-	if errors.Is(err, pebble.ErrNotFound) {
+	if errors.Is(err, ErrNotFound) {
 		current = 0
 	} else if err != nil {
 		return fmt.Errorf("pebble: error getting migration version: %w", err)

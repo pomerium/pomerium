@@ -487,7 +487,7 @@ func (backend *Backend) clearLocked(
 		recordIndexByTypeVersionKeySpace.deleteAll(rw),
 		recordChangeKeySpace.deleteAll(rw),
 		recordChangeIndexByTypeKeySpace.deleteAll(rw),
-		indexableFieldsKeySpace.deleteAll(rw),
+		indexableFieldsKeySpace.deleteAll(pebbleWriter(rw)),
 		metadataKeySpace.setServerVersion(rw, newServerVersion),
 		metadataKeySpace.setCheckpointServerVersion(rw, 0),
 		metadataKeySpace.setCheckpointRecordVersion(rw, 0),
@@ -820,7 +820,7 @@ func (backend *Backend) setOptionsLocked(
 	toDelete, toAdd := slicesutil.Difference(existingOpts.GetIndexableFields(), options.GetIndexableFields())
 
 	for _, field := range toDelete {
-		if err := indexableFieldsKeySpace.deleteByIndex(rw, recordType, field); err != nil {
+		if err := indexableFieldsKeySpace.deleteByIndex(pebbleWriter(rw), recordType, field); err != nil {
 			return err
 		}
 	}
@@ -865,7 +865,7 @@ func (backend *Backend) deleteIndexLocked(w writer, record *databrokerpb.Record)
 		return nil
 	}
 	for field, fieldVal := range m {
-		if err := indexableFieldsKeySpace.delete(w, index{
+		if err := indexableFieldsKeySpace.delete(pebbleWriter(w), index{
 			recordType: record.GetType(),
 			field:      field,
 			fieldValue: fieldVal,
@@ -901,7 +901,7 @@ func (backend *Backend) setIndexLocked(w writer, record *databrokerpb.Record, fi
 		return nil
 	}
 	for field, fieldVal := range m {
-		if err := indexableFieldsKeySpace.set(w, index{
+		if err := indexableFieldsKeySpace.set(pebbleWriter(w), index{
 			recordType: record.GetType(),
 			field:      field,
 			fieldValue: fieldVal,
