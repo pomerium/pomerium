@@ -31,6 +31,7 @@ const (
 	AuthorizeLogFieldMCPToolParameters    AuthorizeLogField = "mcp-tool-parameters"
 	AuthorizeLogFieldMethod               AuthorizeLogField = "method"
 	AuthorizeLogFieldPath                 AuthorizeLogField = "path"
+	AuthorizeLogFieldPolicyExplanation    AuthorizeLogField = "policy-explanation"
 	AuthorizeLogFieldQuery                AuthorizeLogField = "query"
 	AuthorizeLogFieldRemovedGroupsCount   AuthorizeLogField = "removed-groups-count"
 	AuthorizeLogFieldRequestID            AuthorizeLogField = "request-id"
@@ -62,6 +63,7 @@ func AllAuthorizeLogFields() []AuthorizeLogField {
 		AuthorizeLogFieldMCPToolParameters,
 		AuthorizeLogFieldMethod,
 		AuthorizeLogFieldPath,
+		AuthorizeLogFieldPolicyExplanation,
 		AuthorizeLogFieldQuery,
 		AuthorizeLogFieldRemovedGroupsCount,
 		AuthorizeLogFieldRequestID,

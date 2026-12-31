@@ -72,6 +72,9 @@ func (a *Authorize) logAuthorizeCheck(
 			span.SetAttributes(attribute.StringSlice("result.deny-why-false", denyReasons))
 			evt = evt.Strs("deny-why-false", denyReasons)
 		}
+		if len(res.PolicyErrors) > 0 {
+			evt = evt.Strs("policy-errors", res.PolicyErrors)
+		}
 	}
 
 	evt.Msg("authorize check")

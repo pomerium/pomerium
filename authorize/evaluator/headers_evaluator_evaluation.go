@@ -18,6 +18,7 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/datasource/pkg/directory"
@@ -32,6 +33,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
 	"github.com/pomerium/pomerium/pkg/logfields"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/telemetry/requestid"
 )
 
@@ -41,6 +43,7 @@ type headersEvaluatorEvaluation struct {
 	request   *Request
 	response  *HeadersResponse
 	now       time.Time
+	lookup    engine.Lookup
 
 	gotSessionOrServiceAccount bool
 	cachedSession              *session.Session
@@ -65,7 +68,7 @@ type headersEvaluatorEvaluation struct {
 	cachedParsedClientCert *x509.Certificate
 }
 
-func newHeadersEvaluatorEvaluation(evaluator *HeadersEvaluator, request *Request, now time.Time) *headersEvaluatorEvaluation {
+func newHeadersEvaluatorEvaluation(evaluator *HeadersEvaluator, request *Request, now time.Time, lookup engine.Lookup) *headersEvaluatorEvaluation {
 	return &headersEvaluatorEvaluation{
 		evaluator: evaluator,
 		request:   request,
@@ -73,8 +76,14 @@ func newHeadersEvaluatorEvaluation(evaluator *HeadersEvaluator, request *Request
 			Headers:             make(http.Header),
 			AdditionalLogFields: make(map[logfields.AuthorizeLogField]any),
 		},
-		now: now,
+		now:    now,
+		lookup: lookup,
 	}
+}
+
+// record returns a record, or nil if there is none that is usable.
+func (e *headersEvaluatorEvaluation) record(ctx context.Context, recordType, id string) proto.Message {
+	return e.evaluator.store.UsableRecord(ctx, e.lookup, recordType, id, e.now)
 }
 
 func (e *headersEvaluatorEvaluation) execute(ctx context.Context) (*HeadersResponse, error) {
@@ -338,14 +347,14 @@ func (e *headersEvaluatorEvaluation) getSessionOrServiceAccount(ctx context.Cont
 
 	e.gotSessionOrServiceAccount = true
 	if e.request.Session.ID != "" {
-		e.cachedServiceAccount, _ = e.evaluator.store.GetDataBrokerRecord(ctx, "type.googleapis.com/user.ServiceAccount", e.request.Session.ID).(*user.ServiceAccount)
+		e.cachedServiceAccount, _ = e.record(ctx, "type.googleapis.com/user.ServiceAccount", e.request.Session.ID).(*user.ServiceAccount)
 	}
 
 	if e.request.Session.ID != "" && e.cachedServiceAccount == nil {
-		e.cachedSession, _ = e.evaluator.store.GetDataBrokerRecord(ctx, "type.googleapis.com/session.Session", e.request.Session.ID).(*session.Session)
+		e.cachedSession, _ = e.record(ctx, "type.googleapis.com/session.Session", e.request.Session.ID).(*session.Session)
 	}
 	if e.cachedSession != nil && e.cachedSession.GetImpersonateSessionId() != "" {
-		e.cachedSession, _ = e.evaluator.store.GetDataBrokerRecord(ctx, "type.googleapis.com/session.Session", e.cachedSession.GetImpersonateSessionId()).(*session.Session)
+		e.cachedSession, _ = e.record(ctx, "type.googleapis.com/session.Session", e.cachedSession.GetImpersonateSessionId()).(*session.Session)
 	}
 	return e.cachedSession, e.cachedServiceAccount
 }
@@ -358,9 +367,9 @@ func (e *headersEvaluatorEvaluation) getUser(ctx context.Context) *user.User {
 	e.gotUser = true
 	s, sa := e.getSessionOrServiceAccount(ctx)
 	if sa != nil && sa.UserId != "" {
-		e.cachedUser, _ = e.evaluator.store.GetDataBrokerRecord(ctx, "type.googleapis.com/user.User", sa.UserId).(*user.User)
+		e.cachedUser, _ = e.record(ctx, "type.googleapis.com/user.User", sa.UserId).(*user.User)
 	} else if s != nil && s.UserId != "" {
-		e.cachedUser, _ = e.evaluator.store.GetDataBrokerRecord(ctx, "type.googleapis.com/user.User", s.UserId).(*user.User)
+		e.cachedUser, _ = e.record(ctx, "type.googleapis.com/user.User", s.UserId).(*user.User)
 	}
 	return e.cachedUser
 }
@@ -428,9 +437,9 @@ func (e *headersEvaluatorEvaluation) getDirectoryUser(ctx context.Context) *stru
 	e.gotDirectoryUser = true
 	s, sa := e.getSessionOrServiceAccount(ctx)
 	if sa != nil && sa.UserId != "" {
-		e.cachedDirectoryUser, _ = e.evaluator.store.GetDataBrokerRecord(ctx, directory.UserRecordType, sa.UserId).(*structpb.Struct)
+		e.cachedDirectoryUser, _ = e.record(ctx, directory.UserRecordType, sa.UserId).(*structpb.Struct)
 	} else if s != nil && s.UserId != "" {
-		e.cachedDirectoryUser, _ = e.evaluator.store.GetDataBrokerRecord(ctx, directory.UserRecordType, s.UserId).(*structpb.Struct)
+		e.cachedDirectoryUser, _ = e.record(ctx, directory.UserRecordType, s.UserId).(*structpb.Struct)
 	}
 	return e.cachedDirectoryUser
 }
@@ -693,7 +702,7 @@ func (e *headersEvaluatorEvaluation) getSignedJWT(ctx context.Context) string {
 func (e *headersEvaluatorEvaluation) getDataBrokerGroupNames(ctx context.Context, groupIDs []string) []string {
 	groupNames := make([]string, 0, len(groupIDs))
 	for _, groupID := range groupIDs {
-		dg, _ := e.evaluator.store.GetDataBrokerRecord(ctx, directory.GroupRecordType, groupID).(*structpb.Struct)
+		dg, _ := e.record(ctx, directory.GroupRecordType, groupID).(*structpb.Struct)
 		if name, ok := getStructString(dg, "name"); ok {
 			groupNames = append(groupNames, name)
 		}

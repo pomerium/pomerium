@@ -28,8 +28,8 @@ import (
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
-	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/logfields"
 	"github.com/pomerium/pomerium/pkg/ssh"
 	ssh_cli "github.com/pomerium/pomerium/pkg/ssh/cli"
 	"github.com/pomerium/pomerium/pkg/ssh/code"
@@ -235,12 +235,6 @@ func newPolicyEvaluator(
 		return nil, fmt.Errorf("authorize: invalid signing key: %w", err)
 	}
 
-	// It is important to add an invalid_client_certificate rule even when the
-	// mTLS enforcement behavior is set to reject connections at the listener
-	// level, because of the per-route TLSDownstreamClientCA setting.
-	addDefaultClientCertificateRule := opts.HasAnyDownstreamMTLSClientCA() &&
-		opts.DownstreamMTLS.GetEnforcement() != configpb.MtlsEnforcementMode_POLICY
-
 	clientCertConstraints, err := evaluator.ClientCertConstraintsFromConfig(&opts.DownstreamMTLS)
 	if err != nil {
 		return nil, fmt.Errorf(
@@ -251,8 +245,10 @@ func newPolicyEvaluator(
 	allPolicies := slices.Collect(opts.GetAllPolicies())
 	evaluatorOpts = append([]evaluator.Option{
 		evaluator.WithPolicies(allPolicies),
+		evaluator.WithDataSources(opts.DataSources...),
+		evaluator.WithExplanations(slices.Contains(opts.GetAuthorizeLogFields(), logfields.AuthorizeLogFieldPolicyExplanation)),
 		evaluator.WithClientCA(clientCA),
-		evaluator.WithAddDefaultClientCertificateRule(addDefaultClientCertificateRule),
+		evaluator.WithAddDefaultClientCertificateRule(opts.AddDefaultClientCertificateRule()),
 		evaluator.WithClientCRL(clientCRL),
 		evaluator.WithClientCertConstraints(clientCertConstraints),
 		evaluator.WithSigningKey(signingKey),
@@ -267,13 +263,14 @@ func newPolicyEvaluator(
 
 // OnConfigChange updates internal structures based on config.Options
 func (a *Authorize) OnConfigChange(ctx context.Context, cfg *config.Config) {
-	currentState := a.state.Load()
-	a.currentConfig.Store(cfg)
+	// Envoy uses the new token whether or not the rest of the update is usable.
 	a.updateExtAuthzToken(cfg)
-	if newState, err := newAuthorizeStateFromConfig(ctx, currentState, a.tracerProvider, cfg, a.store, &a.outboundGrpcConn); err != nil {
+	newState, err := newAuthorizeStateFromConfig(ctx, a.state.Load(), a.tracerProvider, cfg, a.store, &a.outboundGrpcConn)
+	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("authorize: error updating state")
-	} else {
-		a.state.Store(newState)
+		return
 	}
+	a.currentConfig.Store(cfg)
+	a.state.Store(newState)
 	a.ssh.OnConfigChange(cfg)
 }

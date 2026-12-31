@@ -474,6 +474,9 @@ func DecodePolicyBase64Hook() mapstructure.DecodeHookFunc {
 			return nil, fmt.Errorf("base64 decoding policy data: %w", err)
 		}
 
+		if err := parser.CheckYAML(bytes); err != nil {
+			return nil, fmt.Errorf("parsing base64-encoded policy data as yaml: %w", err)
+		}
 		var out []map[any]any
 		if err = yaml.Unmarshal(bytes, &out); err != nil {
 			return nil, fmt.Errorf("parsing base64-encoded policy data as yaml: %w", err)

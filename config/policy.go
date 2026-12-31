@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,7 +19,6 @@ import (
 	envoy_config_route_v3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
 	"github.com/volatiletech/null/v9"
 	"google.golang.org/protobuf/types/known/durationpb"
-	"gopkg.in/yaml.v3"
 
 	"github.com/pomerium/pomerium/internal/hashutil"
 	"github.com/pomerium/pomerium/internal/httputil"
@@ -28,6 +28,8 @@ import (
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/nullable"
+	"github.com/pomerium/pomerium/pkg/policy"
+	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
 // Policy contains route specific configuration and access settings.
@@ -843,6 +845,23 @@ func (p *Policy) Checksum() uint64 {
 	return hashutil.MustHash(p)
 }
 
+// PolicyChecksum returns the xxh3 hash of the authorization rules of the route.
+// It does not change with the rest of the route.
+func (p *Policy) PolicyChecksum() uint64 {
+	values := []any{p.From, p.ToPPL(), p.SubPolicies}
+	if t := p.UpstreamTunnel; t != nil {
+		values = append(values, t.SSHPolicyRego)
+		if t.SSHPolicy != nil {
+			values = append(values, t.SSHPolicy.Policy)
+		}
+	}
+	bs, err := json.Marshal(values) // unlike a hash of the values, it tells 1 from "1"
+	if err != nil {
+		return p.Checksum() // JSON has no NaN, and a claim can be one
+	}
+	return hashutil.MustHash(string(bs))
+}
+
 // RouteID returns a unique identifier for a route.
 //
 // The following fields are used to compute the ID:
@@ -940,29 +959,14 @@ func (p *Policy) Matches(requestURL *url.URL, stripPort bool) bool {
 		return false
 	}
 
-	if !FromURLMatchesRequestURL(fromURL, requestURL, stripPort) {
-		return false
-	}
+	return FromURLMatchesRequestURL(fromURL, requestURL, stripPort) && p.MatchesPath(requestURL.Path)
+}
 
-	if p.Prefix != "" {
-		if !strings.HasPrefix(requestURL.Path, p.Prefix) {
-			return false
-		}
-	}
-
-	if p.Path != "" {
-		if requestURL.Path != p.Path {
-			return false
-		}
-	}
-
-	if p.compiledRegex != nil {
-		if !p.compiledRegex.MatchString(requestURL.Path) {
-			return false
-		}
-	}
-
-	return true
+// MatchesPath reports whether the route is for requests with the path.
+func (p *Policy) MatchesPath(path string) bool {
+	return strings.HasPrefix(path, p.Prefix) &&
+		(p.Path == "" || p.Path == path) &&
+		(p.compiledRegex == nil || p.compiledRegex.MatchString(path))
 }
 
 // IsForKubernetes returns true if the policy is for kubernetes.
@@ -1213,12 +1217,12 @@ func UpstreamTunnelFromProto(src *configpb.UpstreamTunnel) (*UpstreamTunnel, err
 		return nil, nil
 	}
 	dst := &UpstreamTunnel{}
-	if src.SshPolicy != nil && len(src.SshPolicy.Raw) > 0 {
-		dst.SSHPolicy = &PPLPolicy{Source: string(src.SshPolicy.Raw)}
-		err := yaml.Unmarshal(src.SshPolicy.Raw, &dst.SSHPolicy)
+	if source := TunnelPolicySource(src); source != "" {
+		ppl, err := parser.ParseYAML(strings.NewReader(source))
 		if err != nil {
 			return nil, err
 		}
+		dst.SSHPolicy = &PPLPolicy{Policy: ppl, Source: source}
 	}
 	if len(src.SshPolicyRego) > 0 {
 		dst.SSHPolicyRego = slices.Clone(src.SshPolicyRego)
@@ -1233,16 +1237,19 @@ func UpstreamTunnelToProto(src *UpstreamTunnel) (*configpb.UpstreamTunnel, error
 	dst := &configpb.UpstreamTunnel{}
 	if src.SSHPolicy != nil {
 		if src.SSHPolicy.Source != "" {
-			dst.SshPolicy = &configpb.PPLPolicy{Raw: []byte(src.SSHPolicy.Source)}
+			SetTunnelPolicySource(dst, src.SSHPolicy.Source)
 		} else if src.SSHPolicy.Policy != nil {
 			bs, err := src.SSHPolicy.MarshalJSON()
 			if err != nil {
 				return nil, err
 			}
-			dst.SshPolicy = &configpb.PPLPolicy{Raw: bs}
+			SetTunnelPolicySource(dst, string(bs))
 		}
 	}
 	dst.SshPolicyRego = slices.Clone(src.SSHPolicyRego)
+	if dst.SshPolicySource != nil && !slices.Contains(dst.SshPolicyRego, policy.DenyScript) {
+		dst.SshPolicyRego = append(dst.SshPolicyRego, policy.DenyScript)
+	}
 	return dst, nil
 }
 

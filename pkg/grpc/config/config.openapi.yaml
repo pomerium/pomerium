@@ -5189,6 +5189,12 @@ components:
           description: |-
             When true the effective `jwt_groups_filter` is augmented with groups
              referenced by route PPL policies.
+        dataSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/pomerium.config.Settings.DataSource'
+          title: data_sources
+          description: External data sources available to CEL policy.
         bearerTokenFormat:
           oneOf:
             - $ref: '#/components/schemas/pomerium.config.BearerTokenFormat'
@@ -5975,6 +5981,50 @@ components:
       title: DataBrokerClusterNodes
       additionalProperties: false
       description: Aggregate list of databroker cluster peers.
+    pomerium.config.Settings.DataSource:
+      type: object
+      properties:
+        name:
+          type: string
+          title: name
+          description: Name that policy uses, for example `hr` for `data.hr`.
+        recordType:
+          type: string
+          title: record_type
+          description: Type of the databroker records that hold the data.
+        foreignKey:
+          type: string
+          title: foreign_key
+          description: |-
+            Field of the request, session or user that holds the record ID, for
+             example `user.id`.
+        connector:
+          type: string
+          title: connector
+          description: Built-in join to use instead of `record_type` and `foreign_key`.
+        schema:
+          type: object
+          title: schema
+          additionalProperties:
+            type: string
+            title: value
+          description: |-
+            Field types by field name: any, bool, int, ints, double, string, strings or
+             timestamp. Without a schema, fields are checked when they are read.
+      title: DataSource
+      additionalProperties: false
+      description: An external data source that CEL policy reads as `data.<name>`.
+    pomerium.config.Settings.DataSource.SchemaEntry:
+      type: object
+      properties:
+        key:
+          type: string
+          title: key
+        value:
+          type: string
+          title: value
+      title: SchemaEntry
+      additionalProperties: false
     pomerium.config.Settings.IdentityProvidersEntry:
       type: object
       properties:
@@ -6344,6 +6394,15 @@ components:
             - "null"
           title: ssh_policy_id
           description: ID of a shared policy whose rules also gate this SSH tunnel.
+        sshPolicySource:
+          type:
+            - string
+            - "null"
+          title: ssh_policy_source
+          description: |-
+            Used in place of `ssh_policy` in stored configuration if the policy has
+             CEL. Older proxies cannot read CEL in `ssh_policy` and would reject the
+             whole configuration. API clients set `ssh_policy`.
       title: UpstreamTunnel
       additionalProperties: false
       description: |-

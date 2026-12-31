@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestReject(t *testing.T) {
@@ -17,6 +18,6 @@ allow:
     - reject: 1
 `, []*databroker.Record{}, Input{})
 	require.NoError(t, err)
-	require.Equal(t, A{false, A{ReasonReject}, M{}}, res["allow"])
+	require.Equal(t, A{false, A{criteria.ReasonReject}, M{}}, res["allow"])
 	require.Equal(t, A{false, A{}}, res["deny"])
 }

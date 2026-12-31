@@ -161,7 +161,7 @@ func (r *reporter) CreatePosthogPropertiesForPolicies(cfg *config.Config) postho
 		inline := *route
 		inline.SubPolicies = nil
 		if rules := inline.ToPPL().Rules; slices.ContainsFunc(rules, func(rule parser.Rule) bool {
-			return len(rule.And)+len(rule.Nor)+len(rule.Not)+len(rule.Or) > 0
+			return rule.CEL != "" || len(rule.And)+len(rule.Nor)+len(rule.Not)+len(rule.Or) > 0
 		}) {
 			policyCount++
 			addCriteria(seenCriterion, rules)

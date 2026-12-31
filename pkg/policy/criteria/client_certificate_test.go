@@ -1,14 +1,12 @@
-package criteria
+package criteria_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/open-policy-agent/opa/ast"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/pomerium/pomerium/pkg/policy/parser"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 const testCert = `
@@ -58,7 +56,7 @@ func TestClientCertificate(t *testing.T) {
     - client_certificate:
         fingerprint: 17859273e8a980631d367b2d5a6a6635412b0f22835f69e47b3f65624546a704`,
 			"",
-			A{false, A{ReasonClientCertificateUnauthorized}, M{}},
+			A{false, A{criteria.ReasonClientCertificateUnauthorized}, M{}},
 		},
 		{
 			"no fingerprint match",
@@ -67,7 +65,7 @@ func TestClientCertificate(t *testing.T) {
     - client_certificate:
         fingerprint: df6ff72fe9116521268f6f2dd4966f51df479883fe7037b39f75916ac3049d1a`,
 			testCert,
-			A{false, A{ReasonClientCertificateUnauthorized}, M{}},
+			A{false, A{criteria.ReasonClientCertificateUnauthorized}, M{}},
 		},
 		{
 			"fingerprint match",
@@ -76,7 +74,7 @@ func TestClientCertificate(t *testing.T) {
     - client_certificate:
         fingerprint: 17859273e8a980631d367b2d5a6a6635412b0f22835f69e47b3f65624546a704`,
 			testCert,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"fingerprint list match",
@@ -87,7 +85,7 @@ func TestClientCertificate(t *testing.T) {
           - 17859273e8a980631d367b2d5a6a6635412b0f22835f69e47b3f65624546a704
           - df6ff72fe9116521268f6f2dd4966f51df479883fe7037b39f75916ac3049d1a`,
 			testCert,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"spki hash match",
@@ -96,7 +94,7 @@ func TestClientCertificate(t *testing.T) {
     - client_certificate:
         spki_hash: FsDbM0rUYIiL3V339eIKqiz6HPSB+Pz2WeAWhqlqh8U=`,
 			testCert,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"spki hash list match",
@@ -107,7 +105,7 @@ func TestClientCertificate(t *testing.T) {
           - FsDbM0rUYIiL3V339eIKqiz6HPSB+Pz2WeAWhqlqh8U=
           - NvqYIYSbgK2vCJpQhObf77vv+bQWtc5ek5RIOwPiC9A=`,
 			testCert,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"no email match",
@@ -117,7 +115,7 @@ func TestClientCertificate(t *testing.T) {
         san_email:
           is: not-present@example.com`,
 			testCertWithSANs,
-			A{false, A{ReasonClientCertificateUnauthorized}, M{}},
+			A{false, A{criteria.ReasonClientCertificateUnauthorized}, M{}},
 		},
 		{
 			"email match",
@@ -127,7 +125,7 @@ func TestClientCertificate(t *testing.T) {
         san_email:
           is: email-1@example.com`,
 			testCertWithSANs,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"no dns match",
@@ -137,7 +135,7 @@ func TestClientCertificate(t *testing.T) {
         san_dns:
           is: not-present.example.com`,
 			testCertWithSANs,
-			A{false, A{ReasonClientCertificateUnauthorized}, M{}},
+			A{false, A{criteria.ReasonClientCertificateUnauthorized}, M{}},
 		},
 		{
 			"dns match",
@@ -147,7 +145,7 @@ func TestClientCertificate(t *testing.T) {
         san_dns:
           is: 1.example.com`,
 			testCertWithSANs,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 		{
 			"no uri match",
@@ -157,7 +155,7 @@ func TestClientCertificate(t *testing.T) {
         san_uri:
           is: https://example.com/not-present`,
 			testCertWithSANs,
-			A{false, A{ReasonClientCertificateUnauthorized}, M{}},
+			A{false, A{criteria.ReasonClientCertificateUnauthorized}, M{}},
 		},
 		{
 			"uri match",
@@ -167,7 +165,7 @@ func TestClientCertificate(t *testing.T) {
         san_uri:
           is: 'https://example.com/uri-1'`,
 			testCertWithSANs,
-			A{true, A{ReasonClientCertificateOK}, M{}},
+			A{true, A{criteria.ReasonClientCertificateOK}, M{}},
 		},
 	}
 
@@ -194,43 +192,42 @@ func TestCanonicalCertFingerprint(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		label  string
-		input  string
-		output string
-		err    string
+		label string
+		input string
+		err   string
 	}{
 		{
 			"object",
-			`{}`, "", "certificate fingerprint must be a string (was {})",
+			`{}`, "expected a string or array of strings",
 		},
 		{
 			"empty",
-			`""`, "", "certificate fingerprint must not be empty",
+			`""`, "unsupported certificate fingerprint format ()",
 		},
 		{
 			"SHA-1 fingerprint",
 			`"B1:E6:A2:DC:DD:6B:87:A4:9B:C5:7C:3B:7C:7F:1C:74:9A:DB:88:36"`,
-			"", "unsupported certificate fingerprint format (B1:E6:A2:DC:DD:6B:87:A4:9B:C5:7C:3B:7C:7F:1C:74:9A:DB:88:36)",
+			"unsupported certificate fingerprint format (B1:E6:A2:DC:DD:6B:87:A4:9B:C5:7C:3B:7C:7F:1C:74:9A:DB:88:36)",
 		},
 		{
 			"uppercase short",
 			`"DF6FF72FE9116521268F6F2DD4966F51DF479883FE7037B39F75916AC3049D1A"`,
-			"", "unsupported certificate fingerprint format (DF6FF72FE9116521268F6F2DD4966F51DF479883FE7037B39F75916AC3049D1A)",
+			"unsupported certificate fingerprint format (DF6FF72FE9116521268F6F2DD4966F51DF479883FE7037B39F75916AC3049D1A)",
 		},
 		{
 			"valid short",
 			`"df6ff72fe9116521268f6f2dd4966f51df479883fe7037b39f75916ac3049d1a"`,
-			"df6ff72fe9116521268f6f2dd4966f51df479883fe7037b39f75916ac3049d1a", "",
+			"",
 		},
 		{
 			"lowercase long",
 			`"df:6f:f7:2f:e9:11:65:21:26:8f:6f:2d:d4:96:6f:51:df:47:98:83:fe:70:37:b3:9f:75:91:6a:c3:04:9d:1a"`,
-			"", "unsupported certificate fingerprint format (df:6f:f7:2f:e9:11:65:21:26:8f:6f:2d:d4:96:6f:51:df:47:98:83:fe:70:37:b3:9f:75:91:6a:c3:04:9d:1a)",
+			"unsupported certificate fingerprint format (df:6f:f7:2f:e9:11:65:21:26:8f:6f:2d:d4:96:6f:51:df:47:98:83:fe:70:37:b3:9f:75:91:6a:c3:04:9d:1a)",
 		},
 		{
 			"valid long",
 			`"DF:6F:F7:2F:E9:11:65:21:26:8F:6F:2D:D4:96:6F:51:DF:47:98:83:FE:70:37:B3:9F:75:91:6A:C3:04:9D:1A"`,
-			"df6ff72fe9116521268f6f2dd4966f51df479883fe7037b39f75916ac3049d1a", "",
+			"",
 		},
 	}
 
@@ -239,15 +236,11 @@ func TestCanonicalCertFingerprint(t *testing.T) {
 		t.Run(c.label, func(t *testing.T) {
 			t.Parallel()
 
-			value, err := parser.ParseValue(strings.NewReader(c.input))
-			require.NoError(t, err)
-
-			f, err := canonicalCertFingerprint(value)
+			_, err := evaluate(t, `allow: {and: [{client_certificate: {fingerprint: `+c.input+`}}]}`, nil, Input{})
 			if c.err == "" {
 				require.NoError(t, err)
-				assert.Equal(t, ast.String(c.output), f)
 			} else {
-				assert.Equal(t, c.err, err.Error())
+				assert.ErrorContains(t, err, c.err)
 			}
 		})
 	}
@@ -263,7 +256,7 @@ func TestSPKIHashFormatErrors(t *testing.T) {
 	}{
 		{
 			"object",
-			`{}`, "certificate SPKI hash condition expects a string or array of strings",
+			`{}`, "expected a string or array of strings",
 		},
 		{
 			"not base64",
@@ -284,15 +277,11 @@ func TestSPKIHashFormatErrors(t *testing.T) {
 		t.Run(c.label, func(t *testing.T) {
 			t.Parallel()
 
-			value, err := parser.ParseValue(strings.NewReader(c.input))
-			require.NoError(t, err)
-
-			var body ast.Body
-			err = addCertSPKIHashCondition(&body, value)
+			_, err := evaluate(t, `allow: {and: [{client_certificate: {spki_hash: `+c.input+`}}]}`, nil, Input{})
 			if c.err == "" {
 				assert.NoError(t, err)
 			} else {
-				assert.Equal(t, c.err, err.Error())
+				assert.ErrorContains(t, err, c.err)
 			}
 		})
 	}

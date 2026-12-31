@@ -104,6 +104,7 @@ func generateConfig(ctx context.Context) error {
 		"pomerium.config.Route.StringList",
 		"pomerium.config.SANMatcher",
 		"pomerium.config.ServiceAccount",
+		"pomerium.config.Settings.DataSource",
 		"pomerium.config.Settings.StringList",
 		"pomerium.config.UpdateKeyPairRequest",
 		"pomerium.config.UpdateKeyPairResponse",
@@ -759,7 +760,8 @@ func iterateMessageFields(md protoreflect.MessageDescriptor) iter.Seq[protorefle
 		{138, 139},
 		{160, 160},
 		{180, 187},
-		{189, 1000},
+		{189, 195},
+		{197, 1000},
 	}
 
 	fds := md.Fields()

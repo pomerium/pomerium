@@ -32,6 +32,7 @@ import (
 	"github.com/volatiletech/null/v9"
 	"golang.org/x/crypto/hkdf"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"gopkg.in/yaml.v3"
 
 	"github.com/pomerium/pomerium/config/otelconfig"
 	"github.com/pomerium/pomerium/internal/fileutil"
@@ -200,6 +201,9 @@ type Options struct {
 
 	// Allowlist of group names/IDs to include in the Pomerium JWT.
 	JWTGroupsFilter JWTGroupsFilter
+
+	// DataSources are the external data sources that CEL policy can read.
+	DataSources []DataSource `mapstructure:"data_sources" yaml:"data_sources,omitempty"`
 
 	DefaultUpstreamTimeout time.Duration `mapstructure:"default_upstream_timeout" yaml:"default_upstream_timeout,omitempty"`
 
@@ -427,6 +431,10 @@ func optionsFromViper(configFile string) (*Options, error) {
 		return nil, err
 	}
 
+	if err := o.readYAML(configFile); err != nil {
+		return nil, fmt.Errorf("failed to read config: %w", err)
+	}
+
 	// This is necessary because v.Unmarshal will overwrite .viper field.
 	o.viper = v
 
@@ -434,6 +442,33 @@ func optionsFromViper(configFile string) (*Options, error) {
 		return nil, fmt.Errorf("validation error %w", err)
 	}
 	return o, nil
+}
+
+// readYAML reads what viper loses from a YAML or JSON file: the case of schema
+// fields, and the tag that YAML makes of an unquoted "!".
+func (o *Options) readYAML(configFile string) error {
+	switch strings.ToLower(filepath.Ext(configFile)) {
+	case ".yaml", ".yml", ".json":
+	default:
+		return nil
+	}
+	src, err := os.ReadFile(configFile)
+	if err != nil {
+		return err
+	}
+	if err := parser.CheckYAML(src); err != nil {
+		return err
+	}
+	var file struct {
+		DataSources []DataSource `yaml:"data_sources"`
+	}
+	if err := yaml.Unmarshal(src, &file); err != nil {
+		return err
+	}
+	if len(file.DataSources) > 0 {
+		o.DataSources = file.DataSources
+	}
+	return nil
 }
 
 func checkConfigKeysErrors(configFile string, o *Options, unused []string) error {
@@ -506,7 +541,7 @@ func (o *Options) parsePolicy() error {
 			return err
 		}
 	}
-	return nil
+	return o.ValidatePolicies()
 }
 
 func (o *Options) viperSet(key string, value any) {
@@ -1131,6 +1166,13 @@ func (o *Options) GetMetricsBasicAuth() (username, password string, ok bool) {
 	return string(bs[:idx]), string(bs[idx+1:]), true
 }
 
+// AddDefaultClientCertificateRule reports whether every route gets a deny rule
+// for an invalid client certificate. It is needed even when the listener rejects
+// connections, because a route can set its own CA.
+func (o *Options) AddDefaultClientCertificateRule() bool {
+	return o.HasAnyDownstreamMTLSClientCA() && o.DownstreamMTLS.GetEnforcement() != configpb.MtlsEnforcementMode_POLICY
+}
+
 // HasAnyDownstreamMTLSClientCA returns true if there is a global downstream
 // client CA or there are any per-route downstream client CAs.
 func (o *Options) HasAnyDownstreamMTLSClientCA() bool {
@@ -1623,6 +1665,7 @@ func (o *Options) ApplySettings(ctx context.Context, certsIndex *cryptutil.Certi
 	if len(settings.JwtGroupsFilter) > 0 {
 		o.JWTGroupsFilter = NewJWTGroupsFilter(settings.JwtGroupsFilter)
 	}
+	setSlice(&o.DataSources, DataSourcesFromProto(settings.DataSources))
 	setDuration(&o.DefaultUpstreamTimeout, settings.DefaultUpstreamTimeout)
 	setNullableString(&o.DebugAddress, settings.DebugAddress)
 	set(&o.MetricsAddr, settings.MetricsAddress)
@@ -1746,6 +1789,7 @@ func (o *Options) ToProto() *configpb.Config {
 	settings.SetResponseHeaders = o.SetResponseHeaders
 	settings.JwtClaimsHeaders = o.JWTClaimsHeaders
 	settings.JwtGroupsFilter = o.JWTGroupsFilter.ToSlice()
+	settings.DataSources = dataSourcesToProto(o.DataSources)
 	copyDuration(&settings.DefaultUpstreamTimeout, o.DefaultUpstreamTimeout)
 	settings.DebugAddress = o.DebugAddress.Ptr()
 	copySrcToOptionalDest(&settings.MetricsAddress, &o.MetricsAddr)
@@ -1833,14 +1877,15 @@ func (o *Options) ToProto() *configpb.Config {
 		if err != nil {
 			continue
 		}
-		ppl := p.ToPPL()
+		ppl := p.Rules()
 		pplIsEmpty := true
 		for _, rule := range ppl.Rules {
 			if rule.Action == parser.ActionAllow &&
 				len(rule.And) > 0 ||
 				len(rule.Nor) > 0 ||
 				len(rule.Not) > 0 ||
-				len(rule.Or) > 0 {
+				len(rule.Or) > 0 ||
+				rule.CEL != "" {
 				pplIsEmpty = false
 				break
 			}

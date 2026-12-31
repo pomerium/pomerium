@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestInvalidClientCertificate(t *testing.T) {
@@ -20,7 +21,7 @@ func TestInvalidClientCertificate(t *testing.T) {
 		{
 			"not presented",
 			Input{},
-			A{true, A{ReasonClientCertificateRequired}, M{}},
+			A{true, A{criteria.ReasonClientCertificateRequired}, M{}},
 		},
 		{
 			"invalid",
@@ -29,7 +30,7 @@ func TestInvalidClientCertificate(t *testing.T) {
 					ClientCertificate: ClientCertificateInfo{Presented: true},
 				},
 			},
-			A{true, A{ReasonInvalidClientCertificate}, M{}},
+			A{true, A{criteria.ReasonInvalidClientCertificate}, M{}},
 		},
 		{
 			"valid",
@@ -39,7 +40,7 @@ func TestInvalidClientCertificate(t *testing.T) {
 				},
 				IsValidClientCertificate: true,
 			},
-			A{false, A{ReasonValidClientCertificate}, M{}},
+			A{false, A{criteria.ReasonValidClientCertificate}, M{}},
 		},
 	}
 

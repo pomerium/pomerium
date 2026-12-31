@@ -5,17 +5,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/logfields"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
-// HeadersResponse is the output from the headers.rego script.
+// HeadersResponse is the generated headers.
 type HeadersResponse struct {
 	Headers             http.Header
 	HeadersToRemove     []string
@@ -23,7 +23,7 @@ type HeadersResponse struct {
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
 
-// A HeadersEvaluator evaluates the headers.rego script.
+// A HeadersEvaluator generates the headers.
 type HeadersEvaluator struct {
 	evaluationCount    metric.Int64Counter
 	evaluationDuration metric.Int64Histogram
@@ -45,23 +45,21 @@ func NewHeadersEvaluator(store *store.Store) *HeadersEvaluator {
 	}
 }
 
-// Evaluate evaluates the headers.rego script.
-func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, options ...rego.EvalOption) (*HeadersResponse, error) {
+// Evaluate generates the headers as of a time.
+func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, now time.Time) (*HeadersResponse, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return e.evaluate(ctx, req, now, e.store.LookupDataBrokerRecord)
+}
+
+func (e *HeadersEvaluator) evaluate(ctx context.Context, req *Request, now time.Time, lookup engine.Lookup) (*HeadersResponse, error) {
 	ctx, span := trace.Continue(ctx, "authorize.HeadersEvaluator.Evaluate")
 	defer span.End()
 
 	e.evaluationCount.Add(ctx, 1)
 	start := time.Now()
-
-	ectx := new(rego.EvalContext)
-	for _, option := range options {
-		option(ectx)
-	}
-	now := ectx.Time()
-	if now.IsZero() {
-		now = time.Now()
-	}
-	res, err := newHeadersEvaluatorEvaluation(e, req, now).execute(ctx)
+	res, err := newHeadersEvaluatorEvaluation(e, req, now, lookup).execute(ctx)
 	e.evaluationDuration.Record(ctx, time.Since(start).Milliseconds())
 	return res, err
 }

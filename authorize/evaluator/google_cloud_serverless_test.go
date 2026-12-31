@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,8 +14,12 @@ import (
 	"golang.org/x/oauth2"
 )
 
+var mockGCP sync.Mutex
+
 func withMockGCP(t *testing.T, handler http.HandlerFunc) {
 	t.Helper()
+	mockGCP.Lock()
+	t.Cleanup(mockGCP.Unlock)
 	originalGCPIdentityDocURL := GCPIdentityDocURL
 	originalNow := GCPIdentityNow
 

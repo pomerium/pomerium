@@ -7080,6 +7080,18 @@
               "defaultValue": ""
             },
             {
+              "name": "data_sources",
+              "description": "External data sources available to CEL policy.",
+              "label": "repeated",
+              "type": "DataSource",
+              "longType": "Settings.DataSource",
+              "fullType": "pomerium.config.Settings.DataSource",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
               "name": "bearer_token_format",
               "description": "Cluster-wide default for how to interpret HTTP bearer tokens. Routes\nmay override per-route.",
               "label": "optional",
@@ -8390,6 +8402,114 @@
           ]
         },
         {
+          "name": "DataSource",
+          "longName": "Settings.DataSource",
+          "fullName": "pomerium.config.Settings.DataSource",
+          "description": "An external data source that CEL policy reads as `data.\u003cname\u003e`.",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "name",
+              "description": "Name that policy uses, for example `hr` for `data.hr`.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "record_type",
+              "description": "Type of the databroker records that hold the data.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "foreign_key",
+              "description": "Field of the request, session or user that holds the record ID, for\nexample `user.id`.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "connector",
+              "description": "Built-in join to use instead of `record_type` and `foreign_key`.",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "schema",
+              "description": "Field types by field name: any, bool, int, ints, double, string, strings or\ntimestamp. Without a schema, fields are checked when they are read.",
+              "label": "repeated",
+              "type": "SchemaEntry",
+              "longType": "Settings.DataSource.SchemaEntry",
+              "fullType": "pomerium.config.Settings.DataSource.SchemaEntry",
+              "ismap": true,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
+          "name": "SchemaEntry",
+          "longName": "Settings.DataSource.SchemaEntry",
+          "fullName": "pomerium.config.Settings.DataSource.SchemaEntry",
+          "description": "",
+          "hasExtensions": false,
+          "hasFields": true,
+          "hasOneofs": false,
+          "extensions": [],
+          "fields": [
+            {
+              "name": "key",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            },
+            {
+              "name": "value",
+              "description": "",
+              "label": "",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": false,
+              "oneofdecl": "",
+              "defaultValue": ""
+            }
+          ]
+        },
+        {
           "name": "IdentityProvidersEntry",
           "longName": "Settings.IdentityProvidersEntry",
           "fullName": "pomerium.config.Settings.IdentityProvidersEntry",
@@ -9249,6 +9369,18 @@
               "ismap": false,
               "isoneof": true,
               "oneofdecl": "_ssh_policy_id",
+              "defaultValue": ""
+            },
+            {
+              "name": "ssh_policy_source",
+              "description": "Used in place of `ssh_policy` in stored configuration if the policy has\nCEL. Older proxies cannot read CEL in `ssh_policy` and would reject the\nwhole configuration. API clients set `ssh_policy`.",
+              "label": "optional",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_ssh_policy_source",
               "defaultValue": ""
             }
           ]

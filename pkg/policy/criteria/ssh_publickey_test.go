@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"encoding/base64"
@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestSSHPublicKey(t *testing.T) {
@@ -22,7 +23,7 @@ allow:
     - ssh_publickey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIeAQ7VbiYJdPaxsMYTW/q5QpqtyHMtHHRBUJOcQMaLE key-1'
 `, []*databroker.Record{}, Input{SSH: InputSSH{PublicKey: key1}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHPublickeyOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHPublickeyOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("single unauthorized", func(t *testing.T) {
@@ -32,7 +33,7 @@ allow:
     - ssh_publickey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPzK2WQZ0NU52W8Bk/8po+4V4oUEdCklf3GtQmiYQB/9 key-2'
 `, []*databroker.Record{}, Input{SSH: InputSSH{PublicKey: key1}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple ok", func(t *testing.T) {
@@ -44,7 +45,7 @@ allow:
         - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPzK2WQZ0NU52W8Bk/8po+4V4oUEdCklf3GtQmiYQB/9 key-2'
 `, []*databroker.Record{}, Input{SSH: InputSSH{PublicKey: key1}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHPublickeyOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHPublickeyOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple unauthorized", func(t *testing.T) {
@@ -56,7 +57,7 @@ allow:
       - 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMC+uqlilwtfsI5koXGKSBU4vQRZUrse8w4+ea9BsK2v key-3'
 `, []*databroker.Record{}, Input{SSH: InputSSH{PublicKey: key1}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }
@@ -87,7 +88,7 @@ allow:
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHPublickeyOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHPublickeyOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("single unauthorized", func(t *testing.T) {
@@ -100,7 +101,7 @@ allow:
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not a cert", func(t *testing.T) {
@@ -113,7 +114,7 @@ allow:
 			PublicKey: user1key,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple ok", func(t *testing.T) {
@@ -128,7 +129,7 @@ allow:
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHPublickeyOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHPublickeyOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("principal mismatch", func(t *testing.T) {
@@ -141,7 +142,7 @@ allow:
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("empty username", func(t *testing.T) {
@@ -153,7 +154,7 @@ allow:
 			PublicKey: user1cert,
 		}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHPublickeyUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }

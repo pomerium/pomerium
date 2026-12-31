@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestSSHAccessRequestApproved(t *testing.T) {
@@ -19,7 +20,7 @@ allow:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: false}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 
@@ -30,7 +31,7 @@ allow:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }
@@ -46,7 +47,7 @@ deny:
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: false}})
 		require.NoError(t, err)
 		assert.Equal(t, A{false, A{}}, res["allow"])
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
 	})
 
 	t.Run("not denied", func(t *testing.T) {
@@ -57,7 +58,7 @@ deny:
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 		require.NoError(t, err)
 		assert.Equal(t, A{false, A{}}, res["allow"])
-		assert.Equal(t, A{false, A{ReasonSSHAccessRequestOK}, M{}}, res["deny"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["deny"])
 	})
 }
 
@@ -71,7 +72,7 @@ allow:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: false}})
 			require.NoError(t, err)
-			assert.Equal(t, A{true, A{ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
+			assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
 			assert.Equal(t, A{false, A{}}, res["deny"])
 		}
 
@@ -82,7 +83,7 @@ allow:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 			require.NoError(t, err)
-			assert.Equal(t, A{false, A{ReasonSSHAccessRequestOK}, M{}}, res["allow"])
+			assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["allow"])
 			assert.Equal(t, A{false, A{}}, res["deny"])
 		}
 	})
@@ -95,7 +96,7 @@ deny:
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: false}})
 			require.NoError(t, err)
 			assert.Equal(t, A{false, A{}}, res["allow"])
-			assert.Equal(t, A{false, A{ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
+			assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
 		}
 
 		{ // this shouldn't be possible normally
@@ -106,7 +107,7 @@ deny:
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 			require.NoError(t, err)
 			assert.Equal(t, A{false, A{}}, res["allow"])
-			assert.Equal(t, A{true, A{ReasonSSHAccessRequestOK}, M{}}, res["deny"])
+			assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["deny"])
 		}
 	})
 
@@ -120,8 +121,8 @@ deny:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestOK}, M{}}, res["allow"])
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestOK}, M{}}, res["deny"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["deny"])
 	})
 
 	t.Run("redundant criteria", func(t *testing.T) {
@@ -134,8 +135,8 @@ deny:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: false}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestRequired}, M{}}, res["deny"])
 
 		res, err = evaluate(t, `
 allow:
@@ -146,7 +147,7 @@ deny:
     - ssh_access_request_approved: {}
 `, []*databroker.Record{}, Input{SSH: InputSSH{AccessRequestApproved: true}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHAccessRequestOK}, M{}}, res["allow"])
-		assert.Equal(t, A{false, A{ReasonSSHAccessRequestOK}, M{}}, res["deny"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHAccessRequestOK}, M{}}, res["deny"])
 	})
 }

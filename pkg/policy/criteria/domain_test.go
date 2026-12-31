@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -10,6 +10,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestDomains(t *testing.T) {
@@ -23,7 +24,7 @@ allow:
         is: example.com
 `, []*databroker.Record{}, Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonUserUnauthenticated}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonUserUnauthenticated}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by domain", func(t *testing.T) {
@@ -45,7 +46,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("quoted literal good", func(t *testing.T) {
@@ -67,7 +68,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("quoted literal bad", func(t *testing.T) {
@@ -89,7 +90,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDomainUnauthorized}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDomainUnauthorized}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by impersonate email", func(t *testing.T) {
@@ -111,7 +112,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by directory user", func(t *testing.T) {
@@ -132,7 +133,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("verified by session claim", func(t *testing.T) {
@@ -159,7 +160,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("verified by user claim", func(t *testing.T) {
@@ -186,7 +187,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDomainOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDomainOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("unverified", func(t *testing.T) {
@@ -213,7 +214,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDomainUnauthorized}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDomainUnauthorized}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("string email_verified", func(t *testing.T) {
@@ -222,8 +223,8 @@ allow:
 			value  string
 			expect A
 		}{
-			{"true", "true", A{true, A{ReasonDomainOK}, M{}}},
-			{"false", "false", A{false, A{ReasonDomainUnauthorized}, M{}}},
+			{"true", "true", A{true, A{criteria.ReasonDomainOK}, M{}}},
+			{"false", "false", A{false, A{criteria.ReasonDomainUnauthorized}, M{}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				claims := map[string]*structpb.ListValue{

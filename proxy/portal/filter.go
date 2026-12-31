@@ -1,9 +1,11 @@
 package portal
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
@@ -13,17 +15,23 @@ type User struct {
 	UserID    string
 	Email     string
 	Groups    []string
+
+	// Facts are what CEL policies read.
+	Facts *engine.Facts
 }
 
 // CheckRouteAccess checks if the user has access to the route.
-func CheckRouteAccess(user User, route *config.Policy) bool {
-	// check the main policy
-	ppl := route.ToPPL()
-	if checkPPLAccess(user, ppl) {
-		return true
+func CheckRouteAccess(user User, route *config.Policy, compiler *engine.Compiler) bool {
+	if route.HasCEL() {
+		compiled, err := route.Compile(compiler, false)
+		if err != nil {
+			return false
+		}
+		cel, ok := compiled.Route.(*engine.CEL)
+		return ok && cel.MayAllow(user.Facts)
 	}
 
-	// check sub-policies
+	ppls := []*parser.Policy{route.ToPPL()}
 	for _, sp := range route.SubPolicies {
 		if sp.SourcePPL == "" {
 			continue
@@ -31,17 +39,12 @@ func CheckRouteAccess(user User, route *config.Policy) bool {
 
 		ppl, err := parser.New().ParseYAML(strings.NewReader(sp.SourcePPL))
 		if err != nil {
-			// ignore invalid PPL
-			continue
+			// a policy that cannot be read could deny
+			return false
 		}
-
-		if checkPPLAccess(user, ppl) {
-			return true
-		}
+		ppls = append(ppls, ppl)
 	}
-
-	// nothing matched
-	return false
+	return slices.ContainsFunc(ppls, func(ppl *parser.Policy) bool { return checkPPLAccess(user, ppl) })
 }
 
 func checkPPLAccess(user User, ppl *parser.Policy) bool {

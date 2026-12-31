@@ -8,12 +8,16 @@ type Reason string
 // Well-known reasons.
 const (
 	ReasonAccept                        = "accept"
+	ReasonCELError                      = "cel-error" // the expression failed while it ran
+	ReasonCELOK                         = "cel-ok"
+	ReasonCELUnauthorized               = "cel-unauthorized"
 	ReasonClaimOK                       = "claim-ok"
 	ReasonClaimUnauthorized             = "claim-unauthorized"
 	ReasonClientCertificateOK           = "client-certificate-ok"
 	ReasonClientCertificateUnauthorized = "client-certificate-unauthorized"
 	ReasonClientCertificateRequired     = "client-certificate-required"
 	ReasonCORSRequest                   = "cors-request"
+	ReasonDataUnavailable               = "data-unavailable" // a record the rule needs could not be read
 	ReasonDeviceOK                      = "device-ok"
 	ReasonDeviceUnauthenticated         = "device-unauthenticated"
 	ReasonDeviceUnauthorized            = "device-unauthorized"

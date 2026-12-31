@@ -101,8 +101,15 @@ func (p *Parser) ParseJSON(r io.Reader) (*Policy, error) {
 
 // ParseYAML parses a raw YAML document into a policy.
 func (p *Parser) ParseYAML(r io.Reader) (*Policy, error) {
+	src, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckYAML(src); err != nil {
+		return nil, err
+	}
 	var obj any
-	err := yaml.NewDecoder(r).Decode(&obj)
+	err = yaml.NewDecoder(bytes.NewReader(src)).Decode(&obj)
 	if err != nil {
 		return nil, err
 	}

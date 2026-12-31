@@ -1,6 +1,7 @@
 package authorize
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,6 +13,7 @@ import (
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/nullable"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
+	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
 func TestNew(t *testing.T) {
@@ -201,4 +203,35 @@ func TestNewPolicyEvaluator_addDefaultClientCertificateRule(t *testing.T) {
 			assert.Equal(t, c.expected, r.Deny)
 		})
 	}
+}
+
+func TestAuthorize_InvalidPolicyKeepsTheLastValidOne(t *testing.T) {
+	t.Parallel()
+
+	options := func(source string) *config.Options {
+		ppl, err := parser.ParseYAML(strings.NewReader(source))
+		require.NoError(t, err)
+		return &config.Options{
+			AuthenticateURLString: "https://authN.example.com",
+			DataBroker:            config.DataBrokerOptions{ServiceURL: "https://databroker.example.com"},
+			CookieSecret:          "15WXae6fvK9Hal0RGZ600JlCaflYHtNy9bAyOLTlvmc=",
+			SharedKey:             "gXK6ggrlIW2HyKyUF9rUO4azrDgxhDPWqw9y+lJU7B8=",
+			Policies: []config.Policy{{
+				From: "https://a.example.com", To: mustParseWeightedURLs(t, "http://b.example.com"),
+				Policy: &config.PPLPolicy{Policy: ppl},
+			}},
+		}
+	}
+	a, err := New(t.Context(), config.New(options(`allow: user.domain == "example.com"`)))
+	require.NoError(t, err)
+	valid := a.state.Load()
+
+	a.OnConfigChange(t.Context(), config.New(options(`allow: user.domian == "example.com"`)))
+	assert.Same(t, valid, a.state.Load())
+
+	a.OnConfigChange(t.Context(), config.New(options(`allow: user.domain == "example.org"`)))
+	assert.NotSame(t, valid, a.state.Load())
+
+	_, err = New(t.Context(), config.New(options(`allow: user.domian == "example.com"`)))
+	assert.ErrorContains(t, err, "undefined field 'domian'")
 }

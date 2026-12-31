@@ -11,9 +11,11 @@ import (
 	"github.com/zeebo/xxh3"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/policy"
+	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
 // A ConfigBundle is a collection of config entities stored in the databroker.
@@ -105,18 +107,53 @@ func (bundle *ConfigBundle) snapshotPolicy(src *configpb.Policy) *configpb.Polic
 	dst.ModifiedAt = nil
 	dst.NamespaceName = nil
 
-	if len(dst.Rego) == 0 && len(dst.GetSourcePpl()) > 0 {
-		rego, err := policy.GenerateRegoFromReader(strings.NewReader(dst.GetSourcePpl()))
-		if err == nil {
-			dst.Rego = []string{rego}
-		} else {
-			log.Error().
-				Str("policy-id", src.GetId()).
-				Msg("databroker/config-bundle-snapshot: invalid ppl in policy")
-		}
-	}
+	dst.Rego = snapshotRego(dst.GetSourcePpl(), dst.Rego)
 
 	return dst
+}
+
+// missingPolicy refuses every request, because nobody knows what the policy that
+// the route refers to would have refused.
+func (bundle *ConfigBundle) missingPolicy(route *configpb.Route, policyID string) *configpb.Policy {
+	source := "deny: {or: [{accept: true}]}"
+	if bundle.usesCEL(route) {
+		source = `deny: "true"`
+	}
+	return &configpb.Policy{
+		Id:          &policyID,
+		Name:        new("missing policy " + policyID),
+		SourcePpl:   &source,
+		Explanation: new("This route refers to a policy that does not exist."),
+	}
+}
+
+// usesCEL reports whether the policies of a route that exist are CEL.
+func (bundle *ConfigBundle) usesCEL(route *configpb.Route) bool {
+	sources := []string{config.TunnelPolicySource(route.GetUpstreamTunnel())}
+	for _, p := range route.GetPolicies() {
+		sources = append(sources, p.GetSourcePpl())
+	}
+	for _, id := range referencedPolicies(route) {
+		sources = append(sources, bundle.Policies[id].GetSourcePpl())
+	}
+	return slices.ContainsFunc(sources, func(source string) bool {
+		p, err := parser.ParseYAML(strings.NewReader(source))
+		return err == nil && p.HasCEL()
+	})
+}
+
+// snapshotRego returns the scripts for proxies from before the policy engine,
+// which run them and do not read the source: one that denies, instead of any
+// that a producer generated. Custom Rego is kept, so that it is refused instead
+// of dropped.
+func snapshotRego(source string, scripts []string) []string {
+	custom := slices.DeleteFunc(slices.Clone(scripts), func(s string) bool {
+		return strings.TrimSpace(s) == "" || source != "" && config.IsGeneratedRego(s)
+	})
+	if source == "" {
+		return custom
+	}
+	return append(custom, policy.DenyScript)
 }
 
 func (bundle *ConfigBundle) snapshotRoute(src *configpb.Route) *configpb.Route {
@@ -180,8 +217,15 @@ func (bundle *ConfigBundle) snapshotRoute(src *configpb.Route) *configpb.Route {
 		dst.TlsDownstreamClientCaKeyPairId = nil
 	}
 
+	for i, policy := range dst.Policies {
+		dst.Policies[i] = bundle.snapshotPolicy(policy)
+	}
+
 	// populate policy references
 	for _, policyID := range dst.GetPolicyIds() {
+		if policyID == "" {
+			continue
+		}
 		policy, ok := bundle.Policies[policyID]
 		if ok {
 			dst.Policies = append(dst.Policies, bundle.snapshotPolicy(policy))
@@ -190,23 +234,25 @@ func (bundle *ConfigBundle) snapshotRoute(src *configpb.Route) *configpb.Route {
 				Str("route-id", dst.GetId()).
 				Str("policy-id", policyID).
 				Msg("databroker/config-bundle-snapshot: policy not found for route")
+			dst.Policies = append(dst.Policies, bundle.snapshotPolicy(bundle.missingPolicy(src, policyID)))
 		}
 	}
 	dst.PolicyIds = nil
 
-	if dst.UpstreamTunnel != nil {
-		if dst.UpstreamTunnel.SshPolicyId != nil {
-			policyID := dst.UpstreamTunnel.GetSshPolicyId()
+	if tunnel := dst.UpstreamTunnel; tunnel != nil {
+		tunnel.SshPolicyRego = snapshotRego(config.TunnelPolicySource(tunnel), tunnel.SshPolicyRego)
+		if policyID := dst.UpstreamTunnel.GetSshPolicyId(); policyID != "" {
 			policy, ok := bundle.Policies[policyID]
-			if ok {
-				policy = bundle.snapshotPolicy(policy)
-				dst.UpstreamTunnel.SshPolicyRego = policy.Rego
-			} else {
+			if !ok {
 				log.Error().
 					Str("route-id", dst.GetId()).
 					Str("policy-id", policyID).
 					Msg("databroker/config-bundle-snapshot: upstream tunnel ssh policy not found for route")
+				policy = bundle.missingPolicy(src, policyID)
 			}
+			policy = bundle.snapshotPolicy(policy)
+			dst.UpstreamTunnel.SshPolicyRego = policy.Rego
+			config.SetTunnelPolicySource(dst.UpstreamTunnel, policy.GetSourcePpl())
 		}
 		dst.UpstreamTunnel.SshPolicyId = nil
 	}

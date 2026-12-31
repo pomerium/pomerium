@@ -2203,6 +2203,10 @@ func (m *UpstreamTunnel) validate(all bool) error {
 		// no validation rules for SshPolicyId
 	}
 
+	if m.SshPolicySource != nil {
+		// no validation rules for SshPolicySource
+	}
+
 	if len(errors) > 0 {
 		return UpstreamTunnelMultiError(errors)
 	}
@@ -4156,6 +4160,40 @@ func (m *Settings) validate(all bool) error {
 	// no validation rules for SetResponseHeaders
 
 	// no validation rules for JwtClaimsHeaders
+
+	for idx, item := range m.GetDataSources() {
+		_, _ = idx, item
+
+		if all {
+			switch v := interface{}(item).(type) {
+			case interface{ ValidateAll() error }:
+				if err := v.ValidateAll(); err != nil {
+					errors = append(errors, SettingsValidationError{
+						field:  fmt.Sprintf("DataSources[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			case interface{ Validate() error }:
+				if err := v.Validate(); err != nil {
+					errors = append(errors, SettingsValidationError{
+						field:  fmt.Sprintf("DataSources[%v]", idx),
+						reason: "embedded message failed validation",
+						cause:  err,
+					})
+				}
+			}
+		} else if v, ok := interface{}(item).(interface{ Validate() error }); ok {
+			if err := v.Validate(); err != nil {
+				return SettingsValidationError{
+					field:  fmt.Sprintf("DataSources[%v]", idx),
+					reason: "embedded message failed validation",
+					cause:  err,
+				}
+			}
+		}
+
+	}
 
 	// no validation rules for RuntimeFlags
 
@@ -15926,6 +15964,118 @@ var _ interface {
 	Cause() error
 	ErrorName() string
 } = Settings_StringListValidationError{}
+
+// Validate checks the field values on Settings_DataSource with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the first error encountered is returned, or nil if there are no violations.
+func (m *Settings_DataSource) Validate() error {
+	return m.validate(false)
+}
+
+// ValidateAll checks the field values on Settings_DataSource with the rules
+// defined in the proto definition for this message. If any rules are
+// violated, the result is a list of violation errors wrapped in
+// Settings_DataSourceMultiError, or nil if none found.
+func (m *Settings_DataSource) ValidateAll() error {
+	return m.validate(true)
+}
+
+func (m *Settings_DataSource) validate(all bool) error {
+	if m == nil {
+		return nil
+	}
+
+	var errors []error
+
+	// no validation rules for Name
+
+	// no validation rules for RecordType
+
+	// no validation rules for ForeignKey
+
+	// no validation rules for Connector
+
+	// no validation rules for Schema
+
+	if len(errors) > 0 {
+		return Settings_DataSourceMultiError(errors)
+	}
+
+	return nil
+}
+
+// Settings_DataSourceMultiError is an error wrapping multiple validation
+// errors returned by Settings_DataSource.ValidateAll() if the designated
+// constraints aren't met.
+type Settings_DataSourceMultiError []error
+
+// Error returns a concatenation of all the error messages it wraps.
+func (m Settings_DataSourceMultiError) Error() string {
+	msgs := make([]string, 0, len(m))
+	for _, err := range m {
+		msgs = append(msgs, err.Error())
+	}
+	return strings.Join(msgs, "; ")
+}
+
+// AllErrors returns a list of validation violation errors.
+func (m Settings_DataSourceMultiError) AllErrors() []error { return m }
+
+// Settings_DataSourceValidationError is the validation error returned by
+// Settings_DataSource.Validate if the designated constraints aren't met.
+type Settings_DataSourceValidationError struct {
+	field  string
+	reason string
+	cause  error
+	key    bool
+}
+
+// Field function returns field value.
+func (e Settings_DataSourceValidationError) Field() string { return e.field }
+
+// Reason function returns reason value.
+func (e Settings_DataSourceValidationError) Reason() string { return e.reason }
+
+// Cause function returns cause value.
+func (e Settings_DataSourceValidationError) Cause() error { return e.cause }
+
+// Key function returns key value.
+func (e Settings_DataSourceValidationError) Key() bool { return e.key }
+
+// ErrorName returns error name.
+func (e Settings_DataSourceValidationError) ErrorName() string {
+	return "Settings_DataSourceValidationError"
+}
+
+// Error satisfies the builtin error interface
+func (e Settings_DataSourceValidationError) Error() string {
+	cause := ""
+	if e.cause != nil {
+		cause = fmt.Sprintf(" | caused by: %v", e.cause)
+	}
+
+	key := ""
+	if e.key {
+		key = "key for "
+	}
+
+	return fmt.Sprintf(
+		"invalid %sSettings_DataSource.%s: %s%s",
+		key,
+		e.field,
+		e.reason,
+		cause)
+}
+
+var _ error = Settings_DataSourceValidationError{}
+
+var _ interface {
+	Field() string
+	Reason() string
+	Key() bool
+	Cause() error
+	ErrorName() string
+} = Settings_DataSourceValidationError{}
 
 // Validate checks the field values on HealthCheck_HealthStatusSet with the
 // rules defined in the proto definition for this message. If any rules are

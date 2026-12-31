@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -8,6 +8,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/device"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestDevice(t *testing.T) {
@@ -30,7 +31,7 @@ allow:
         is: dc1
 `, nil, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonUserUnauthenticated}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonUserUnauthenticated}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("no device credential", func(t *testing.T) {
@@ -43,7 +44,7 @@ allow:
 			makeRecord(mkDeviceSession("s1", "any", "dc1")),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDeviceUnauthenticated}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDeviceUnauthenticated}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("allowed by is", func(t *testing.T) {
@@ -58,7 +59,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not allowed by is", func(t *testing.T) {
@@ -75,7 +76,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de2"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("allowed by approved", func(t *testing.T) {
@@ -90,7 +91,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1", ApprovedBy: "u1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not allowed by approved", func(t *testing.T) {
@@ -105,7 +106,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("allowed by not approved", func(t *testing.T) {
@@ -120,7 +121,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDeviceOK}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not allowed by not approved", func(t *testing.T) {
@@ -135,7 +136,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1", ApprovedBy: "u1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDeviceUnauthorized}, M{"device_type": "any"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("allowed by type", func(t *testing.T) {
@@ -150,7 +151,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1", ApprovedBy: "u1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonDeviceOK}, M{"device_type": "t1"}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonDeviceOK}, M{"device_type": "t1"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not allowed by type", func(t *testing.T) {
@@ -165,7 +166,7 @@ allow:
 			makeRecord(&device.Enrollment{Id: "de1", ApprovedBy: "u1"}),
 		}, Input{Session: InputSession{ID: "s1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonDeviceUnauthenticated}, M{"device_type": "t2"}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonDeviceUnauthenticated}, M{"device_type": "t2"}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 }

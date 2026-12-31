@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -8,6 +8,7 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestGroups(t *testing.T) {
@@ -23,7 +24,7 @@ allow:
         has: group2
 `, []*databroker.Record{}, Input{Session: InputSession{ID: "session1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonUserUnauthenticated}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonUserUnauthenticated}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by id", func(t *testing.T) {
@@ -44,7 +45,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "session1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonGroupsOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonGroupsOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("not allowed", func(t *testing.T) {
@@ -65,7 +66,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "session1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonGroupsUnauthorized}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonGroupsUnauthorized}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 }

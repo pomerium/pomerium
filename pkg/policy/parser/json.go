@@ -7,15 +7,12 @@ import (
 	"io"
 	"maps"
 	"math"
-
-	"github.com/open-policy-agent/opa/ast"
 )
 
 // A Value is a JSON value. Either an object, array, string, number, boolean or null.
 type Value interface {
 	isValue()
 	Clone() Value
-	RegoValue() ast.Value
 }
 
 // ParseValue parses JSON into a value.
@@ -162,21 +159,6 @@ func (o Object) Falsy(field string) bool {
 	}
 }
 
-// RegoValue returns the Object as a rego Value.
-func (o Object) RegoValue() ast.Value {
-	kvps := make([][2]*ast.Term, 0, len(o))
-	for k, v := range o {
-		if v == nil {
-			v = Null{}
-		}
-		kvps = append(kvps, [2]*ast.Term{
-			ast.StringTerm(k),
-			ast.NewTerm(v.RegoValue()),
-		})
-	}
-	return ast.NewObject(kvps...)
-}
-
 // String returns the JSON representation of the Object.
 func (o Object) String() string {
 	bs, _ := json.Marshal(o)
@@ -205,15 +187,6 @@ func (a Array) Clone() Value {
 	return na
 }
 
-// RegoValue returns the Array as a rego Value.
-func (a Array) RegoValue() ast.Value {
-	var vs []*ast.Term
-	for _, v := range a {
-		vs = append(vs, ast.NewTerm(v.RegoValue()))
-	}
-	return ast.NewArray(vs...)
-}
-
 // String returns the JSON representation of the Array.
 func (a Array) String() string {
 	bs, _ := json.Marshal(a)
@@ -228,11 +201,6 @@ func (String) isValue() {}
 // Clone clones the string.
 func (s String) Clone() Value {
 	return s
-}
-
-// RegoValue returns the String as a rego Value.
-func (s String) RegoValue() ast.Value {
-	return ast.String(s)
 }
 
 // String returns the JSON representation of the String.
@@ -263,11 +231,6 @@ func (n Number) Int64() int64 {
 	return v
 }
 
-// RegoValue returns the Number as a rego Value.
-func (n Number) RegoValue() ast.Value {
-	return ast.Number(n)
-}
-
 // String returns the JSON representation of the Number.
 func (n Number) String() string {
 	return string(n)
@@ -288,11 +251,6 @@ func (b Boolean) Clone() Value {
 	return b
 }
 
-// RegoValue returns the Boolean as a rego Value.
-func (b Boolean) RegoValue() ast.Value {
-	return ast.Boolean(b)
-}
-
 // String returns the JSON representation of the Boolean.
 func (b Boolean) String() string {
 	if b {
@@ -309,11 +267,6 @@ func (Null) isValue() {}
 // Clone clones the null.
 func (Null) Clone() Value {
 	return Null{}
-}
-
-// RegoValue returns the Null as a rego Value.
-func (Null) RegoValue() ast.Value {
-	return ast.Null{}
 }
 
 // String returns JSON null.

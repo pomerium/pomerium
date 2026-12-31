@@ -13,8 +13,6 @@ import (
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
 
 	"github.com/pomerium/pomerium/authorize/checkrequest"
 	"github.com/pomerium/pomerium/authorize/evaluator"
@@ -98,13 +96,12 @@ func (a *Authorize) Check(ctx context.Context, in *envoy_service_auth_v3.CheckRe
 	}
 
 	if s != nil {
-		req.Session.ID = s.GetId()
-		req.Session.UserID = s.GetUserId()
+		req.SetSession(s)
 	}
 
 	res, err := state.evaluator.Evaluate(ctx, req)
 	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Str("request-id", requestID).Msg("error during OPA evaluation")
+		log.Ctx(ctx).Error().Err(err).Str("request-id", requestID).Msg("error during policy evaluation")
 		return nil, err
 	}
 
@@ -156,8 +153,9 @@ func (a *Authorize) loadSession(
 		Msg("decoded session handle from request")
 
 	s, err = a.getDataBrokerSessionOrServiceAccount(ctx, h.Id, h.GetDatabrokerRecordVersion())
-	if status.Code(err) == codes.Unavailable {
-		log.Ctx(ctx).Debug().Str("request-id", requestID).Err(err).Msg("temporary error checking authorization: data broker unavailable")
+	if err != nil && !storage.IsNotFound(err) && !errors.Is(err, errInvalidSession) {
+		// signing in again would not help
+		log.Ctx(ctx).Error().Str("request-id", requestID).Err(err).Msg("error checking authorization: could not read the session")
 		return nil, err
 	} else if err != nil {
 		log.Ctx(ctx).Info().Err(err).Str("request-id", requestID).Msg("clearing session due to missing or invalid session or service account")
@@ -243,12 +241,12 @@ func (a *Authorize) getMCPSession(
 
 	msg, err := record.GetData().UnmarshalNew()
 	if err != nil {
-		return nil, fmt.Errorf("error unmarshalling session: %w: %w", err, sessions.ErrNoSessionFound)
+		return nil, fmt.Errorf("error unmarshalling session: %w", err)
 	}
 
 	s, ok := msg.(*session.Session)
 	if !ok {
-		return nil, fmt.Errorf("unexpected session type: %T: %w", msg, sessions.ErrNoSessionFound)
+		return nil, fmt.Errorf("unexpected session type: %T", msg)
 	}
 
 	// The access token's own expiry is fixed when it is issued, so the current
