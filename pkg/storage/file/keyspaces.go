@@ -125,15 +125,14 @@ func (ks indexableFieldsKeySpaceType) iterateIDs(
 	r reader,
 	idx getByIndex,
 ) iter.Seq2[string, error] {
-	opts := &pebble.IterOptions{}
-	opts.LowerBound, opts.UpperBound = ks.bounds(idx)
-	return pebbleutil.Iterate(r, opts, func(it *pebble.Iterator) (string, error) {
-		v, err := ks.decodeKey(it.Key())
-		if err != nil {
-			return "", err
-		}
-		return v.recordID, nil
-	})
+	return convert(pebbleReader(r).Iterate(ks.bounds(idx)),
+		func(kv [2][]byte) (string, error) {
+			v, err := ks.decodeKey(kv[0])
+			if err != nil {
+				return "", err
+			}
+			return v.recordID, nil
+		})
 }
 
 func (ks indexableFieldsKeySpaceType) set(
@@ -187,19 +186,16 @@ func (ks leaseKeySpaceType) get(r reader, leaseName string) (lease *databrokerpb
 }
 
 func (ks leaseKeySpaceType) iterate(r reader) iter.Seq2[*databrokerpb.Lease, error] {
-	return func(yield func(*databrokerpb.Lease, error) bool) {
-		opts := &pebble.IterOptions{}
-		opts.LowerBound, opts.UpperBound = ks.bounds()
-
-		for lease, err := range pebbleutil.Iterate(r, opts, func(it *pebble.Iterator) (lease *databrokerpb.Lease, err error) {
+	return convert(pebbleReader(r).Iterate(ks.bounds()),
+		func(kv [2][]byte) (lease *databrokerpb.Lease, err error) {
 			lease = new(databrokerpb.Lease)
 
-			lease.Name, err = ks.decodeKey(it.Key())
+			lease.Name, err = ks.decodeKey(kv[0])
 			if err != nil {
 				return nil, err
 			}
 
-			value, err := decodeLeaseValue(it.Value())
+			value, err := decodeLeaseValue(kv[1])
 			if err != nil {
 				return nil, err
 			}
@@ -208,12 +204,7 @@ func (ks leaseKeySpaceType) iterate(r reader) iter.Seq2[*databrokerpb.Lease, err
 			lease.Metadata = value.metadata
 
 			return lease, nil
-		}) {
-			if !yield(lease, err) {
-				return
-			}
-		}
-	}
+		})
 }
 
 func (ks leaseKeySpaceType) set(w writer, leaseName, leaseID string, expiresAt time.Time, metadata *structpb.Struct) error {
@@ -329,17 +320,18 @@ func (ks optionsKeySpaceType) encodeValue(options *databrokerpb.Options) []byte 
 }
 
 func (ks optionsKeySpaceType) iterate(r reader) iter.Seq2[optionsNode, error] {
-	return convert(pebbleReader(r).Iterate(ks.bounds()), func(kv [2][]byte) (node optionsNode, err error) {
-		node.recordType, err = ks.decodeKey(kv[0])
-		if err != nil {
-			return node, err
-		}
-		node.options, err = ks.decodeValue(kv[1])
-		if err != nil {
-			return node, err
-		}
-		return node, nil
-	})
+	return convert(pebbleReader(r).Iterate(ks.bounds()),
+		func(kv [2][]byte) (node optionsNode, err error) {
+			node.recordType, err = ks.decodeKey(kv[0])
+			if err != nil {
+				return node, err
+			}
+			node.options, err = ks.decodeValue(kv[1])
+			if err != nil {
+				return node, err
+			}
+			return node, nil
+		})
 }
 
 func (ks optionsKeySpaceType) set(w writer, recordType string, options *databrokerpb.Options) error {
@@ -398,62 +390,29 @@ func (ks recordKeySpaceType) get(r reader, recordType, recordID string) (*databr
 }
 
 func (ks recordKeySpaceType) iterate(r reader, recordType string) iter.Seq2[*databrokerpb.Record, error] {
-	return func(yield func(*databrokerpb.Record, error) bool) {
-		opts := new(pebble.IterOptions)
-		opts.LowerBound, opts.UpperBound = ks.boundsForRecordType(recordType)
-		for value, err := range pebbleutil.IterateValues(r, opts) {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-
-			record, err := ks.decodeValue(value)
-			if err != nil {
-				// skip invalid records
-				continue
-			}
-			if !yield(record, nil) {
-				return
-			}
-		}
-	}
+	return convert(pebbleReader(r).Iterate(ks.boundsForRecordType(recordType)),
+		func(kv [2][]byte) (*databrokerpb.Record, error) {
+			return ks.decodeValue(kv[1])
+		})
 }
 
 func (ks recordKeySpaceType) iterateAll(r reader) iter.Seq2[*databrokerpb.Record, error] {
-	return func(yield func(*databrokerpb.Record, error) bool) {
-		opts := new(pebble.IterOptions)
-		opts.LowerBound, opts.UpperBound = ks.bounds()
-		for value, err := range pebbleutil.IterateValues(r, opts) {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-
-			record, err := ks.decodeValue(value)
-			if err != nil {
-				// skip invalid records
-				continue
-			}
-			if !yield(record, nil) {
-				return
-			}
-		}
-	}
+	return convert(pebbleReader(r).Iterate(ks.bounds()),
+		func(kv [2][]byte) (*databrokerpb.Record, error) {
+			return ks.decodeValue(kv[1])
+		})
 }
 
 func (ks recordKeySpaceType) iterateTypes(r reader) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
-		opts := new(pebble.IterOptions)
-		opts.LowerBound, opts.UpperBound = ks.bounds()
-
 		var previousRecordType string
-		for key, err := range pebbleutil.IterateKeys(r, opts) {
+		for kv, err := range pebbleReader(r).Iterate(ks.bounds()) {
 			if err != nil {
 				yield("", err)
 				return
 			}
 
-			recordType, _, err := ks.decodeKey(key)
+			recordType, _, err := ks.decodeKey(kv[0])
 			if err != nil {
 				// skip invalid keys
 				continue
@@ -512,15 +471,10 @@ func (recordIndexByTypeVersionKeySpaceType) deleteAll(w writer) error {
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) iterateIDsReversed(r reader, recordType string) iter.Seq2[string, error] {
-	opts := &pebble.IterOptions{}
-	opts.LowerBound, opts.UpperBound = ks.bounds(recordType)
-	return pebbleutil.IterateReversed(r, opts, func(it *pebble.Iterator) (string, error) {
-		v, err := it.ValueAndErr()
-		if err != nil {
-			return "", err
-		}
-		return ks.decodeValue(v), nil
-	})
+	return convert(pebbleReader(r).IterateReversed(ks.bounds(recordType)),
+		func(kv [2][]byte) (string, error) {
+			return ks.decodeValue(kv[1]), nil
+		})
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) set(w writer, recordType, recordID string, version uint64) error {
@@ -609,24 +563,10 @@ func (ks recordChangeKeySpaceType) getLastVersion(r reader) (uint64, error) {
 }
 
 func (ks recordChangeKeySpaceType) iterate(r reader, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
-	return func(yield func(*databrokerpb.Record, error) bool) {
-		opts := new(pebble.IterOptions)
-		opts.LowerBound, opts.UpperBound = ks.bounds(afterRecordVersion)
-		for value, err := range pebbleutil.IterateValues(r, opts) {
-			if err != nil {
-				yield(nil, err)
-				return
-			}
-
-			record, err := ks.decodeValue(value)
-			if err != nil {
-				continue
-			}
-			if !yield(record, nil) {
-				return
-			}
-		}
-	}
+	return convert(pebbleReader(r).Iterate(ks.bounds(afterRecordVersion)),
+		func(kv [2][]byte) (*databrokerpb.Record, error) {
+			return ks.decodeValue(kv[1])
+		})
 }
 
 func (ks recordChangeKeySpaceType) set(w writer, record *databrokerpb.Record) error {
@@ -676,30 +616,20 @@ func (recordChangeIndexByTypeKeySpaceType) deleteAll(w writer) error {
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) iterate(r reader, recordType string, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
-	return func(yield func(*databrokerpb.Record, error) bool) {
-		opts := new(pebble.IterOptions)
-		opts.LowerBound, opts.UpperBound = ks.bounds(recordType, afterRecordVersion)
-		for key, err := range pebbleutil.IterateKeys(r, opts) {
+	return convert(pebbleReader(r).Iterate(ks.bounds(recordType, afterRecordVersion)),
+		func(kv [2][]byte) (*databrokerpb.Record, error) {
+			_, version, err := ks.decodeKey(kv[0])
 			if err != nil {
-				yield(nil, err)
-				return
-			}
-
-			_, version, err := ks.decodeKey(key)
-			if err != nil {
-				continue
+				return nil, err
 			}
 
 			record, err := recordChangeKeySpace.get(r, version)
 			if err != nil {
-				continue
+				return nil, err
 			}
 
-			if !yield(record, nil) {
-				return
-			}
-		}
-	}
+			return record, nil
+		})
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) set(w writer, recordType string, version uint64) error {
@@ -751,26 +681,18 @@ func (ks registryServiceKeySpaceType) delete(w writer, kind registrypb.ServiceKi
 }
 
 func (ks registryServiceKeySpaceType) iterate(r reader) iter.Seq2[registryServiceNode, error] {
-	return func(yield func(registryServiceNode, error) bool) {
-		opts := &pebble.IterOptions{}
-		opts.LowerBound, opts.UpperBound = ks.bounds()
-
-		for node, err := range pebbleutil.Iterate(r, opts, func(it *pebble.Iterator) (node registryServiceNode, err error) {
-			node.kind, node.endpoint, err = ks.decodeKey(it.Key())
+	return convert(pebbleReader(r).Iterate(ks.bounds()),
+		func(kv [2][]byte) (node registryServiceNode, err error) {
+			node.kind, node.endpoint, err = ks.decodeKey(kv[0])
 			if err != nil {
 				return node, err
 			}
-			node.expiresAt, err = ks.decodeValue(it.Value())
+			node.expiresAt, err = ks.decodeValue(kv[1])
 			if err != nil {
 				return node, err
 			}
 			return node, nil
-		}) {
-			if !yield(node, err) {
-				return
-			}
-		}
-	}
+		})
 }
 
 func (ks registryServiceKeySpaceType) set(w writer, node registryServiceNode) error {
