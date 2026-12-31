@@ -28,7 +28,7 @@ func GetURL(req *envoy_service_auth_v3.CheckRequest) url.URL {
 	} else {
 		u.RawPath = path
 	}
-	u.Path, _ = url.PathUnescape(u.RawPath)
+	u.Path = urlutil.EnvoyPathUnescape(u.RawPath)
 	return u
 }
 

@@ -7,6 +7,17 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 )
 
+// GetEmailDomain returns the domain of an email address.
+func GetEmailDomain() *ast.Rule {
+	return MustParse(`
+get_email_domain(email) := domain if {
+	regex.match(` + "`" + `^("([^"\\]|\\.)*"|[^@"\s()<>]+)@[^@"\s()<>]+$` + "`" + `, email)
+	parts := split(email, "@")
+	domain := parts[count(parts) - 1]
+}
+`)
+}
+
 // GetSession gets the session for the given id.
 func GetSession() *ast.Rule {
 	return MustParse(`
