@@ -139,6 +139,16 @@ test: get-envoy ## Runs the go tests.
 	@echo "==> $@"
 	$(GO) tool gotestsum --rerun-fails --packages="./..." -- $(GO_TESTFLAGS) -tags "$(BUILDTAGS)"
 
+.PHONY: mcp-spec-generate
+mcp-spec-generate: ## Extracts the requirements from the texts of the MCP spec documents.
+	@echo "==> $@"
+	@$(GO) generate ./internal/mcp/spec
+
+.PHONY: mcp-spec-serve
+mcp-spec-serve: ## Serves the MCP spec documents with their test coverage in the margin. Links to tests open in VS Code.
+	@echo "==> $@"
+	@cd internal/mcp/spec && $(GO) run ./coverage
+
 # End-to-end tests are heavyweight (Docker via testcontainers, in-process
 # Pomerium via testenv) and each mutates process-global state (e.g. the OTel
 # tracer), so they must run one at a time in their own process. Each is gated

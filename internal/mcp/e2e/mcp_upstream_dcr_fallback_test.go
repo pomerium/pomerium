@@ -24,14 +24,23 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
 
 func TestMCPUpstreamOAuthDCRFallback(t *testing.T) {
+	spectest.Covers(t,
+		mcpregistration.ClientsCheckCapabilityFallBack,
+		mcpauthsec.AccessTokenUsedUpstreamAPISeparate,
+		mcpauth.AuthorizationEveryHTTPRequest,
+	)
 	env := testenv.New(t)
 	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
 		if cfg.Options.RuntimeFlags == nil {

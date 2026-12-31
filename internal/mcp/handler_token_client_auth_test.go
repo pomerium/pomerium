@@ -18,7 +18,9 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -157,6 +159,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 		wantStatus    int
 		wantError     string
 		wantChallenge string
+		covers        []spectest.Requirement
 	}{
 		{
 			// The reproduction case: a client presents a client_id for a
@@ -165,6 +168,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			form:       url.Values{"client_id": {unregisteredClientID}},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.InvalidClient},
 		},
 		{
 			name:       "client_secret_post with wrong secret",
@@ -173,6 +177,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			form:       url.Values{"client_secret": {"wrong-secret"}},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.ASAuthenticateClientAuthentication, oauth21.InvalidClient},
 		},
 		{
 			name:       "client_secret_post with no secret",
@@ -180,6 +185,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			secret:     &rfc7591v1.ClientSecret{Value: "correct-secret"},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.ASRequireClientAuthentication, oauth21.InvalidClient, oauth21.ExposedResourceOwnerNotUsedAlone},
 		},
 		{
 			name:       "expired client secret",
@@ -191,6 +197,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			form:       url.Values{"client_secret": {"correct-secret"}},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.InvalidClient},
 		},
 		{
 			// OAuth 2.1 3.2.4 requires a 401 with WWW-Authenticate when the
@@ -201,6 +208,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.ASRespondHTTP401StatusCodeWWW, oauth21.InvalidClient},
 		},
 		{
 			name:          "client_secret_basic with wrong secret",
@@ -211,6 +219,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.ASAuthenticateClientAuthentication, oauth21.ASRespondHTTP401StatusCodeWWW},
 		},
 		{
 			name:       "client_secret_basic with no credentials",
@@ -218,6 +227,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			secret:     &rfc7591v1.ClientSecret{Value: "correct-secret"},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.ASRequireClientAuthentication, oauth21.InvalidClient, oauth21.ExposedResourceOwnerNotUsedAlone},
 		},
 		{
 			// OAuth 2.1 2.3 ties a client to the method it registered for. The
@@ -228,6 +238,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			form:       url.Values{"client_secret": {"correct-secret"}},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.InvalidClient},
 		},
 		{
 			name:          "client_secret_post rejects a basic header",
@@ -237,6 +248,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.ASRespondHTTP401StatusCodeWWW, oauth21.InvalidClient},
 		},
 		{
 			// ParseTokenRequest reads client_secret with the query-aware
@@ -251,6 +263,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.CanOnlyTransmittedNotRequestURI},
 		},
 		{
 			name:       "client_secret_post rejects a query secret",
@@ -259,6 +272,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			query:      url.Values{"client_secret": {"correct-secret"}},
 			wantStatus: http.StatusBadRequest,
 			wantError:  "invalid_client",
+			covers:     []spectest.Requirement{oauth21.CanOnlyTransmittedNotRequestURI},
 		},
 		{
 			// The Basic header names the client it authenticates, so a header
@@ -271,6 +285,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.ASRespondHTTP401StatusCodeWWW, oauth21.InvalidClient},
 		},
 		{
 			// OAuth 2.1 2.4: a client must not use more than one authentication
@@ -282,6 +297,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			basicSecret: new("correct-secret"),
 			wantStatus:  http.StatusBadRequest,
 			wantError:   "invalid_request",
+			covers:      []spectest.Requirement{oauth21.InvalidRequestInTokenEndpoint},
 		},
 		{
 			// A Basic header Go cannot parse is still an attempt to authenticate
@@ -292,6 +308,7 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			wantStatus:    http.StatusUnauthorized,
 			wantError:     "invalid_client",
 			wantChallenge: `Basic realm="pomerium"`,
+			covers:        []spectest.Requirement{oauth21.ASRespondHTTP401StatusCodeWWW},
 		},
 		{
 			// Guard against over-correcting: a malformed request, which never
@@ -301,9 +318,11 @@ func TestTokenClientAuthenticationErrors(t *testing.T) {
 			omitClientID: true,
 			wantStatus:   http.StatusBadRequest,
 			wantError:    "invalid_request",
+			covers:       []spectest.Requirement{oauth21.InvalidRequestInTokenEndpoint},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, tc.covers...)
 			clientID := unregisteredClientID
 			if tc.authMethod != "" {
 				var err error

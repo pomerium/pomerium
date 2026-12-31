@@ -19,10 +19,16 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpdiscovery"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
+	"github.com/pomerium/pomerium/internal/mcp/spec/rfc8414"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -121,6 +127,7 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 	ctx := env.Context()
 
 	t.Run("step 1: unauthenticated request returns 401", func(t *testing.T) {
+		spectest.Covers(t, oauth21.RSHTTPWWWAuthenticateResponse)
 		ts.httpClient = upstreams.NewHTTPClient(env.ServerCAs(), &upstreams.RequestOptions{})
 		ts.httpClient.Jar, _ = cookiejar.New(nil)
 		ts.httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
@@ -146,6 +153,7 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 	})
 
 	t.Run("step 2: fetch protected resource metadata (RFC 9728)", func(t *testing.T) {
+		spectest.Covers(t, mcpauth.ServersImplementOAuth20Protected, mcpdiscovery.ProtectedResourceMetadata)
 		resourceMetadataURL := parseResourceMetadataFromWWWAuthenticate(t, ts.wwwAuth)
 		require.NotEmpty(t, resourceMetadataURL, "expected resource_metadata URL in WWW-Authenticate header")
 
@@ -165,6 +173,7 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 	})
 
 	t.Run("step 3: fetch authorization server metadata (RFC 8414)", func(t *testing.T) {
+		spectest.Covers(t, mcpauth.ASProvideLeastOneDiscovery, rfc8414.ASSupportingMetadataMakeJSON)
 		authServerIssuer := ts.protectedResourceMetadata.AuthorizationServers[0]
 		asMetadataURL := authServerIssuer + mcphandler.WellKnownAuthorizationServerEndpoint
 
@@ -214,6 +223,13 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 	})
 
 	t.Run("step 5: authorization with PKCE", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ASSupportHTTPGETMethod,
+			oauth21.CodeAuthorizationCodeGeneratedAS,
+			oauth21.StateStatePresentClientInAuthorizationResponse,
+			cimd.AuthorizationResponseIss,
+			mcpauth.ASIssAuthorizationResponsesError,
+		)
 		ts.codeVerifier = cryptutil.NewRandomStringN(64)
 		codeChallenge := generateS256Challenge(ts.codeVerifier)
 		ts.state = cryptutil.NewRandomStringN(32)
@@ -263,6 +279,7 @@ func runMCPAuthorizationFlow(t *testing.T, mode registrationMode) {
 	})
 
 	t.Run("step 6: exchange authorization code for token", func(t *testing.T) {
+		spectest.Covers(t, oauth21.AccessTokenAccessTokenIssuedAS, oauth21.TokenTypeTypeAccessTokenIssued)
 		tokenParams := url.Values{
 			"grant_type":    {"authorization_code"},
 			"code":          {ts.authCode},

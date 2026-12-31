@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{{.Name}} coverage</title>
+<script>{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t}</script>
+<style>
+:root{color-scheme:light dark;
+--paper:light-dark(#fff,#151513);--ink:light-dark(#161614,#f1efe8);--plain:light-dark(#6b6962,#98958c);--faint:light-dark(#a5a299,#5d5b55);--line:light-dark(#d9d6cd,#34322d);
+--covered:light-dark(#bdeeb0,#1d5230);--partial:light-dark(#ffe45c,#665300);--deviates:light-dark(#ffa9b1,#8a2436);--untested:light-dark(#d2c3ee,#4d3a78);--out-of-scope:light-dark(#e6e3da,#383631);
+--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;--sans:ui-sans-serif,system-ui,sans-serif}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box}
+html{scroll-padding-top:35vh}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/20px var(--sans)}
+a{color:inherit;text-underline-offset:2px}
+.covered{--s:var(--covered)}.partial{--s:var(--partial)}.deviates{--s:var(--deviates)}.untested{--s:var(--untested)}.out-of-scope{--s:var(--out-of-scope)}
+
+header{padding:36px 40px 28px 28px;display:grid;gap:28px}
+h1{font:700 clamp(24px,3.2vw,44px)/1.1 var(--mono);letter-spacing:-.03em;margin:0;max-width:26em;text-wrap:balance}
+.top{display:flex;flex-wrap:wrap-reverse;justify-content:space-between;gap:12px 32px}.top h1{flex:1 1 320px}
+#theme{align-self:flex-end;margin-left:auto;display:flex;border:1px solid var(--line)}#theme button{height:32px;padding:0 12px;font-size:13px;color:var(--plain)}
+#theme button:hover{color:var(--ink)}#theme [aria-pressed=true]{background:var(--out-of-scope);color:var(--ink)}
+header p{margin:0;font-size:17px;line-height:26px;max-width:62em}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:20px}
+nav a{display:grid;gap:8px;align-content:end;text-decoration:none;color:var(--plain);font-size:13px;line-height:17px}
+nav a:hover,nav a[aria-current]{color:var(--ink)}nav a[aria-current]{font-weight:650}
+nav i{display:flex;height:10px}nav a[aria-current] i{height:18px}nav b{background:var(--s);flex:var(--n) 0 0}
+
+#bar{position:sticky;top:0;z-index:3;display:flex;background:var(--paper);padding-right:20px;border-bottom:1px solid var(--line)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;height:44px;white-space:nowrap}
+#bar .f{flex:var(--n) 1 0;min-width:max-content;padding:0 14px;background:var(--s);text-align:left}
+#bar .f b{font-size:20px;font-weight:700;margin-right:5px}
+#bar[data-on] .f:not([aria-pressed=true]){background:color-mix(in srgb,var(--s) 25%,var(--paper));color:var(--plain)}
+#bar .step{flex:none;padding:0 14px}#bar .step:hover{background:var(--out-of-scope)}
+:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+
+main{padding:28px 40px 60vh 28px;position:relative}
+.r{display:grid;grid-template-columns:calc(72ch + 8px) minmax(0,760px);column-gap:36px;font-family:var(--mono);font-size:13.5px}
+.t{white-space:pre;color:var(--plain)}
+.md .r{grid-template-columns:calc(80ch + 8px) minmax(0,760px)}.md .t{white-space:pre-wrap;overflow-wrap:anywhere;overflow-x:clip}
+.l{display:block;padding-left:calc(var(--i)*1ch);text-indent:calc(var(--i)*-1ch)}
+.h .t{color:var(--ink);font-weight:700}.p .t{color:var(--faint)}
+mark{background:var(--s);color:var(--ink);cursor:pointer;padding:1px 0;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+mark.on{box-shadow:0 2px 0 var(--ink)}
+aside{position:relative;font:13px/18px var(--sans)}
+.k{position:absolute;top:0;display:flex;gap:3px;align-items:center;height:20px}
+.k a{width:10px;height:14px;background:var(--s)}
+.none{position:absolute;padding:1px 0 1px 18px;color:var(--plain)}#bar[data-on]~main .none{display:none}
+.n{position:absolute;left:0;right:0;border-left:8px solid var(--s);background:var(--paper)}
+.n summary{list-style:none;cursor:pointer;padding:1px 6px 1px 10px;overflow-wrap:anywhere}
+.n summary::-webkit-details-marker{display:none}
+.n.covered,.n.out-of-scope{color:var(--plain)}.n b{color:var(--ink);font-weight:650;margin-right:4px}
+.n.on,.n[open]{background:color-mix(in srgb,var(--s) 30%,var(--paper));color:var(--ink);z-index:1}
+.n.on{outline:2px solid var(--ink)}.n[open]{z-index:2;padding-bottom:8px}.n em{font-style:normal;color:var(--plain)}
+.n div{padding:4px 12px 0 10px;overflow-wrap:anywhere}.n code{font:12px/17px var(--mono)}
+.n p{margin:0}.n p code{font-weight:650;margin-right:6px}
+.n p+p{margin-top:6px;padding-top:6px;border-top:1px solid color-mix(in srgb,var(--ink) 25%,transparent)}
+.n ul{margin:4px 0 0;padding:0 0 0 28px;display:grid;gap:4px}.n li::marker{color:var(--plain)}
+.o{background:var(--s);color:var(--ink);padding:0 4px}
+#map{position:fixed;right:0;top:0;bottom:0;width:16px;z-index:4;background:var(--paper);border-left:1px solid var(--line);cursor:pointer}
+#map i{position:absolute;left:0;right:0;min-height:2px;background:var(--s)}#map u{position:absolute;left:-1px;right:0;border:2px solid var(--ink);min-height:8px}
+.d>div:first-child{grid-column:1/-1}.d svg{display:block}.figure{overflow-x:auto}.d summary{font:13px/20px var(--sans);color:var(--plain);cursor:pointer;margin-top:6px}
+.off{display:none}mark.dim{background:none;color:var(--plain);cursor:auto}
+@media(max-width:1080px){header{padding:24px 28px 20px 16px}main{padding:20px 28px 40vh 16px}#bar{overflow-x:auto}
+.r,.md .r{display:block}.t{overflow-x:auto}.n,.k,.none{position:static}.k{flex-wrap:wrap;height:auto}.n{margin:4px 0}aside:has(.n){margin:6px 0 14px}}
+@media(prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
+</style>
+</head>
+<body>
+<header>
+<div class="top"><h1>{{.Title}}</h1>
+<div id="theme" role="group" aria-label="Theme"><button data-set="">System</button><button data-set="light">Light</button><button data-set="dark">Dark</button></div></div>
+<p>{{range .Counts}}{{if eq .Status "Covered"}}Tests show that Pomerium meets <b>{{.N}} of the {{$.Apply}}</b> rules that apply to it.{{else if eq .Status "Partial"}}{{if .N}} Met only in part: {{.N}}.{{end}}{{else if eq .Status "Deviates"}}{{if .N}} Not met: {{.N}}.{{end}}{{else if eq .Status "Untested"}}{{if .N}} Without a test: {{.N}}.{{end}}{{end}}{{end}}
+Text without a color sets no rule: the rules are the sentences with a MUST, a SHOULD or the like, and a few others that were picked by hand.</p>
+<nav>{{range .Others}}<a href="{{.Name}}.html"{{if eq .Name $.Name}} aria-current="page"{{end}}>{{.Title}}<i>{{range .Counts}}<b class="{{.Status.Class}}" style="--n:{{.N}}"></b>{{end}}</i></a>{{end}}</nav>
+</header>
+<div id="bar" role="toolbar" aria-label="Show only">
+{{range .Counts}}{{if .N}}<button class="f {{.Status.Class}}" style="--n:{{.N}}" data-f="{{.Status.Class}}" aria-pressed="false" title="Show only these"><b>{{.N}}</b>{{.Status}}</button>{{end}}{{end}}
+<button class="step" id="prev" title="Previous rule (p)">Previous</button><button class="step" id="next" title="Next rule (n)">Next</button>
+</div>
+<main{{if .Markdown}} class="md"{{end}}>
+{{range $s := .Sections}}{{range $i, $r := .Rows}}<div class="r{{if .Heading}} h{{end}}{{if .Furniture}} p{{end}}{{if .Diagram}} d{{end}}"{{if .Heading}} id="{{$s.Anchor}}"{{end}} style="padding-bottom:{{.Blank}}lh"><div class="t">{{.Text}}</div><aside>
+{{- if and .Heading $s.Rules}}<span class="k">{{range $s.Rules}}<a class="{{.Status.Class}}" href="#{{.Name}}" title="{{.Status}}: {{.Name}}"></a>{{end}}</span>{{else if and .Heading $s.NoRules}}<span class="none">No rules in this section</span>{{end}}
+{{- range .Notes}}<details class="n {{.Status.Class}}" id="{{.Name}}" data-n="{{.ID}}"><summary>
+{{- if .Repeats}}<b>Repeats</b> <a class="o {{.Repeats.Status.Class}}" href="{{.Repeats.Page}}.html#{{.Repeats.Name}}">{{.Repeats.Name}}</a>
+{{- else if .Refers}}<b>Refers</b> to {{with $to := .Refers}}{{range $j, $s := .Sections}}{{if $j}} and {{end}}<a href="{{.URL}}">{{.Title}}</a>{{else}}all of {{if not .Document}}this document{{end}}{{end}}{{with .Document}}{{if $to.Sections}} of {{end}}<a href="{{.URL}}">{{.Title}}</a>{{end}}{{end}}
+{{- else}}<b>{{.Status}}</b> {{range $j, $d := .Reasons}}{{if $j}}; {{end}}{{if .Ticket}}<a href="https://linear.app/pomerium/issue/{{.Ticket}}">{{.Ticket}}</a>{{else}}<em>no ticket</em>{{end}} {{.Why}}{{end}}{{.Why}}
+{{- if not .Deviations}}{{with .Tests}}{{len .}} {{if eq (len .) 1}}test{{else}}tests{{end}}{{end}}{{end}}{{end}}</summary>
+<div><p><code>{{.Name}}</code> <a href="{{.Declaration}}">open in code</a></p>{{if or .Tests .Deviations .Others}}<p><em>{{if .Others}}Rules it refers to{{else}}Tests{{end}}</em></p><ul>
+{{- range .Deviations}}<li><span class="o deviates">deviates</span> <a href="{{.URL}}"><code>{{.Name}}</code></a></li>{{end}}
+{{- range .Tests}}<li><span class="o covered">covered</span> <a href="{{.URL}}"><code>{{.Name}}</code></a></li>{{end}}
+{{- range .Others}}<li><a class="o {{.Status.Class}}" href="{{.Page}}.html#{{.Name}}"><code>{{.Name}}</code></a></li>{{end}}</ul>{{end}}</div></details>{{end}}</aside></div>
+{{end}}{{end}}</main>
+<div id="map" aria-hidden="true"></div>
+{{if .Diagrams}}<script defer src="https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js" integrity="sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO" crossorigin="anonymous"></script>
+{{end}}<script>
+{
+const $$=(s,e=document)=>[...e.querySelectorAll(s)],wide=matchMedia('(min-width:1081px)'),map=document.getElementById('map'),bar=document.getElementById('bar');
+const notes=$$('.n'),marks=$$('mark'),first={},view=document.createElement('u');
+for(const m of marks)for(const n of m.dataset.n.split(' '))(first[n]??=[]).push(m);
+// a note is next to its paragraph, so skip an introduction that is further up
+for(const n of notes){const own=first[n.dataset.n],row=n.closest('.r');n.m=own.find(m=>row.contains(m))||own[0];n.all=own}
+let only='';
+const margin=$$('.k,.none,.n');
+function layout(){
+  const y=scrollY,top=e=>e.getBoundingClientRect().top+y;
+  const on=margin.filter(e=>!e.classList.contains('off')).map(e=>({e,at:top(e.m||e.parentElement),base:top(e.parentElement),height:e.offsetHeight}));
+  on.sort((a,b)=>a.at-b.at);
+  let end=0;
+  for(const {e,at,base,height} of on){const t=Math.max(at,end);e.style.top=wide.matches?t-base+'px':'';end=t+height+3}
+  const total=document.documentElement.scrollHeight;
+  map.replaceChildren(...on.filter(o=>o.e.m).map(o=>{const i=document.createElement('i');i.className=o.e.dataset.s;i.style.top=o.at/total*100+'%';return i}),view);seen();
+}
+function seen(){const t=document.documentElement.scrollHeight;view.style.top=scrollY/t*100+'%';view.style.height=innerHeight/t*100+'%'}
+function light(ids,yes){for(const id of ids){const n=notes[id];n?.classList.toggle('on',yes);n?.all.forEach(m=>m.classList.toggle('on',yes))}}
+function go(n,open=true){n.open=open;layout();const r=n.m.getBoundingClientRect();scrollTo({top:scrollY+r.top-innerHeight*.35});light(notes.map((_,i)=>i),false);light([n.dataset.n],true);now=n}
+let now=null;
+notes.sort((a,b)=>a.dataset.n-b.dataset.n);
+for(const n of notes)n.dataset.s=n.classList[1];
+for(const m of marks){m.notes=m.dataset.n.split(' ').map(n=>notes[n]);m.shown=m.top=notes[m.dataset.top]}
+const order=$$('.n');
+document.addEventListener('mouseover',e=>{const m=e.target.closest('mark:not(.dim),.n');light(notes.map((_,i)=>i).filter(i=>notes[i].classList.contains('on')),false);if(m)light(m.dataset.n.split(' '),true)});
+document.addEventListener('click',async e=>{
+  const source=e.target.closest('a[href^="vscode://file"]');
+  if(source){e.preventDefault();const r=await fetch('/open',{method:'POST',body:new URLSearchParams({source:decodeURI(source.getAttribute('href').slice('vscode://file'.length))})});if(!r.ok)alert(await r.text());return}
+  const m=e.target.closest('mark');if(m){const n=m.shown;if(n){n.open=!n.open;now=n}return}
+  const f=e.target.closest('.f');if(f){only=only===f.dataset.f?'':f.dataset.f;
+    $$('.f').forEach(b=>b.setAttribute('aria-pressed',b.dataset.f===only));bar.toggleAttribute('data-on',!!only);
+    notes.forEach(n=>n.classList.toggle('off',!!only&&n.dataset.s!==only));
+    for(const m of marks){const n=only?m.notes.find(n=>n.dataset.s===only):m.top;m.className=n?n.dataset.s:'dim';m.shown=n}layout()}
+});
+document.addEventListener('toggle',()=>layout(),true);
+function step(d){
+  const on=order.filter(n=>!n.classList.contains('off')),line=innerHeight*.35+2;
+  if(now)now.open=false;
+  const next=now&&on.includes(now)?on[on.indexOf(now)+d]:d>0?on.find(n=>n.m.getBoundingClientRect().top>line):on.findLast(n=>n.m.getBoundingClientRect().top<line-4);
+  if(next)go(next);
+}
+document.getElementById('next').onclick=()=>step(1);document.getElementById('prev').onclick=()=>step(-1);
+addEventListener('keydown',e=>{if(e.metaKey||e.ctrlKey||e.altKey)return;if(e.key==='n')step(1);if(e.key==='p')step(-1)});
+addEventListener('scroll',seen,{passive:true});addEventListener('resize',layout);
+map.onclick=e=>scrollTo({top:e.clientY/innerHeight*document.documentElement.scrollHeight-innerHeight*.35});
+function hash(){const n=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(n?.matches('.n')){if(n.classList.contains('off'))$$('.f').find(b=>b.dataset.f===only)?.click();go(n)}}
+function theme(){const t=document.documentElement.dataset.theme||'';$$('#theme button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.set===t))}
+document.getElementById('theme').onclick=e=>{const t=e.target.dataset.set;if(t===undefined)return;
+  if(t){document.documentElement.dataset.theme=t;localStorage.setItem('theme',t)}else{delete document.documentElement.dataset.theme;localStorage.removeItem('theme')}theme();draw()};
+theme();
+const system=matchMedia('(prefers-color-scheme:dark)'),diagrams=$$('.d .t');
+async function draw(){
+  if(!window.mermaid)return; // without a network the source stays
+  const probe=document.createElement('i');map.append(probe); // resolves the colors of the theme
+  const color=name=>{probe.style.color=`var(--${name})`;return getComputedStyle(probe).color};
+  const ink=color('ink'),paper=color('paper'),line=color('plain'),box=color('out-of-scope');probe.remove();
+  for(const [i,source] of diagrams.entries()){
+    const code=source.textContent.trim().split('\n').slice(1,-1).join('\n'),actors=code.match(/^ *participant /gm).length;
+    mermaid.initialize({startOnLoad:false,securityLevel:'strict',theme:'base',fontFamily:'ui-sans-serif,system-ui,sans-serif',fontSize:13,
+      themeVariables:{fontSize:'13px',background:paper,primaryColor:box,primaryTextColor:ink,lineColor:line,textColor:ink,actorBkg:box,actorBorder:box,actorTextColor:ink,actorLineColor:line,
+        signalColor:ink,signalTextColor:ink,labelBoxBkgColor:paper,labelBoxBorderColor:line,labelTextColor:ink,loopTextColor:ink,noteBkgColor:paper,noteBorderColor:line,noteTextColor:ink},
+      sequence:{useMaxWidth:false,wrap:true,width:Math.min(200,Math.floor(700/actors)-20),height:44,actorMargin:20,diagramMarginX:4,messageMargin:24,mirrorActors:false,messageFontSize:13,noteFontSize:13,actorFontSize:13}});
+    // text with line breaks of its own is not wrapped again
+    const{svg}=await mermaid.render('diagram'+i,code.replace(/^( *(?!participant )[^:\n]*:)(.*<br)/gm,'$1nowrap:$2'));
+    if(!source.figure){
+      const both=document.createElement('div'),d=document.createElement('details');source.figure=document.createElement('div');source.figure.className='figure';
+      d.innerHTML='<summary>Source of the diagram</summary>';source.before(both);both.append(source.figure,d);d.append(source);
+    }
+    source.figure.innerHTML=svg;
+  }
+  layout();
+}
+addEventListener('DOMContentLoaded',draw);system.addEventListener('change',draw);
+addEventListener('hashchange',hash);layout();hash();
+}
+</script>
+</body>
+</html>

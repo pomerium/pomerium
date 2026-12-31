@@ -22,10 +22,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
 
@@ -40,6 +43,7 @@ import (
 //   - The mock AS has NO /register endpoint (DCR is not needed)
 //   - The upstream MCP server has NO PRM endpoints (static config bypasses discovery)
 func TestMCPUpstreamOAuthPreRegistered(t *testing.T) {
+	spectest.Covers(t, mcpregistration.ClientsSupportOptionStaticClient, oauth21.ClientIDClientIdentifierIssued)
 	env := testenv.New(t)
 	env.Add(testenv.ModifierFunc(func(_ context.Context, cfg *config.Config) {
 		if cfg.Options.RuntimeFlags == nil {

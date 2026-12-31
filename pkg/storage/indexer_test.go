@@ -37,7 +37,7 @@ func TestIndexerFast(t *testing.T) {
 
 func TestIndexerBTree(t *testing.T) {
 	t.Parallel()
-	idxer := NewBTreeIndexer(2)
+	idxer := NewBTreeIndexer()
 	testIndexerConformance(t, idxer)
 }
 
@@ -62,7 +62,7 @@ func BenchmarkIndexerFast(b *testing.B) {
 }
 
 func BenchmarkIndexerBtree(b *testing.B) {
-	idxer := NewBTreeIndexer(2)
+	idxer := NewBTreeIndexer()
 	benchmarkConformance(b, idxer)
 }
 

@@ -9,6 +9,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestIsClientIDMetadataURL(t *testing.T) {
@@ -17,6 +21,7 @@ func TestIsClientIDMetadataURL(t *testing.T) {
 		clientID    string
 		expectIsURL bool
 		expectError bool
+		covers      []spectest.Requirement
 	}{
 		{
 			name:        "valid HTTPS URL with path",
@@ -41,42 +46,49 @@ func TestIsClientIDMetadataURL(t *testing.T) {
 			clientID:    "http://example.com/oauth/client.json",
 			expectIsURL: false,
 			expectError: false, // Not an error, just not a metadata URL
+			covers:      []spectest.Requirement{mcpregistration.ClientIDURLHTTPSSchemeContainPath, cimd.ClientIdentifierURLHTTPSURLScheme},
 		},
 		{
 			name:        "no path component - RFC violation",
 			clientID:    "https://example.com",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{mcpregistration.ClientIDURLHTTPSSchemeContainPath, cimd.ClientIdentifierURLContainPath},
 		},
 		{
 			name:        "only root path - RFC violation",
 			clientID:    "https://example.com/",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{mcpregistration.ClientIDURLHTTPSSchemeContainPath, cimd.ClientIdentifierURLContainPath},
 		},
 		{
 			name:        "contains fragment - RFC violation",
 			clientID:    "https://example.com/oauth/client.json#section",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{cimd.ClientIdentifierURLNotContainFragment},
 		},
 		{
 			name:        "contains username - RFC violation",
 			clientID:    "https://user@example.com/oauth/client.json",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{cimd.ClientIdentifierURLNotContainUserinfo},
 		},
 		{
 			name:        "contains single dot path segment - RFC violation",
 			clientID:    "https://example.com/./oauth/client.json",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{cimd.ClientIdentifierURLNotContainSingle},
 		},
 		{
 			name:        "contains double dot path segment - RFC violation",
 			clientID:    "https://example.com/../oauth/client.json",
 			expectIsURL: false,
 			expectError: true,
+			covers:      []spectest.Requirement{cimd.ClientIdentifierURLNotContainSingle},
 		},
 		{
 			name:        "contains query string - tolerated (RFC SHOULD NOT)",
@@ -112,6 +124,7 @@ func TestIsClientIDMetadataURL(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, tc.covers...)
 			isURL, err := IsClientIDMetadataURL(tc.clientID)
 			assert.Equal(t, tc.expectIsURL, isURL)
 			if tc.expectError {
@@ -168,6 +181,7 @@ func TestClientMetadataFetcher_Fetch(t *testing.T) {
 	})
 
 	t.Run("rejects when client_id doesn't match URL", func(t *testing.T) {
+		spectest.Covers(t, mcpregistration.ASValidateFetchedDocumentsClientID, cimd.ClientIDMetadataContainClientID)
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			metadata := map[string]any{
 				"client_id":                  "https://different-url.example.com/client.json",
@@ -221,6 +235,7 @@ func TestClientMetadataFetcher_Fetch(t *testing.T) {
 	})
 
 	t.Run("rejects client_secret_basic auth method", func(t *testing.T) {
+		spectest.Covers(t, cimd.TokenEndpointAuthNotClientSecret)
 		clientIDURL := ""
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			metadata := map[string]any{

@@ -1,0 +1,27 @@
+1.  Answers
+
+   The server MUST answer every request, even one
+   that it refuses.
+
+   The server MUST NOT:
+
+   *  guess,
+
+   *  wait longer than
+
+
+
+Author                       Standards Track                    [Page 1]
+
+RFC 1                           Answers                        June 2018
+
+
+      a minute.
+
+1.1.  Errors
+
+   An error MUST have a code.  It SHOULD have a message.
+
+2.  Notes
+
+   This section has no rules.
