@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,15 +32,15 @@ import (
 )
 
 type backendServer struct {
-	telemetryProvider telemetry.Provider
-	tracer            oteltrace.Tracer
+	telemetryProvider       telemetry.Provider
+	tracer                  oteltrace.Tracer
+	storageMetricAttributes atomic.Pointer[attribute.Set]
 
 	mu                      sync.RWMutex
 	backend                 storage.Backend
 	registry                registry.Interface
 	storageType             string
 	storageConnectionString string
-	storageMetricAttributes []attribute.KeyValue
 	sharedKey               []byte
 
 	stopWG  sync.WaitGroup
@@ -54,10 +54,10 @@ type backendServer struct {
 func NewBackendServer(telemetryProvider telemetry.Provider) Server {
 	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 	srv := &backendServer{
-		telemetryProvider: telemetryProvider,
-		tracer:            tracer,
-		storageType:       config.StorageInMemoryName,
+		tracer:      tracer,
+		storageType: config.StorageInMemoryName,
 	}
+	srv.telemetryProvider = telemetry.WithMetricAttributes(telemetryProvider, srv.getStorageMetricAttributes)
 	srv.backendConfigServer = &backendConfigServer{
 		backendServer: srv,
 	}
@@ -71,15 +71,16 @@ func NewBackendServer(telemetryProvider telemetry.Provider) Server {
 }
 
 func (srv *backendServer) SetStorageMetricAttributes(attrs ...attribute.KeyValue) {
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
+	srv.storageMetricAttributes.Store(new(attribute.NewSet(attrs...)))
+}
 
-	srv.storageMetricAttributes = slices.Clone(attrs)
-	if backend, ok := srv.backend.(interface {
-		SetMetricAttributes(attrs ...attribute.KeyValue)
-	}); ok {
-		backend.SetMetricAttributes(attrs...)
+// getStorageMetricAttributes is called whenever a storage metric is recorded,
+// which may happen while srv.mu is held, so it must not lock srv.mu.
+func (srv *backendServer) getStorageMetricAttributes() attribute.Set {
+	if attrs := srv.storageMetricAttributes.Load(); attrs != nil {
+		return *attrs
 	}
+	return *attribute.EmptySet()
 }
 
 // AcquireLease acquires a lease.
@@ -858,7 +859,7 @@ func (srv *backendServer) newBackendLocked(ctx context.Context) (storage.Backend
 	switch srv.storageType {
 	case config.StorageFileName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new file store")
-		return file.New(srv.telemetryProvider, srv.storageConnectionString, file.WithMetricAttributes(srv.storageMetricAttributes...)), nil
+		return file.New(srv.telemetryProvider, srv.storageConnectionString), nil
 	case config.StorageInMemoryName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new in-memory store")
 		return inmemory.New(srv.telemetryProvider), nil

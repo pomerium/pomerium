@@ -9,7 +9,8 @@ type Provider = telemetry.Provider
 // They are variables instead of wrapper functions so that NewProvider still
 // records its actual caller as the place the provider was created.
 var (
-	CombineProviders = telemetry.CombineProviders
-	NewNoopProvider  = telemetry.NewNoopProvider
-	NewProvider      = telemetry.NewProvider
+	CombineProviders     = telemetry.CombineProviders
+	NewNoopProvider      = telemetry.NewNoopProvider
+	NewProvider          = telemetry.NewProvider
+	WithMetricAttributes = telemetry.WithMetricAttributes
 )

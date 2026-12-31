@@ -578,10 +578,6 @@ func (srv *clusteredServer) updateServerLocked() {
 	ctx, op := srv.telemetry.Start(context.Background(), "UpdateServer")
 	defer op.Complete()
 
-	if setter, ok := srv.local.(storageMetricAttributeSetter); ok {
-		setter.SetStorageMetricAttributes()
-	}
-
 	if srv.currentServer != nil {
 		// cancel and wait for any in-flight operations before stopping the current server
 		srv.activeCancel(errClusteredServerChanged)
@@ -594,6 +590,9 @@ func (srv *clusteredServer) updateServerLocked() {
 	if !srv.currentOptions.ClusterNodeID.IsValid() || len(srv.currentOptions.ClusterNodes) == 0 {
 		health.ReportRunning(health.DatabrokerCluster, health.StrAttr("member", "leader"))
 		log.Ctx(ctx).Info().Msg("node is not part of a cluster")
+		if setter, ok := srv.local.(storageMetricAttributeSetter); ok {
+			setter.SetStorageMetricAttributes()
+		}
 		srv.currentServer = withoutStop(srv.local)
 		return
 	}
