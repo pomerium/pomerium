@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -231,6 +232,40 @@ func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransactio
 	}
 
 	return err
+}
+
+type pebbleDatabase struct {
+	mu sync.RWMutex
+	db *pebble.DB
+}
+
+func newPebbleDatabase(db *pebble.DB) Database {
+	return &pebbleDatabase{db: db}
+}
+
+func (db *pebbleDatabase) Update(fn func(ReaderWriter) error) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
+	batch := db.db.NewIndexedBatch()
+	err := fn(pebbleReaderWriter(batch))
+	if err != nil {
+		return err
+	}
+
+	err = batch.Commit(nil)
+	if err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (db *pebbleDatabase) View(fn func(Reader) error) error {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
+
+	return fn(pebbleReader(db.db))
 }
 
 type pebbleImpl struct {

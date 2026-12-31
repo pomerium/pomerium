@@ -26,6 +26,11 @@ type ReaderWriter interface {
 	Writer
 }
 
+type Database interface {
+	Update(fn func(ReaderWriter) error) error
+	View(fn func(Reader) error) error
+}
+
 func deletePrefix(w Writer, prefix []byte) error {
 	return w.DeleteRange(prefix, pebbleutil.PrefixToUpperBound(prefix))
 }
