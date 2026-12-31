@@ -82,12 +82,8 @@ func newClientCertTLSListener(addr, tlsCert, tlsKey, clientCA string) (net.Liste
 			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305,
 		},
 		PreferServerCipherSuites: true,
-		CurvePreferences: []tls.CurveID{
-			tls.X25519,
-			tls.CurveP256,
-		},
-		Certificates: []tls.Certificate{*cert},
-		NextProtos:   []string{"h2"},
+		Certificates:             []tls.Certificate{*cert},
+		NextProtos:               []string{"h2"},
 	}
 	tlsConfig.BuildNameToCertificate()
 
