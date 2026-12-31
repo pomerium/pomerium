@@ -194,8 +194,8 @@ services:
         - authenticate.localhost.pomerium.io
     ports:
     - 80:80/tcp
-    - 443:443/tcp
-    - 443:443/udp
+    - ${POMERIUM_HTTPS_PORT:-443}:443/tcp
+    - ${POMERIUM_HTTPS_PORT:-443}:443/udp
     - 9901:9901/tcp
   postgres:
     environment:
