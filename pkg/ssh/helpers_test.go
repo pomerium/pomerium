@@ -3,6 +3,7 @@ package ssh_test
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -30,13 +31,13 @@ type SSHKeys struct {
 	// These keys are deterministically generated
 
 	// ServerHostKey key for server identification
-	ServerHostKey ed25519.PrivateKey
+	ServerHostKey crypto.Signer
 	// UpstreamHostKey for upstream identification
-	UpstreamHostKey ed25519.PrivateKey
+	UpstreamHostKey crypto.Signer
 	// UserCAKey Certificate Authority key for signing user certificates
-	UserCAKey ed25519.PrivateKey
+	UserCAKey crypto.Signer
 	// ClientCAKey Certificate Authority key for signing client certificates
-	ClientCAKey ed25519.PrivateKey
+	ClientCAKey crypto.Signer
 }
 
 func NewSSHKeys(t *testing.T) SSHKeys {

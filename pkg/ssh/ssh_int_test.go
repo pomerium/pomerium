@@ -2603,6 +2603,44 @@ Claims:
 `[1:], string(output))
 }
 
+func (s *SSHTestSuite) TestMLDSAKeys() {
+	newKey := func() *gossh.CompositePrivateKey {
+		key, err := gossh.GenerateCompositeKey(gossh.KeyAlgoMLDSA44Ed25519)
+		s.Require().NoError(err)
+		return key
+	}
+	defer func(keys SSHKeys) { s.SSHKeys = keys }(s.SSHKeys)
+	s.SSHKeys = SSHKeys{
+		ServerHostKey:   newKey(),
+		UpstreamHostKey: newKey(),
+		UserCAKey:       newKey(),
+		ClientCAKey:     newKey(),
+	}
+
+	s.start([]RouteOptions{
+		{
+			Name: "route1",
+			PPLTemplate: `
+allow:
+  and:
+    - ssh_ca: "{{ .ClientCAKey }}"
+    - email:
+        is: "route1-user1@example.com"
+`,
+		},
+	})
+
+	cc := s.newClientConfig("demo", "route1", "route1-user1@example.com")
+	cc.Auth[0] = gossh.PublicKeys(s.toCertKey(newSignerFromKey(s.T(), newKey()), []string{"demo"}))
+	cc.HostKeyAlgorithms = []string{gossh.KeyAlgoMLDSA44Ed25519}
+	client, err := s.upstream.Dial(cc)
+	s.Require().NoError(err)
+	defer client.Close()
+
+	s.Equal(gossh.KeyExchangeMLKEM768X25519, client.Conn.(gossh.AlgorithmsConnMetadata).Algorithms().KeyExchange)
+	VerifyWorkingShell(s.T(), client)
+}
+
 func (s *SSHTestSuite) TestRateLimitService() {
 	ctrl := gomock.NewController(s.T())
 	rls := NewMockRateLimitServiceServer(ctrl)

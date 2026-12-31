@@ -3,6 +3,7 @@ package envoyconfig
 import (
 	"bytes"
 	"context"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/asn1"
@@ -25,6 +26,16 @@ import (
 )
 
 var (
+	// As a client, Envoy sends key shares for the first post-quantum group and
+	// the first classical group.
+	tlsUpstreamGroups = []string{
+		"X25519MLKEM768",
+		"MLKEM1024",
+		"P-384",
+		"P-521",
+		"X25519",
+		"P-256",
+	}
 	tlsDownstreamParams = &envoy_extensions_transport_sockets_tls_v3.TlsParameters{
 		CipherSuites: []string{
 			"ECDHE-ECDSA-AES256-GCM-SHA384",
@@ -33,6 +44,16 @@ var (
 			"ECDHE-RSA-AES128-GCM-SHA256",
 			"ECDHE-ECDSA-CHACHA20-POLY1305",
 			"ECDHE-RSA-CHACHA20-POLY1305",
+		},
+		// Envoy enforces the listener's order, so X25519 stays ahead of P-384 to
+		// avoid a HelloRetryRequest for clients without post-quantum support.
+		EcdhCurves: []string{
+			"X25519MLKEM768",
+			"MLKEM1024",
+			"X25519",
+			"P-256",
+			"P-384",
+			"P-521",
 		},
 		TlsMinimumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_2,
 		TlsMaximumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_3,
@@ -54,12 +75,7 @@ var (
 			"AES256-GCM-SHA384",
 			"AES256-SHA",
 		},
-		EcdhCurves: []string{
-			"X25519",
-			"P-256",
-			"P-384",
-			"P-521",
-		},
+		EcdhCurves:                tlsUpstreamGroups,
 		TlsMinimumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_2,
 		TlsMaximumProtocolVersion: envoy_extensions_transport_sockets_tls_v3.TlsParameters_TLSv1_3,
 	}
@@ -242,6 +258,10 @@ func validateCertificate(cert *tls.Certificate) error {
 	x509cert, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
 		return err
+	}
+
+	if _, ok := x509cert.PublicKey.(*mldsa.PublicKey); ok {
+		return fmt.Errorf("ML-DSA TLS certificates are not supported yet, use an ECDSA P-384 or RSA certificate")
 	}
 
 	// check to make sure that if we require an OCSP staple that its available.
