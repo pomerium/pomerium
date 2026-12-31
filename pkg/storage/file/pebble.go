@@ -164,7 +164,7 @@ func (backend *Backend) initIndices() error {
 }
 
 type readOnlyTransaction struct {
-	pebble.Reader
+	Reader
 }
 
 func (backend *Backend) withReadOnlyTransaction(fn func(tx readOnlyTransaction) error) error {
@@ -182,13 +182,13 @@ func (backend *Backend) withReadOnlyTransaction(fn func(tx readOnlyTransaction) 
 	default:
 	}
 
-	err = fn(readOnlyTransaction{backend.db})
+	err = fn(readOnlyTransaction{pebbleReader(backend.db)})
 
 	return err
 }
 
 type readWriteTransaction struct {
-	*pebble.Batch
+	ReaderWriter
 
 	onCommitCallbacks []func()
 }
@@ -214,7 +214,7 @@ func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransactio
 
 	batch := backend.db.NewIndexedBatch()
 
-	tx := &readWriteTransaction{Batch: batch}
+	tx := &readWriteTransaction{ReaderWriter: pebbleReaderWriter(batch)}
 	err = fn(tx)
 	if err != nil {
 		_ = batch.Close()

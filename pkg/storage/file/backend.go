@@ -135,7 +135,7 @@ func (backend *Backend) Clean(
 	var anyExpired bool
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
 		var err error
-		anyExpired, err = backend.cleanLocked(pebbleReaderWriter(tx), options)
+		anyExpired, err = backend.cleanLocked(tx, options)
 		if anyExpired {
 			tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		}
@@ -156,7 +156,7 @@ func (backend *Backend) Clear(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.clearLocked(pebbleReaderWriter(tx))
+		return backend.clearLocked(tx)
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -175,7 +175,7 @@ func (backend *Backend) Get(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		record, err = backend.getRecordLocked(pebbleReader(tx), recordType, recordID)
+		record, err = backend.getRecordLocked(tx, recordType, recordID)
 		return err
 	})
 	if storage.IsNotFound(err) {
@@ -196,7 +196,7 @@ func (backend *Backend) GetCheckpoint(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		serverVersion, recordVersion, err = backend.getCheckpointLocked(pebbleReader(tx))
+		serverVersion, recordVersion, err = backend.getCheckpointLocked(tx)
 		return err
 	})
 	if err != nil {
@@ -238,7 +238,7 @@ func (backend *Backend) Lease(
 
 	err = backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
 		var err error
-		acquired, err = backend.leaseLocked(pebbleReaderWriter(tx), leaseName, leaseID, ttl, metadata)
+		acquired, err = backend.leaseLocked(tx, leaseName, leaseID, ttl, metadata)
 		return err
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func (backend *Backend) ListLeases(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		leases, err = backend.listLeasesLocked(pebbleReader(tx))
+		leases, err = backend.listLeasesLocked(tx)
 		return err
 	})
 	if err != nil {
@@ -276,7 +276,7 @@ func (backend *Backend) ListTypes(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		recordTypes, err = backend.listTypesLocked(pebbleReader(tx))
+		recordTypes, err = backend.listTypesLocked(tx)
 		return err
 	})
 	if err != nil {
@@ -299,7 +299,7 @@ func (backend *Backend) Put(
 		tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		var err error
 		serverVersion = backend.serverVersion
-		err = backend.putRecordsLocked(pebbleReaderWriter(tx), records, storage.GetPutOptions(opts...))
+		err = backend.putRecordsLocked(tx, records, storage.GetPutOptions(opts...))
 		return err
 	})
 	if err != nil {
@@ -322,7 +322,7 @@ func (backend *Backend) Patch(
 		tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		var err error
 		serverVersion = backend.serverVersion
-		patchedRecords, err = backend.patchRecordsLocked(pebbleReaderWriter(tx), records, fields)
+		patchedRecords, err = backend.patchRecordsLocked(tx, records, fields)
 		return err
 	})
 	if err != nil {
@@ -342,7 +342,7 @@ func (backend *Backend) SetCheckpoint(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.setCheckpointLocked(pebbleReaderWriter(tx), serverVersion, recordVersion)
+		return backend.setCheckpointLocked(tx, serverVersion, recordVersion)
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -361,7 +361,7 @@ func (backend *Backend) SetOptions(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.setOptionsLocked(pebbleReaderWriter(tx), recordType, options)
+		return backend.setOptionsLocked(tx, recordType, options)
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -405,7 +405,7 @@ func (backend *Backend) Versions(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		serverVersion, earliestRecordVersion, latestRecordVersion, err = backend.versionsLocked(pebbleReader(tx))
+		serverVersion, earliestRecordVersion, latestRecordVersion, err = backend.versionsLocked(tx)
 		return err
 	})
 	if err != nil {

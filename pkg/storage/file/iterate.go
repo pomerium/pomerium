@@ -58,7 +58,7 @@ func (backend *Backend) iterateChangedRecords(
 			var records []*databrokerpb.Record
 			err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 				var err error
-				records, err = listChangedRecordsAfter(pebbleReader(tx), recordType, afterRecordVersion)
+				records, err = listChangedRecordsAfter(tx, recordType, afterRecordVersion)
 				return err
 			})
 			if err != nil {
@@ -109,7 +109,7 @@ func (backend *Backend) iterateLatestRecords(
 		var records []*databrokerpb.Record
 		err := backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 			var err error
-			records, err = backend.listLatestRecordsLocked(pebbleReader(tx), recordType, filter)
+			records, err = backend.listLatestRecordsLocked(tx, recordType, filter)
 			return err
 		})
 		if err != nil {
