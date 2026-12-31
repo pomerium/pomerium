@@ -281,19 +281,24 @@ func pebbleDeletePrefix(w writer, prefix []byte) error {
 	return w.DeleteRange(lowerBound, upperBound, nil)
 }
 
-func pebbleGet[T any](r reader, key []byte, fn func(value []byte) (T, error)) (T, error) {
-	var value T
-
-	raw, closer, err := r.Get(key)
-	if err != nil {
-		return value, err
-	}
-	value, err = fn(raw)
-	_ = closer.Close()
-
-	return value, err
-}
-
 func pebbleSet(w writer, key, value []byte) error {
 	return w.Set(key, value, nil)
+}
+
+type pebbleImpl struct {
+	r pebble.Reader
+}
+
+func pebbleReader(r pebble.Reader) Reader {
+	return pebbleImpl{r: r}
+}
+
+func (i pebbleImpl) Get(key []byte, fn func(value []byte) error) error {
+	v, c, err := i.r.Get(key)
+	if err != nil {
+		return err
+	}
+	err = fn(v)
+	_ = c.Close()
+	return err
 }

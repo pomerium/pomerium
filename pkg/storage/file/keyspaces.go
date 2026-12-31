@@ -174,7 +174,7 @@ func (ks leaseKeySpaceType) encodeValue(leaseID string, expiresAt time.Time, met
 }
 
 func (ks leaseKeySpaceType) get(r reader, leaseName string) (lease *databrokerpb.Lease, err error) {
-	value, err := pebbleGet(r, ks.encodeKey(leaseName), decodeLeaseValue)
+	value, err := get(pebbleReader(r), ks.encodeKey(leaseName), decodeLeaseValue)
 	if err != nil {
 		return nil, err
 	}
@@ -255,19 +255,19 @@ func (ks metadataKeySpaceType) encodeCheckpointRecordVersionKey() []byte {
 }
 
 func (ks metadataKeySpaceType) getServerVersion(r reader) (uint64, error) {
-	return pebbleGet(r, ks.encodeServerVersionKey(), decodeUint64)
+	return get(pebbleReader(r), ks.encodeServerVersionKey(), decodeUint64)
 }
 
 func (ks metadataKeySpaceType) getMigration(r reader) (uint64, error) {
-	return pebbleGet(r, ks.encodeMigrationKey(), decodeUint64)
+	return get(pebbleReader(r), ks.encodeMigrationKey(), decodeUint64)
 }
 
 func (ks metadataKeySpaceType) getCheckpointServerVersion(r reader) (uint64, error) {
-	return pebbleGet(r, ks.encodeCheckpointServerVersionKey(), decodeUint64)
+	return get(pebbleReader(r), ks.encodeCheckpointServerVersionKey(), decodeUint64)
 }
 
 func (ks metadataKeySpaceType) getCheckpointRecordVersion(r reader) (uint64, error) {
-	return pebbleGet(r, ks.encodeCheckpointRecordVersionKey(), decodeUint64)
+	return get(pebbleReader(r), ks.encodeCheckpointRecordVersionKey(), decodeUint64)
 }
 
 func (ks metadataKeySpaceType) setServerVersion(w writer, serverVersion uint64) error {
@@ -403,7 +403,7 @@ func (ks recordKeySpaceType) encodeValue(record *databrokerpb.Record) []byte {
 }
 
 func (ks recordKeySpaceType) get(r reader, recordType, recordID string) (*databrokerpb.Record, error) {
-	return pebbleGet(r, ks.encodeKey(recordType, recordID), ks.decodeValue)
+	return get(pebbleReader(r), ks.encodeKey(recordType, recordID), ks.decodeValue)
 }
 
 func (ks recordKeySpaceType) iterate(r reader, recordType string) iter.Seq2[*databrokerpb.Record, error] {
@@ -570,7 +570,7 @@ func (ks recordChangeKeySpaceType) encodeValue(record *databrokerpb.Record) []by
 }
 
 func (ks recordChangeKeySpaceType) get(r reader, version uint64) (*databrokerpb.Record, error) {
-	return pebbleGet(r, ks.encodeKey(version), ks.decodeValue)
+	return get(pebbleReader(r), ks.encodeKey(version), ks.decodeValue)
 }
 
 func (ks recordChangeKeySpaceType) getFirstVersion(r reader) (uint64, error) {
