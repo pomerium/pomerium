@@ -1476,13 +1476,18 @@ func (o *Options) GetSigningKey() ([]byte, error) {
 		rawSigningKey = string(bs)
 	}
 
+	return decodeSigningKey(rawSigningKey), nil
+}
+
+// decodeSigningKey returns the PEM of a signing key that may be base64-encoded.
+func decodeSigningKey(rawSigningKey string) []byte {
 	rawSigningKey = strings.TrimSpace(rawSigningKey)
 
 	if bs, err := base64.StdEncoding.DecodeString(rawSigningKey); err == nil {
-		return bs, nil
+		return bs
 	}
 
-	return []byte(rawSigningKey), nil
+	return []byte(rawSigningKey)
 }
 
 func (o *Options) deriveSigningKey() ([]byte, error) {

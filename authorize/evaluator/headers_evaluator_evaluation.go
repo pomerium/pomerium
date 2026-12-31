@@ -646,6 +646,9 @@ func (e *headersEvaluatorEvaluation) getSignedJWT(ctx context.Context) string {
 
 	e.gotSignedJWT = true
 	signingKey := e.evaluator.store.GetSigningKey()
+	if e.request.Policy != nil && len(e.request.Policy.SigningKeys()) > 0 {
+		signingKey = e.request.Policy.SigningKeys()[0]
+	}
 	if signingKey == nil {
 		log.Ctx(ctx).Error().Msg("authorize/header-evaluator: missing signing key")
 		return ""

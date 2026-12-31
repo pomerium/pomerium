@@ -5468,6 +5468,18 @@
               "defaultValue": ""
             },
             {
+              "name": "signing_key",
+              "description": "The private keys used to sign the Pomerium JWT for this route, instead of\nthe global signing_key. The JWKS endpoint on the route's hostname publishes\nthese keys in place of the global ones.",
+              "label": "optional",
+              "type": "string",
+              "longType": "string",
+              "fullType": "string",
+              "ismap": false,
+              "isoneof": true,
+              "oneofdecl": "_signing_key",
+              "defaultValue": ""
+            },
+            {
               "name": "jwt_groups_filter",
               "description": "Allowlist of group names or IDs to include in the Pomerium JWT for\nthis route.",
               "label": "repeated",

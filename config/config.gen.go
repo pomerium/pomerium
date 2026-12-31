@@ -113,6 +113,7 @@ type RouteOptions struct {
 	OidcBridge          Value[OIDCBridge]                   `json:"oidc_bridge,omitzero" mapstructure:"oidc_bridge" yaml:"oidc_bridge,omitempty"`
 	OriginatorID        Value[string]                       `json:"originator_id,omitzero" mapstructure:"originator_id" yaml:"originator_id,omitempty"`
 	SessionRecording    Value[SessionRecording]             `json:"session_recording,omitzero" mapstructure:"session_recording" yaml:"session_recording,omitempty"`
+	SigningKey          Value[string]                       `json:"signing_key,omitzero" mapstructure:"signing_key" yaml:"signing_key,omitempty"`
 }
 
 type RouteDirectResponse struct {
@@ -465,6 +466,7 @@ func setRouteOptionsFromProto(dst *RouteOptions, src *configpb.Route) error {
 		setNullableOIDCBridgeFromProto(&dst.OidcBridge, src.OidcBridge),
 		setNullableStringFromProto(&dst.OriginatorID, src.OriginatorId),
 		setNullableSessionRecordingFromProto(&dst.SessionRecording, src.SessionRecording),
+		setNullableStringFromProto(&dst.SigningKey, src.SigningKey),
 	)
 }
 
@@ -1105,6 +1107,7 @@ func setRouteOptionsToProto(dst **configpb.Route, src *RouteOptions) error {
 		setNullableOIDCBridgeToProto(&obj.OidcBridge, src.OidcBridge),
 		setNullableStringToProto(&obj.OriginatorId, src.OriginatorID),
 		setNullableSessionRecordingToProto(&obj.SessionRecording, src.SessionRecording),
+		setNullableStringToProto(&obj.SigningKey, src.SigningKey),
 	)
 }
 

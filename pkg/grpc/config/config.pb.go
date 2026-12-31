@@ -1819,6 +1819,10 @@ type Route struct {
 	// Controls the format of the iss claim in JWTs passed to upstream
 	// services by this route.
 	JwtIssuerFormat *IssuerFormat `protobuf:"varint,65,opt,name=jwt_issuer_format,json=jwtIssuerFormat,proto3,enum=pomerium.config.IssuerFormat,oneof" json:"jwt_issuer_format,omitempty"`
+	// The private keys used to sign the Pomerium JWT for this route, instead of
+	// the global signing_key. The JWKS endpoint on the route's hostname publishes
+	// these keys in place of the global ones.
+	SigningKey *string `protobuf:"bytes,98,opt,name=signing_key,json=signingKey,proto3,oneof" json:"signing_key,omitempty"`
 	// Allowlist of group names or IDs to include in the Pomerium JWT for
 	// this route.
 	JwtGroupsFilter []string `protobuf:"bytes,66,rep,name=jwt_groups_filter,json=jwtGroupsFilter,proto3" json:"jwt_groups_filter,omitempty"`
@@ -2333,6 +2337,13 @@ func (x *Route) GetJwtIssuerFormat() IssuerFormat {
 		return *x.JwtIssuerFormat
 	}
 	return IssuerFormat_IssuerHostOnly
+}
+
+func (x *Route) GetSigningKey() string {
+	if x != nil && x.SigningKey != nil {
+		return *x.SigningKey
+	}
+	return ""
 }
 
 func (x *Route) GetJwtGroupsFilter() []string {
@@ -10603,7 +10614,7 @@ const file_config_proto_rawDesc = "" +
 	"\x0esupported_algs\x18\x03 \x03(\tR\rsupportedAlgs\x12\x1c\n" +
 	"\taudiences\x18\x04 \x03(\tR\taudiences\",\n" +
 	"\x10SessionRecording\x12\x18\n" +
-	"\aenabled\x18\x01 \x01(\bR\aenabled\"\x881\n" +
+	"\aenabled\x18\x01 \x01(\bR\aenabled\"\xc41\n" +
 	"\x05Route\x12\x13\n" +
 	"\x02id\x18\x1c \x01(\tH\x00R\x02id\x88\x01\x01\x12&\n" +
 	"\fnamespace_id\x18P \x01(\tH\x01R\vnamespaceId\x88\x01\x01\x12(\n" +
@@ -10664,43 +10675,45 @@ const file_config_proto_rawDesc = "" +
 	",kubernetes_service_account_token_key_pair_id\x18U \x01(\tH\fR&kubernetesServiceAccountTokenKeyPairId\x88\x01\x01\x12`\n" +
 	"-enable_google_cloud_serverless_authentication\x18* \x01(\bR)enableGoogleCloudServerlessAuthentication\x12N\n" +
 	"\x11jwt_issuer_format\x18A \x01(\x0e2\x1d.pomerium.config.IssuerFormatH\rR\x0fjwtIssuerFormat\x88\x01\x01\x12*\n" +
+	"\vsigning_key\x18b \x01(\tB\x04\xe8\xd6,\x01H\x0eR\n" +
+	"signingKey\x88\x01\x01\x12*\n" +
 	"\x11jwt_groups_filter\x18B \x03(\tR\x0fjwtGroupsFilter\x12J\n" +
-	" jwt_groups_filter_infer_from_ppl\x18Y \x01(\bH\x0eR\x1bjwtGroupsFilterInferFromPpl\x88\x01\x01\x12W\n" +
-	"\x13bearer_token_format\x18F \x01(\x0e2\".pomerium.config.BearerTokenFormatH\x0fR\x11bearerTokenFormat\x88\x01\x01\x12\x1d\n" +
+	" jwt_groups_filter_infer_from_ppl\x18Y \x01(\bH\x0fR\x1bjwtGroupsFilterInferFromPpl\x88\x01\x01\x12W\n" +
+	"\x13bearer_token_format\x18F \x01(\x0e2\".pomerium.config.BearerTokenFormatH\x10R\x11bearerTokenFormat\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"depends_on\x18G \x03(\tR\tdependsOn\x123\n" +
 	"\bpolicies\x18\x1b \x03(\v2\x17.pomerium.config.PolicyR\bpolicies\x12=\n" +
 	"\fppl_policies\x18? \x03(\v2\x1a.pomerium.config.PPLPolicyR\vpplPolicies\x12\x1d\n" +
 	"\n" +
 	"policy_ids\x18V \x03(\tR\tpolicyIds\x12&\n" +
-	"\fhost_rewrite\x182 \x01(\tH\x10R\vhostRewrite\x88\x01\x01\x123\n" +
-	"\x13host_rewrite_header\x183 \x01(\tH\x11R\x11hostRewriteHeader\x88\x01\x01\x12I\n" +
-	"\x1fhost_path_regex_rewrite_pattern\x184 \x01(\tH\x12R\x1bhostPathRegexRewritePattern\x88\x01\x01\x12S\n" +
-	"$host_path_regex_rewrite_substitution\x185 \x01(\tH\x13R hostPathRegexRewriteSubstitution\x88\x01\x01\x12'\n" +
-	"\ridp_client_id\x187 \x01(\tH\x14R\vidpClientId\x88\x01\x01\x125\n" +
-	"\x11idp_client_secret\x188 \x01(\tB\x04\xe8\xd6,\x01H\x15R\x0fidpClientSecret\x88\x01\x01\x12r\n" +
-	"\"idp_access_token_allowed_audiences\x18E \x01(\v2!.pomerium.config.Route.StringListH\x16R\x1eidpAccessTokenAllowedAudiences\x88\x01\x01\x12-\n" +
+	"\fhost_rewrite\x182 \x01(\tH\x11R\vhostRewrite\x88\x01\x01\x123\n" +
+	"\x13host_rewrite_header\x183 \x01(\tH\x12R\x11hostRewriteHeader\x88\x01\x01\x12I\n" +
+	"\x1fhost_path_regex_rewrite_pattern\x184 \x01(\tH\x13R\x1bhostPathRegexRewritePattern\x88\x01\x01\x12S\n" +
+	"$host_path_regex_rewrite_substitution\x185 \x01(\tH\x14R hostPathRegexRewriteSubstitution\x88\x01\x01\x12'\n" +
+	"\ridp_client_id\x187 \x01(\tH\x15R\vidpClientId\x88\x01\x01\x125\n" +
+	"\x11idp_client_secret\x188 \x01(\tB\x04\xe8\xd6,\x01H\x16R\x0fidpClientSecret\x88\x01\x01\x12r\n" +
+	"\"idp_access_token_allowed_audiences\x18E \x01(\v2!.pomerium.config.Route.StringListH\x17R\x1eidpAccessTokenAllowedAudiences\x88\x01\x01\x12-\n" +
 	"\x12identity_providers\x18_ \x03(\tR\x11identityProviders\x12,\n" +
 	"\x12show_error_details\x18; \x01(\bR\x10showErrorDetails\x12+\n" +
-	"\x03mcp\x18H \x01(\v2\x14.pomerium.config.MCPH\x17R\x03mcp\x88\x01\x01\x12l\n" +
-	"\x1acircuit_breaker_thresholds\x18I \x01(\v2).pomerium.config.CircuitBreakerThresholdsH\x18R\x18circuitBreakerThresholds\x88\x01\x01\x12M\n" +
-	"\x0fupstream_tunnel\x18J \x01(\v2\x1f.pomerium.config.UpstreamTunnelH\x19R\x0eupstreamTunnel\x88\x01\x01\x12S\n" +
-	"\x11outlier_detection\x18L \x01(\v2!.pomerium.config.OutlierDetectionH\x1aR\x10outlierDetection\x88\x01\x01\x12A\n" +
+	"\x03mcp\x18H \x01(\v2\x14.pomerium.config.MCPH\x18R\x03mcp\x88\x01\x01\x12l\n" +
+	"\x1acircuit_breaker_thresholds\x18I \x01(\v2).pomerium.config.CircuitBreakerThresholdsH\x19R\x18circuitBreakerThresholds\x88\x01\x01\x12M\n" +
+	"\x0fupstream_tunnel\x18J \x01(\v2\x1f.pomerium.config.UpstreamTunnelH\x1aR\x0eupstreamTunnel\x88\x01\x01\x12S\n" +
+	"\x11outlier_detection\x18L \x01(\v2!.pomerium.config.OutlierDetectionH\x1bR\x10outlierDetection\x88\x01\x01\x12A\n" +
 	"\rhealth_checks\x18M \x03(\v2\x1c.pomerium.config.HealthCheckR\fhealthChecks\x12]\n" +
-	"\x15load_balancing_policy\x18N \x01(\x0e2$.pomerium.config.LoadBalancingPolicyH\x1bR\x13loadBalancingPolicy\x88\x01\x01\x12;\n" +
-	"\x17healthy_panic_threshold\x18O \x01(\x05H\x1cR\x15healthyPanicThreshold\x88\x01\x01\x12M\n" +
-	"\x0eallow_upgrades\x18] \x01(\v2!.pomerium.config.Route.StringListH\x1dR\rallowUpgrades\x88\x01\x01\x12S\n" +
-	"\x11session_recording\x18^ \x01(\v2!.pomerium.config.SessionRecordingH\x1eR\x10sessionRecording\x88\x01\x01\x12A\n" +
-	"\voidc_bridge\x18` \x01(\v2\x1b.pomerium.config.OIDCBridgeH\x1fR\n" +
+	"\x15load_balancing_policy\x18N \x01(\x0e2$.pomerium.config.LoadBalancingPolicyH\x1cR\x13loadBalancingPolicy\x88\x01\x01\x12;\n" +
+	"\x17healthy_panic_threshold\x18O \x01(\x05H\x1dR\x15healthyPanicThreshold\x88\x01\x01\x12M\n" +
+	"\x0eallow_upgrades\x18] \x01(\v2!.pomerium.config.Route.StringListH\x1eR\rallowUpgrades\x88\x01\x01\x12S\n" +
+	"\x11session_recording\x18^ \x01(\v2!.pomerium.config.SessionRecordingH\x1fR\x10sessionRecording\x88\x01\x01\x12A\n" +
+	"\voidc_bridge\x18` \x01(\v2\x1b.pomerium.config.OIDCBridgeH R\n" +
 	"oidcBridge\x88\x01\x01\x127\n" +
-	"\x15allow_service_workers\x18a \x01(\bH R\x13allowServiceWorkers\x88\x01\x01\x12@\n" +
+	"\x15allow_service_workers\x18a \x01(\bH!R\x13allowServiceWorkers\x88\x01\x01\x12@\n" +
 	"\n" +
 	"created_at\x18W \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\tcreatedAt\x12B\n" +
 	"\vmodified_at\x18X \x01(\v2\x1a.google.protobuf.TimestampB\x05\xbaG\x02\x18\x01R\n" +
 	"modifiedAt\x12O\n" +
 	"\x11enforced_policies\x18Z \x03(\v2\x1b.pomerium.config.EntityInfoB\x05\xbaG\x02\x18\x01R\x10enforcedPolicies\x12O\n" +
 	"\x11assigned_policies\x18[ \x03(\v2\x1b.pomerium.config.EntityInfoB\x05\xbaG\x02\x18\x01R\x10assignedPolicies\x121\n" +
-	"\x0enamespace_name\x18\\ \x01(\tB\x05\xbaG\x02\x18\x01H!R\rnamespaceName\x88\x01\x01\x1a$\n" +
+	"\x0enamespace_name\x18\\ \x01(\tB\x05\xbaG\x02\x18\x01H\"R\rnamespaceName\x88\x01\x01\x1a$\n" +
 	"\n" +
 	"StringList\x12\x16\n" +
 	"\x06values\x18\x01 \x03(\tR\x06values\x1a_\n" +
@@ -10727,7 +10740,8 @@ const file_config_proto_rawDesc = "" +
 	"%_tls_downstream_client_ca_key_pair_idB\x18\n" +
 	"\x16_pass_identity_headersB/\n" +
 	"-_kubernetes_service_account_token_key_pair_idB\x14\n" +
-	"\x12_jwt_issuer_formatB#\n" +
+	"\x12_jwt_issuer_formatB\x0e\n" +
+	"\f_signing_keyB#\n" +
 	"!_jwt_groups_filter_infer_from_pplB\x16\n" +
 	"\x14_bearer_token_formatB\x0f\n" +
 	"\r_host_rewriteB\x16\n" +

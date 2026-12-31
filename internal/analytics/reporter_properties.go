@@ -482,7 +482,7 @@ var changedRouteSettingsRules = []fieldNameRule{
 	{`^(timeout|idle_timeout)$`, "timeouts"},
 	{`^tls_`, "tls"},
 	{`^(set_request_headers|remove_request_headers|set_response_headers|rewrite_response_headers)$`, "headers"},
-	{`^(pass_identity_headers|jwt_issuer_format|jwt_groups_filter|jwt_groups_filter_infer_from_ppl|bearer_token_format)$`, "identity_headers"},
+	{`^(pass_identity_headers|jwt_issuer_format|jwt_groups_filter|jwt_groups_filter_infer_from_ppl|bearer_token_format|signing_key)$`, "identity_headers"},
 	{`^(idp_client_id|idp_client_secret|idp_access_token_allowed_audiences|identity_providers)$`, "idp"},
 	{`^(allow_websockets|allow_spdy|allow_upgrades)$`, "protocols"},
 	{`^(load_balancing_policy|load_balancing_weights|healthy_panic_threshold)$`, "load_balancing"},

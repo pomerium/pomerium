@@ -400,14 +400,14 @@ func Test_buildPolicyRoutes(t *testing.T) {
 		8: "301084c3bd94c1ed",
 	}
 	routeChecksums := []string{
-		1: "8171941706053212057",
-		2: "5937899659371981264",
-		3: "2475237139080264094",
-		4: "18187851565542903028",
-		5: "16351229157910297025",
-		6: "4439559248793575227",
-		7: "4771878462961139704",
-		8: "216896732561207116",
+		1: "795525090739418924",
+		2: "291363149056164983",
+		3: "6977553203639372164",
+		4: "4778766810321083370",
+		5: "1614725418686632052",
+		6: "6690607209101845244",
+		7: "4408920719528375450",
+		8: "1542213888473867215",
 	}
 
 	b := &Builder{filemgr: filemgr.NewManager()}
@@ -1211,7 +1211,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "17672377081864900049",
+								"route_checksum": "6835604996690052589",
 								"route_id": "98f90d58022ca963"
 							}
 						}
@@ -1288,7 +1288,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "13613592634842960788",
+								"route_checksum": "2471072335178420834",
 								"route_id": "81175a3a9df11dd8"
 							}
 						}
@@ -1386,7 +1386,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "14819203243028072140",
+								"route_checksum": "6322437591432742039",
 								"route_id": "ad0a23467bbdb773"
 							}
 						}
@@ -1491,7 +1491,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"checkSettings": {
 								"contextExtensions": {
 									"internal": "false",
-									"route_checksum": "1042924370039073091",
+									"route_checksum": "11723739417508957025",
 									"route_id": "1013c6be524d7fbd"
 								}
 							}
@@ -1593,7 +1593,7 @@ func Test_buildPolicyRoutes(t *testing.T) {
 							"checkSettings": {
 								"contextExtensions": {
 									"internal": "false",
-									"route_checksum": "5374700225445458162",
+									"route_checksum": "10880596630045141660",
 									"route_id": "a81e6b1e66c1e2cd"
 								}
 							}
@@ -1728,7 +1728,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "11157473789842430141",
+								"route_checksum": "18436578768985249472",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1804,7 +1804,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "5551197056237776967",
+								"route_checksum": "16709828020037515490",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1885,7 +1885,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "5606693413905297853",
+								"route_checksum": "9287357721814515159",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -1961,7 +1961,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "9371133345819973583",
+								"route_checksum": "102641909084183760",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -2037,7 +2037,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "8358000101905203035",
+								"route_checksum": "7827221933918134971",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}
@@ -2118,7 +2118,7 @@ func Test_buildPolicyRoutesRewrite(t *testing.T) {
 						"checkSettings": {
 							"contextExtensions": {
 								"internal": "false",
-								"route_checksum": "9589270916571645695",
+								"route_checksum": "8793571218189669189",
 								"route_id": "4d5ee69fcc359f45"
 							}
 						}

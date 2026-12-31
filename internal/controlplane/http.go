@@ -2,9 +2,13 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/CAFxX/httpcompression"
@@ -18,6 +22,7 @@ import (
 	"github.com/pomerium/pomerium/internal/mcp"
 	"github.com/pomerium/pomerium/internal/middleware"
 	"github.com/pomerium/pomerium/internal/telemetry"
+	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 	hpke_handlers "github.com/pomerium/pomerium/pkg/hpke/handlers"
 	"github.com/pomerium/pomerium/pkg/telemetry/requestid"
@@ -77,7 +82,7 @@ func (srv *Server) mountCommonEndpoints(root *mux.Router, cfg *config.Config) er
 	traceHandler := trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(srv.tracerProvider))
 	root.Handle(endpoints.PathWellKnownPomerium, traceHandler(handlers.WellKnownPomerium(authenticateURL)))
 	root.Handle(endpoints.PathWellKnownPomerium+"/", traceHandler(handlers.WellKnownPomerium(authenticateURL)))
-	root.Path(endpoints.PathJWKS).Methods(http.MethodGet).Handler(traceHandler(handlers.JWKSHandler(signingKey)))
+	root.Path(endpoints.PathJWKS).Methods(http.MethodGet).Handler(traceHandler(jwksHandler(cfg.Options, authenticateURL, signingKey)))
 	root.Path(endpoints.PathHPKEPublicKey).Methods(http.MethodGet).Handler(traceHandler(hpke_handlers.HPKEPublicKeyHandler(hpkePublicKey)))
 	dcrEnabled := cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCPDynamicClientRegistration)
 	if cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagMCP) {
@@ -90,4 +95,50 @@ func (srv *Server) mountCommonEndpoints(root *mux.Router, cfg *config.Config) er
 	}
 
 	return nil
+}
+
+// jwksHandler publishes the keys that sign for the requested hostname. Like
+// Envoy, it prefers an exact hostname over a wildcard.
+func jwksHandler(options *config.Options, authenticateURL *url.URL, globalKey []byte) http.Handler {
+	keys := map[string][]byte{}
+	for p := range options.GetAllPolicies() {
+		u, err := url.Parse(p.From)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+			continue
+		}
+		key := p.GetSigningKey()
+		if len(key) == 0 {
+			key = globalKey
+		}
+		host := strings.ToLower(u.Hostname())
+		if have, ok := keys[host]; !ok {
+			keys[host] = key
+		} else if !bytes.Contains(have, key) {
+			keys[host] = slices.Concat(have, []byte("\n"), key)
+		}
+	}
+
+	globalHandler := handlers.JWKSHandler(globalKey)
+	byHost := map[string]http.Handler{}
+	for host, key := range keys {
+		byHost[host] = globalHandler
+		if !bytes.Equal(key, globalKey) {
+			byHost[host] = handlers.JWKSHandler(key)
+		}
+	}
+	// a route must not change the keys of applications that use this hostname
+	byHost[strings.ToLower(authenticateURL.Hostname())] = globalHandler
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := strings.ToLower(urlutil.StripPort(r.Host))
+		h, ok := byHost[host]
+		for !ok && host != "" {
+			_, host, _ = strings.Cut(host, ".")
+			h, ok = byHost["*."+host]
+		}
+		if !ok {
+			h = globalHandler
+		}
+		h.ServeHTTP(w, r)
+	})
 }

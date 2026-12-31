@@ -16,6 +16,7 @@ import (
 	"time"
 
 	envoy_config_route_v3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
+	"github.com/go-jose/go-jose/v4"
 	"github.com/volatiletech/null/v9"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"gopkg.in/yaml.v3"
@@ -165,6 +166,9 @@ type Policy struct {
 	KubernetesServiceAccountToken string `mapstructure:"kubernetes_service_account_token" yaml:"kubernetes_service_account_token,omitempty"`
 	// KubernetesServiceAccountTokenFile contains the kubernetes token to use for upstream requests.
 	KubernetesServiceAccountTokenFile string `mapstructure:"kubernetes_service_account_token_file" yaml:"kubernetes_service_account_token_file,omitempty"`
+
+	// signingKeys are the keys in SigningKey, parsed by Validate.
+	signingKeys []*jose.JSONWebKey
 
 	// EnableGoogleCloudServerlessAuthentication adds "Authorization: Bearer ID_TOKEN" headers
 	// to upstream requests.
@@ -790,6 +794,13 @@ func (p *Policy) Validate() error {
 		return fmt.Errorf("config: specified both `kubernetes_service_account_token_file` and `kubernetes_service_account_token`")
 	}
 
+	p.signingKeys, err = cryptutil.PrivateJWKsFromBytes(p.GetSigningKey())
+	if err != nil {
+		return fmt.Errorf("config: couldn't decode signing key: %w", err)
+	} else if p.SigningKey.Value != "" && len(p.signingKeys) == 0 {
+		return fmt.Errorf("config: signing key contains no PEM keys")
+	}
+
 	if p.PrefixRewrite != "" && p.RegexRewritePattern != "" {
 		return fmt.Errorf("config: only prefix_rewrite or regex_rewrite_pattern can be specified, but not both")
 	}
@@ -1115,6 +1126,16 @@ func (p *Policy) GetKubernetesServiceAccountToken() (string, error) {
 	}
 
 	return "", nil
+}
+
+// GetSigningKey gets the PEM of the route's own signing key, if it has one.
+func (p *Policy) GetSigningKey() []byte {
+	return decodeSigningKey(p.SigningKey.Value)
+}
+
+// SigningKeys returns the route's own signing keys. The first one signs.
+func (p *Policy) SigningKeys() []*jose.JSONWebKey {
+	return p.signingKeys
 }
 
 // GetPassIdentityHeaders gets the pass identity headers option. If not set in the policy, use the setting from the

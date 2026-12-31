@@ -1755,6 +1755,10 @@ func (m *Route) validate(all bool) error {
 		// no validation rules for JwtIssuerFormat
 	}
 
+	if m.SigningKey != nil {
+		// no validation rules for SigningKey
+	}
+
 	if m.JwtGroupsFilterInferFromPpl != nil {
 		// no validation rules for JwtGroupsFilterInferFromPpl
 	}

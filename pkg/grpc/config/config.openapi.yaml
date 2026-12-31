@@ -4286,6 +4286,15 @@ components:
           description: |-
             Controls the format of the iss claim in JWTs passed to upstream
              services by this route.
+        signingKey:
+          type:
+            - string
+            - "null"
+          title: signing_key
+          description: |-
+            The private keys used to sign the Pomerium JWT for this route, instead of
+             the global signing_key. The JWKS endpoint on the route's hostname publishes
+             these keys in place of the global ones.
         jwtGroupsFilter:
           type: array
           items:

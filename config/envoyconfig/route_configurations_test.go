@@ -110,7 +110,7 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 								"checkSettings": {
 									"contextExtensions": {
 										"internal": "false",
-										"route_checksum": "17845885019759847080",
+										"route_checksum": "2099505262443393557",
 										"route_id": "5fbd81d8f19363f4"
 									}
 								}
@@ -175,7 +175,7 @@ func TestBuilder_buildMainRouteConfiguration(t *testing.T) {
 								"checkSettings": {
 									"contextExtensions": {
 										"internal": "false",
-										"route_checksum": "17845885019759847080",
+										"route_checksum": "2099505262443393557",
 										"route_id": "5fbd81d8f19363f4"
 									}
 								}
