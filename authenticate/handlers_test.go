@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	mstore "github.com/pomerium/pomerium/internal/sessions/mock"
 	"github.com/pomerium/pomerium/internal/urlutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
+	"github.com/pomerium/pomerium/pkg/endpoints"
 	configproto "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -137,6 +139,101 @@ func TestAuthenticate_SignInMethods(t *testing.T) {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/.pomerium/sign_in?user_code=abc", nil))
 		assert.Equal(t, http.StatusFound, rr.Code)
+	})
+}
+
+func TestAuthenticate_CrossOriginProtection(t *testing.T) {
+	t.Parallel()
+
+	auth := testAuthenticate(t)
+	auth.cfg = getAuthenticateConfig(WithGetIdentityProvider(
+		func(_ context.Context, _ oteltrace.TracerProvider, _ *config.Options, _ string) (identity.Authenticator, error) {
+			return identity.MockProvider{}, nil
+		},
+	))
+	auth.state.Load().flow = &stubFlow{verifySignatureErr: errors.New("unsigned")}
+	h := auth.Handler()
+
+	t.Run("cross-origin POST to protected route rejected", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, endpoints.PathPomeriumSignOut, nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.Equal(t, "true", rr.Header().Get(httputil.HeaderPomeriumResponse))
+	})
+
+	t.Run("cross-origin POST via Origin mismatch rejected", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, "https://auth.example.com"+endpoints.PathPomeriumSignOut, nil)
+		req.Header.Set("Origin", "https://evil.example.com")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusBadRequest, rr.Code)
+		assert.Equal(t, "true", rr.Header().Get(httputil.HeaderPomeriumResponse))
+	})
+
+	t.Run("same-origin POST allowed", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, endpoints.PathPomeriumSignOut, nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+	})
+
+	t.Run("safe cross-origin GET allowed", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodGet, endpoints.PathPomeriumSignOut, nil)
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+	})
+
+	t.Run("cross-origin POST to verify-access-token bypassed", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, endpoints.PathPomeriumVerifyAccessToken, strings.NewReader(`{"accessToken":"tok"}`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.JSONEq(t, `{"valid":false}`, rr.Body.String())
+	})
+
+	t.Run("cross-origin POST to verify-identity-token bypassed", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, endpoints.PathPomeriumVerifyIdentityToken, strings.NewReader(`{"identityToken":"tok"}`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusOK, rr.Code)
+		assert.JSONEq(t, `{"valid":false}`, rr.Body.String())
+	})
+
+	t.Run("cross-origin POST to oauth2 callback bypassed", func(t *testing.T) {
+		t.Parallel()
+
+		req := httptest.NewRequest(http.MethodPost, endpoints.PathAuthenticateCallback, strings.NewReader("error=access_denied"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+
+		assert.Equal(t, http.StatusUnauthorized, rr.Code)
 	})
 }
 

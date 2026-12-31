@@ -14,7 +14,6 @@ require (
 	connectrpc.com/grpcreflect v1.3.1
 	connectrpc.com/otelconnect v0.12.0
 	contrib.go.opencensus.io/exporter/prometheus v0.4.2
-	filippo.io/csrf v0.2.1
 	filippo.io/keygen v1.0.0
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.0
 	github.com/Azure/azure-sdk-for-go/sdk/azidentity v1.15.0
