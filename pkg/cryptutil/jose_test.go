@@ -149,6 +149,7 @@ func TestSignatureAlgorithmForKey(t *testing.T) {
 		alg, err = SignatureAlgorithmForKey(key.Public())
 		assert.NoError(t, err)
 		assert.Equal(t, jose.RS256, alg)
+		assert.Contains(t, SigningKeyAlgorithms, alg)
 	})
 	t.Run("mldsa", func(t *testing.T) {
 		for params, want := range map[mldsa.Parameters]jose.SignatureAlgorithm{
