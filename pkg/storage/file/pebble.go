@@ -271,10 +271,6 @@ func isNotFound(err error) bool {
 	return errors.Is(err, pebble.ErrNotFound)
 }
 
-func pebbleSet(w writer, key, value []byte) error {
-	return w.Set(key, value, nil)
-}
-
 type pebbleImpl struct {
 	r pebble.Reader
 	w pebble.Writer
@@ -306,4 +302,8 @@ func (i pebbleImpl) Get(key []byte, fn func(value []byte) error) error {
 	err = fn(v)
 	_ = c.Close()
 	return err
+}
+
+func (i pebbleImpl) Set(key, value []byte) error {
+	return i.w.Set(key, value, nil)
 }

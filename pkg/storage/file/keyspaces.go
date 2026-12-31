@@ -140,7 +140,7 @@ func (ks indexableFieldsKeySpaceType) set(
 	w writer,
 	idx index,
 ) error {
-	return pebbleSet(w, ks.encodeKey(idx), []byte{})
+	return pebbleWriter(w).Set(ks.encodeKey(idx), []byte{})
 }
 
 // lease:
@@ -217,7 +217,7 @@ func (ks leaseKeySpaceType) iterate(r reader) iter.Seq2[*databrokerpb.Lease, err
 }
 
 func (ks leaseKeySpaceType) set(w writer, leaseName, leaseID string, expiresAt time.Time, metadata *structpb.Struct) error {
-	return pebbleSet(w, ks.encodeKey(leaseName), ks.encodeValue(leaseID, expiresAt, metadata))
+	return pebbleWriter(w).Set(ks.encodeKey(leaseName), ks.encodeValue(leaseID, expiresAt, metadata))
 }
 
 // metadata:
@@ -271,19 +271,19 @@ func (ks metadataKeySpaceType) getCheckpointRecordVersion(r reader) (uint64, err
 }
 
 func (ks metadataKeySpaceType) setServerVersion(w writer, serverVersion uint64) error {
-	return pebbleSet(w, ks.encodeServerVersionKey(), encodeUint64(serverVersion))
+	return pebbleWriter(w).Set(ks.encodeServerVersionKey(), encodeUint64(serverVersion))
 }
 
 func (ks metadataKeySpaceType) setMigration(w writer, migration uint64) error {
-	return pebbleSet(w, ks.encodeMigrationKey(), encodeUint64(migration))
+	return pebbleWriter(w).Set(ks.encodeMigrationKey(), encodeUint64(migration))
 }
 
 func (ks metadataKeySpaceType) setCheckpointServerVersion(w writer, checkpointServerVersion uint64) error {
-	return pebbleSet(w, ks.encodeCheckpointServerVersionKey(), encodeUint64(checkpointServerVersion))
+	return pebbleWriter(w).Set(ks.encodeCheckpointServerVersionKey(), encodeUint64(checkpointServerVersion))
 }
 
 func (ks metadataKeySpaceType) setCheckpointRecordVersion(w writer, checkpointRecordVersion uint64) error {
-	return pebbleSet(w, ks.encodeCheckpointRecordVersionKey(), encodeUint64(checkpointRecordVersion))
+	return pebbleWriter(w).Set(ks.encodeCheckpointRecordVersionKey(), encodeUint64(checkpointRecordVersion))
 }
 
 // options:
@@ -352,7 +352,7 @@ func (ks optionsKeySpaceType) iterate(r reader) iter.Seq2[optionsNode, error] {
 }
 
 func (ks optionsKeySpaceType) set(w writer, recordType string, options *databrokerpb.Options) error {
-	return pebbleSet(w, ks.encodeKey(recordType), ks.encodeValue(options))
+	return pebbleWriter(w).Set(ks.encodeKey(recordType), ks.encodeValue(options))
 }
 
 // record:
@@ -482,7 +482,7 @@ func (ks recordKeySpaceType) iterateTypes(r reader) iter.Seq2[string, error] {
 }
 
 func (ks recordKeySpaceType) set(w writer, record *databrokerpb.Record) error {
-	return pebbleSet(w, ks.encodeKey(record.GetType(), record.GetId()), ks.encodeValue(record))
+	return pebbleWriter(w).Set(ks.encodeKey(record.GetType(), record.GetId()), ks.encodeValue(record))
 }
 
 // record-index-by-type-version:
@@ -533,7 +533,7 @@ func (ks recordIndexByTypeVersionKeySpaceType) iterateIDsReversed(r reader, reco
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) set(w writer, recordType, recordID string, version uint64) error {
-	return pebbleSet(w, ks.encodeKey(recordType, version), ks.encodeValue(recordID))
+	return pebbleWriter(w).Set(ks.encodeKey(recordType, version), ks.encodeValue(recordID))
 }
 
 // record-change:
@@ -639,7 +639,7 @@ func (ks recordChangeKeySpaceType) iterate(r reader, afterRecordVersion uint64) 
 }
 
 func (ks recordChangeKeySpaceType) set(w writer, record *databrokerpb.Record) error {
-	return pebbleSet(w, ks.encodeKey(record.GetVersion()), ks.encodeValue(record))
+	return pebbleWriter(w).Set(ks.encodeKey(record.GetVersion()), ks.encodeValue(record))
 }
 
 // record-change-index-by-type:
@@ -712,7 +712,7 @@ func (ks recordChangeIndexByTypeKeySpaceType) iterate(r reader, recordType strin
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) set(w writer, recordType string, version uint64) error {
-	return pebbleSet(w, ks.encodeKey(recordType, version), nil)
+	return pebbleWriter(w).Set(ks.encodeKey(recordType, version), nil)
 }
 
 // registry-service:
@@ -783,5 +783,5 @@ func (ks registryServiceKeySpaceType) iterate(r reader) iter.Seq2[registryServic
 }
 
 func (ks registryServiceKeySpaceType) set(w writer, node registryServiceNode) error {
-	return pebbleSet(w, ks.encodeKey(node.kind, node.endpoint), ks.encodeValue(node.expiresAt))
+	return pebbleWriter(w).Set(ks.encodeKey(node.kind, node.endpoint), ks.encodeValue(node.expiresAt))
 }

@@ -15,6 +15,7 @@ type Reader interface {
 type Writer interface {
 	Delete(key []byte) error
 	DeleteRange(minKeyInclusive, maxKeyExclusive []byte) error
+	Set(key, value []byte) error
 }
 
 func deletePrefix(w Writer, prefix []byte) error {
