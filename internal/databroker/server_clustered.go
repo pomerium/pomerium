@@ -9,7 +9,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/rs/zerolog"
 	"github.com/volatiletech/null/v9"
-	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -46,10 +45,6 @@ type clusteredServer struct {
 	activeWG             sync.WaitGroup
 	activeCtx            context.Context
 	activeCancel         context.CancelCauseFunc
-}
-
-type storageMetricAttributeSetter interface {
-	SetStorageMetricAttributes(attrs ...attribute.KeyValue)
 }
 
 // NewClusteredServer creates a new clustered server. A clustered server is
@@ -578,10 +573,6 @@ func (srv *clusteredServer) updateServerLocked() {
 	ctx, op := srv.telemetry.Start(context.Background(), "UpdateServer")
 	defer op.Complete()
 
-	if setter, ok := srv.local.(storageMetricAttributeSetter); ok {
-		setter.SetStorageMetricAttributes()
-	}
-
 	if srv.currentServer != nil {
 		// cancel and wait for any in-flight operations before stopping the current server
 		srv.activeCancel(errClusteredServerChanged)
@@ -604,10 +595,6 @@ func (srv *clusteredServer) updateServerLocked() {
 		log.Ctx(ctx).Error().Msg("node has no id")
 		srv.currentServer = NewErroringServer(databrokerpb.ErrNoClusterNodeID)
 		return
-	}
-
-	if setter, ok := srv.local.(storageMetricAttributeSetter); ok {
-		setter.SetStorageMetricAttributes(attribute.String("node-id", nodeID.String))
 	}
 
 	ctx = log.Ctx(ctx).With().Str("cluster-node-id", nodeID.String).Logger().WithContext(ctx)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/gaissmai/bart"
 	"github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog"
-	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -50,7 +48,6 @@ type Backend struct {
 	recordCIDRIndex       *recordCIDRIndex
 	registryServiceIndex  *registryServiceIndex
 	metricRegistration    metric.Registration
-	metricAttributes      []attribute.KeyValue
 
 	initOnce sync.Once
 	initErr  error
@@ -61,19 +58,8 @@ type Backend struct {
 	close     context.CancelFunc
 }
 
-// Option configures the backend instance.
-type Option func(*Backend)
-
-// WithMetricAttributes configures attributes to attach to emitted metrics.
-func WithMetricAttributes(attrs ...attribute.KeyValue) Option {
-	attrsClone := slices.Clone(attrs)
-	return func(b *Backend) {
-		b.metricAttributes = slices.Clone(attrsClone)
-	}
-}
-
 // New creates a new Backend.
-func New(telemetryProvider telemetry.Provider, dsn string, opts ...Option) *Backend {
+func New(telemetryProvider telemetry.Provider, dsn string) *Backend {
 	backend := &Backend{
 		telemetry:        *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "storage.pebble"),
 		dsn:              dsn,
@@ -82,17 +68,7 @@ func New(telemetryProvider telemetry.Provider, dsn string, opts ...Option) *Back
 		iteratorCanceler: contextutil.NewCanceler(),
 	}
 	backend.closeCtx, backend.close = context.WithCancel(context.Background())
-	for _, opt := range opts {
-		opt(backend)
-	}
 	return backend
-}
-
-// SetMetricAttributes updates the attributes attached to emitted metrics.
-func (backend *Backend) SetMetricAttributes(attrs ...attribute.KeyValue) {
-	backend.mu.Lock()
-	backend.metricAttributes = slices.Clone(attrs)
-	backend.mu.Unlock()
 }
 
 // Close closes the backend.
@@ -101,9 +77,6 @@ func (backend *Backend) Close() error {
 	if err != nil {
 		return fmt.Errorf("pebble: error initializing: %w", err)
 	}
-
-	backend.mu.Lock()
-	defer backend.mu.Unlock()
 
 	backend.closeOnce.Do(func() {
 		backend.close()
@@ -114,6 +87,9 @@ func (backend *Backend) Close() error {
 				backend.closeErr = errors.Join(backend.closeErr, fmt.Errorf("pebble: error unregistering: %w", err))
 			}
 		}
+
+		backend.mu.Lock()
+		defer backend.mu.Unlock()
 
 		err := backend.db.Close()
 		if err != nil {
