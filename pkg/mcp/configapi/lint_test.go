@@ -117,6 +117,7 @@ var expectedSensitiveFields = map[string]struct{}{
 	"pomerium.config.OIDCBridge.client_secret":                      {},
 	"pomerium.config.Route.idp_client_secret":                       {},
 	"pomerium.config.Route.kubernetes_service_account_token":        {},
+	"pomerium.config.Route.signing_key":                             {},
 	"pomerium.config.Route.tls_client_key":                          {},
 	"pomerium.config.Settings.autocert_eab_key_id":                  {},
 	"pomerium.config.Settings.autocert_eab_mac_key":                 {},
