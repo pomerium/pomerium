@@ -151,7 +151,7 @@ func (backend *Backend) iterateRecordsForIDLocked(
 	if recordType != "" {
 		return func(yield func(*databrokerpb.Record, error) bool) {
 			record, err := recordKeySpace.get(r, recordType, recordID)
-			if isNotFound(err) {
+			if errors.Is(err, ErrNotFound) {
 				return
 			}
 			yield(record, err)
@@ -182,7 +182,7 @@ func (backend *Backend) iterateRecordsForIndexLocked(
 			nodes := backend.recordCIDRIndex.lookupPrefix(recordType, prefix)
 			for _, node := range nodes {
 				record, err := recordKeySpace.get(r, node.recordType, node.recordID)
-				if isNotFound(err) {
+				if errors.Is(err, ErrNotFound) {
 					continue
 				}
 				if !yield(record, err) {
@@ -195,7 +195,7 @@ func (backend *Backend) iterateRecordsForIndexLocked(
 			nodes := backend.recordCIDRIndex.lookupAddr(recordType, addr)
 			for _, node := range nodes {
 				record, err := recordKeySpace.get(r, node.recordType, node.recordID)
-				if isNotFound(err) {
+				if errors.Is(err, ErrNotFound) {
 					continue
 				}
 				if !yield(record, err) {

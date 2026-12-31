@@ -267,10 +267,6 @@ func listChangedRecordsAfter(
 	return records, nil
 }
 
-func isNotFound(err error) bool {
-	return errors.Is(err, pebble.ErrNotFound)
-}
-
 type pebbleImpl struct {
 	r pebble.Reader
 	w pebble.Writer

@@ -2,6 +2,7 @@ package file
 
 import (
 	"context"
+	"errors"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
@@ -182,7 +183,7 @@ func (backend *Backend) registerMetrics() (metric.Registration, error) {
 		if err != nil {
 			serverVersion = 0
 			recordVersion = 0
-			if !isNotFound(err) {
+			if !errors.Is(err, ErrNotFound) {
 				log.Ctx(ctx).Err(err).Msg("error getting checkpoint")
 			}
 		}

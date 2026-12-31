@@ -511,7 +511,7 @@ func (backend *Backend) deleteRecordLocked(
 	recordType, recordID string,
 ) error {
 	record, err := recordKeySpace.get(rw, recordType, recordID)
-	if isNotFound(err) {
+	if errors.Is(err, ErrNotFound) {
 		// doesn't exist, so ignore
 		return nil
 	} else if err != nil {
@@ -615,7 +615,7 @@ func (backend *Backend) getRecordLocked(
 	recordType, recordID string,
 ) (*databrokerpb.Record, error) {
 	record, err := recordKeySpace.get(r, recordType, recordID)
-	if isNotFound(err) {
+	if errors.Is(err, ErrNotFound) {
 		err = storage.ErrNotFound
 	} else if err != nil {
 		err = fmt.Errorf("pebble: error getting record: %w", err)
@@ -634,7 +634,7 @@ func (backend *Backend) leaseLocked(
 ) (bool, error) {
 	// get the current lease
 	currentLease, err := leaseKeySpace.get(rw, leaseName)
-	if isNotFound(err) {
+	if errors.Is(err, ErrNotFound) {
 		// lease doesn't exist yet, so acquire the lease
 	} else if err != nil {
 		return false, fmt.Errorf("pebble: error getting lease: %w", err)
@@ -715,7 +715,7 @@ func (backend *Backend) patchRecordsLocked(
 		recordTypes.Insert(record.GetType())
 		record = proto.CloneOf(record)
 		err = backend.patchRecordLocked(rw, record, fields)
-		if isNotFound(err) {
+		if errors.Is(err, ErrNotFound) {
 			continue
 		} else if err != nil {
 			return nil, fmt.Errorf("pebble: error patching record (type=%s id=%s): %w",
@@ -786,7 +786,7 @@ func (backend *Backend) checkRecordVersionsLocked(
 	for _, record := range records {
 		var current uint64
 		existing, err := recordKeySpace.get(rw, record.GetType(), record.GetId())
-		if isNotFound(err) {
+		if errors.Is(err, ErrNotFound) {
 			current = 0
 		} else if err != nil {
 			return fmt.Errorf("pebble: error getting existing record: %w", err)
@@ -922,7 +922,7 @@ func (backend *Backend) updateRecordLocked(
 	}
 
 	existing, err := recordKeySpace.get(rw, record.GetType(), record.GetId())
-	if isNotFound(err) {
+	if errors.Is(err, ErrNotFound) {
 		// nothing to do
 	} else if err != nil {
 		return fmt.Errorf("pebble: error getting existing record: %w", err)
