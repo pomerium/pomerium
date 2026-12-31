@@ -4,10 +4,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"testing"
 
@@ -121,14 +124,21 @@ func TestPublicJWKFromBytes(t *testing.T) {
 
 func TestSignatureAlgorithmForKey(t *testing.T) {
 	t.Run("ecdsa", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		require.NoError(t, err)
-		alg, err := SignatureAlgorithmForKey(key)
-		assert.NoError(t, err)
-		assert.Equal(t, jose.ES256, alg)
-		alg, err = SignatureAlgorithmForKey(key.Public())
-		assert.NoError(t, err)
-		assert.Equal(t, jose.ES256, alg)
+		for curve, want := range map[elliptic.Curve]jose.SignatureAlgorithm{
+			elliptic.P256(): jose.ES256,
+			elliptic.P384(): jose.ES384,
+			elliptic.P521(): jose.ES512,
+		} {
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
+			require.NoError(t, err)
+			alg, err := SignatureAlgorithmForKey(key)
+			assert.NoError(t, err)
+			assert.Equal(t, want, alg)
+			alg, err = SignatureAlgorithmForKey(key.Public())
+			assert.NoError(t, err)
+			assert.Equal(t, want, alg)
+			assert.Contains(t, SigningKeyAlgorithms, want)
+		}
 	})
 	t.Run("rsa", func(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -139,6 +149,31 @@ func TestSignatureAlgorithmForKey(t *testing.T) {
 		alg, err = SignatureAlgorithmForKey(key.Public())
 		assert.NoError(t, err)
 		assert.Equal(t, jose.RS256, alg)
+		assert.Contains(t, SigningKeyAlgorithms, alg)
+	})
+	t.Run("mldsa", func(t *testing.T) {
+		for params, want := range map[mldsa.Parameters]jose.SignatureAlgorithm{
+			mldsa.MLDSA44(): jose.MLDSA44,
+			mldsa.MLDSA65(): jose.MLDSA65,
+			mldsa.MLDSA87(): jose.MLDSA87,
+		} {
+			key, err := mldsa.GenerateKey(params)
+			require.NoError(t, err)
+			der, err := x509.MarshalPKCS8PrivateKey(key)
+			require.NoError(t, err)
+			data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+			priv, err := PrivateJWKFromBytes(data)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), priv.Algorithm)
+
+			pub, err := PublicJWKFromBytes(data)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), pub.Algorithm)
+			assert.Equal(t, priv.KeyID, pub.KeyID)
+			assert.True(t, pub.IsPublic())
+			assert.Contains(t, SigningKeyAlgorithms, want)
+		}
 	})
 	t.Run("ed25519", func(t *testing.T) {
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)

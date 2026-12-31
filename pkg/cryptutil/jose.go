@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/hex"
@@ -20,7 +21,11 @@ import (
 var SigningKeyAlgorithms = []jose.SignatureAlgorithm{
 	jose.ES256,
 	jose.ES384,
+	jose.ES512,
 	jose.RS256,
+	jose.MLDSA44,
+	jose.MLDSA65,
+	jose.MLDSA87,
 }
 
 // IDTokenAlgorithms are the algorithms identity provider ID tokens may be
@@ -135,14 +140,11 @@ func loadPublicKey(b []byte) (any, error) {
 	var key any
 
 	if key, err = loadPrivateKey(b); err == nil {
-		switch k := key.(type) {
-		case *rsa.PrivateKey:
-			return k.Public(), nil
-		case *ecdsa.PrivateKey:
-			return k.Public(), nil
-		default:
+		signer, ok := key.(crypto.Signer)
+		if !ok {
 			return nil, fmt.Errorf("private key is unsupported type")
 		}
+		return signer.Public(), nil
 	}
 	wrappedErr = multierror.Append(wrappedErr, err)
 
@@ -168,6 +170,10 @@ func SignatureAlgorithmForKey(key any) (jose.SignatureAlgorithm, error) {
 		return signatureAlgorithmForCurve(key.Curve)
 	case *rsa.PrivateKey, *rsa.PublicKey:
 		return jose.RS256, nil
+	case *mldsa.PrivateKey:
+		return jose.SignatureAlgorithm(key.PublicKey().Parameters().String()), nil
+	case *mldsa.PublicKey:
+		return jose.SignatureAlgorithm(key.Parameters().String()), nil
 	default:
 		return "", fmt.Errorf("crypto: unsupported key type for signing: %T", key)
 	}
@@ -179,6 +185,8 @@ func signatureAlgorithmForCurve(curve elliptic.Curve) (jose.SignatureAlgorithm, 
 		return jose.ES256, nil
 	case elliptic.P384():
 		return jose.ES384, nil
+	case elliptic.P521():
+		return jose.ES512, nil
 	default:
 		return "", fmt.Errorf("crypto: unsupported elliptic curve for signing: %s", curve.Params().Name)
 	}
