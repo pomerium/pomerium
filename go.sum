@@ -963,8 +963,8 @@ github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2 h1:Jamvg5psRI
 github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/pomerium/datasource v0.34.1-0.20261223213526-b198b2d918cc h1:MGvg6zwSl9Bm4VIq2kC3EwVAbKgxYR3Uw2Vdogr/k+k=
 github.com/pomerium/datasource v0.34.1-0.20261223213526-b198b2d918cc/go.mod h1:DiVDqe1lMXC1LjtACXh3IKizR7qtLbnR2SuiOtrT57w=
-github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261208184405-ab2d74eef7b3 h1:psKAqI/HtJc2HlIzznkIvJhlcOZabS33SUnqQZbl9eo=
-github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261208184405-ab2d74eef7b3/go.mod h1:7XX22CuI+iU8rSlMPBHwmbWrz9yvQPEhuOIJSwdKXRE=
+github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261231203503-3ef985584ea2 h1:lyF2u5Bl4Z0MW0U5ERoKSh5CuzVsPxNLnZgTilCLdEA=
+github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261231203503-3ef985584ea2/go.mod h1:7XX22CuI+iU8rSlMPBHwmbWrz9yvQPEhuOIJSwdKXRE=
 github.com/pomerium/protoutil v0.0.0-20261218032356-06a6a8900b91 h1:cubpWrenySVK3ADlK6i3BJn/akb0jNXxd3rcvlMXWz0=
 github.com/pomerium/protoutil v0.0.0-20261218032356-06a6a8900b91/go.mod h1:ejpGKGPFXSjcOanMIbZKx0+59dHehwSWgb+RLMQGkPw=
 github.com/pomerium/webauthn v0.0.0-20261217232949-1922d3ff74b6 h1:0FhQyYiktRbLDomVe0Y5SpAMoTEG3AMYt5jcN1mTtRM=
