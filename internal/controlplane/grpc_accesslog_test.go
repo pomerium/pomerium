@@ -2,17 +2,21 @@ package controlplane
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_data_accesslog_v3 "github.com/envoyproxy/go-control-plane/envoy/data/accesslog/v3"
+	envoy_service_accesslog_v3 "github.com/envoyproxy/go-control-plane/envoy/service/accesslog/v3"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
+	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/pkg/logfields"
 )
 
@@ -82,4 +86,59 @@ func Test_populateLogEvent(t *testing.T) {
 			assert.Equal(t, tc.expect, strings.TrimSpace(buf.String()))
 		})
 	}
+}
+
+type fakeAccessLogStream struct {
+	envoy_service_accesslog_v3.AccessLogService_StreamAccessLogsServer
+	ctx  context.Context
+	msgs []*envoy_service_accesslog_v3.StreamAccessLogsMessage
+}
+
+func (s *fakeAccessLogStream) Context() context.Context { return s.ctx }
+
+func (s *fakeAccessLogStream) Recv() (*envoy_service_accesslog_v3.StreamAccessLogsMessage, error) {
+	if len(s.msgs) == 0 {
+		return nil, io.EOF
+	}
+	msg := s.msgs[0]
+	s.msgs = s.msgs[1:]
+	return msg, nil
+}
+
+func TestStreamAccessLogsDispatchesOnPayload(t *testing.T) {
+	t.Parallel()
+
+	var buf bytes.Buffer
+	srv := &Server{}
+	srv.currentConfig.Store(&config.Config{Options: config.NewDefaultOptions()})
+	stream := &fakeAccessLogStream{
+		ctx: zerolog.New(&buf).WithContext(t.Context()),
+		msgs: []*envoy_service_accesslog_v3.StreamAccessLogsMessage{
+			{
+				LogEntries: &envoy_service_accesslog_v3.StreamAccessLogsMessage_TcpLogs{
+					TcpLogs: &envoy_service_accesslog_v3.StreamAccessLogsMessage_TCPAccessLogEntries{
+						LogEntry: []*envoy_data_accesslog_v3.TCPAccessLogEntry{{
+							CommonProperties: &envoy_data_accesslog_v3.AccessLogCommon{
+								DownstreamTransportFailureReason: "TLS_error",
+							},
+						}},
+					},
+				},
+			},
+			{
+				Identifier: &envoy_service_accesslog_v3.StreamAccessLogsMessage_Identifier{LogName: "ingress-http-listener"},
+				LogEntries: &envoy_service_accesslog_v3.StreamAccessLogsMessage_HttpLogs{
+					HttpLogs: &envoy_service_accesslog_v3.StreamAccessLogsMessage_HTTPAccessLogEntries{
+						LogEntry: []*envoy_data_accesslog_v3.HTTPAccessLogEntry{{}},
+					},
+				},
+			},
+			{},
+		},
+	}
+
+	assert.ErrorIs(t, srv.StreamAccessLogs(stream), io.EOF)
+	out := buf.String()
+	assert.Contains(t, out, `"message":"listener connection failure"`)
+	assert.Contains(t, out, `"message":"http-request"`)
 }
