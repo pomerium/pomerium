@@ -78,7 +78,7 @@ func (ks indexableFieldsKeySpaceType) delete(
 	w writer,
 	idx index,
 ) error {
-	return pebbleDelete(w, ks.encodeKey(idx))
+	return pebbleWriter(w).Delete(ks.encodeKey(idx))
 }
 
 func (ks indexableFieldsKeySpaceType) deleteAll(w writer) error {
@@ -313,7 +313,7 @@ func (ks optionsKeySpaceType) decodeValue(data []byte) (*databrokerpb.Options, e
 }
 
 func (ks optionsKeySpaceType) delete(w writer, recordType string) error {
-	return pebbleDelete(w, ks.encodeKey(recordType))
+	return pebbleWriter(w).Delete(ks.encodeKey(recordType))
 }
 
 func (optionsKeySpaceType) deleteAll(w writer) error {
@@ -387,7 +387,7 @@ func (ks recordKeySpaceType) decodeValue(data []byte) (*databrokerpb.Record, err
 }
 
 func (ks recordKeySpaceType) delete(w writer, recordType, recordID string) error {
-	return pebbleDelete(w, ks.encodeKey(recordType, recordID))
+	return pebbleWriter(w).Delete(ks.encodeKey(recordType, recordID))
 }
 
 func (recordKeySpaceType) deleteAll(w writer) error {
@@ -513,7 +513,7 @@ func (ks recordIndexByTypeVersionKeySpaceType) encodeValue(recordID string) []by
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) delete(w writer, recordType string, version uint64) error {
-	return pebbleDelete(w, ks.encodeKey(recordType, version))
+	return pebbleWriter(w).Delete(ks.encodeKey(recordType, version))
 }
 
 func (recordIndexByTypeVersionKeySpaceType) deleteAll(w writer) error {
@@ -554,7 +554,7 @@ func (ks recordChangeKeySpaceType) decodeValue(data []byte) (*databrokerpb.Recor
 }
 
 func (ks recordChangeKeySpaceType) delete(w writer, version uint64) error {
-	return pebbleDelete(w, ks.encodeKey(version))
+	return pebbleWriter(w).Delete(ks.encodeKey(version))
 }
 
 func (recordChangeKeySpaceType) deleteAll(w writer) error {
@@ -677,7 +677,7 @@ func (ks recordChangeIndexByTypeKeySpaceType) encodeKey(recordType string, versi
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) delete(w writer, recordType string, version uint64) error {
-	return pebbleDelete(w, ks.encodeKey(recordType, version))
+	return pebbleWriter(w).Delete(ks.encodeKey(recordType, version))
 }
 
 func (recordChangeIndexByTypeKeySpaceType) deleteAll(w writer) error {
@@ -756,7 +756,7 @@ func (ks registryServiceKeySpaceType) encodeValue(expiresAt time.Time) []byte {
 }
 
 func (ks registryServiceKeySpaceType) delete(w writer, kind registrypb.ServiceKind, endpoint string) error {
-	return pebbleDelete(w, ks.encodeKey(kind, endpoint))
+	return pebbleWriter(w).Delete(ks.encodeKey(kind, endpoint))
 }
 
 func (ks registryServiceKeySpaceType) iterate(r reader) iter.Seq2[registryServiceNode, error] {
