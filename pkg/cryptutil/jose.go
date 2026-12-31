@@ -21,6 +21,7 @@ import (
 var SigningKeyAlgorithms = []jose.SignatureAlgorithm{
 	jose.ES256,
 	jose.ES384,
+	jose.ES512,
 	jose.RS256,
 	jose.MLDSA44,
 	jose.MLDSA65,
@@ -184,6 +185,8 @@ func signatureAlgorithmForCurve(curve elliptic.Curve) (jose.SignatureAlgorithm, 
 		return jose.ES256, nil
 	case elliptic.P384():
 		return jose.ES384, nil
+	case elliptic.P521():
+		return jose.ES512, nil
 	default:
 		return "", fmt.Errorf("crypto: unsupported elliptic curve for signing: %s", curve.Params().Name)
 	}

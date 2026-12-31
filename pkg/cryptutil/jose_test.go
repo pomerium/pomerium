@@ -124,14 +124,21 @@ func TestPublicJWKFromBytes(t *testing.T) {
 
 func TestSignatureAlgorithmForKey(t *testing.T) {
 	t.Run("ecdsa", func(t *testing.T) {
-		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-		require.NoError(t, err)
-		alg, err := SignatureAlgorithmForKey(key)
-		assert.NoError(t, err)
-		assert.Equal(t, jose.ES256, alg)
-		alg, err = SignatureAlgorithmForKey(key.Public())
-		assert.NoError(t, err)
-		assert.Equal(t, jose.ES256, alg)
+		for curve, want := range map[elliptic.Curve]jose.SignatureAlgorithm{
+			elliptic.P256(): jose.ES256,
+			elliptic.P384(): jose.ES384,
+			elliptic.P521(): jose.ES512,
+		} {
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
+			require.NoError(t, err)
+			alg, err := SignatureAlgorithmForKey(key)
+			assert.NoError(t, err)
+			assert.Equal(t, want, alg)
+			alg, err = SignatureAlgorithmForKey(key.Public())
+			assert.NoError(t, err)
+			assert.Equal(t, want, alg)
+			assert.Contains(t, SigningKeyAlgorithms, want)
+		}
 	})
 	t.Run("rsa", func(t *testing.T) {
 		key, err := rsa.GenerateKey(rand.Reader, 2048)
