@@ -6,13 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"iter"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -40,7 +38,6 @@ type backendServer struct {
 	registry                registry.Interface
 	storageType             string
 	storageConnectionString string
-	storageMetricAttributes []attribute.KeyValue
 	sharedKey               []byte
 
 	stopWG  sync.WaitGroup
@@ -68,18 +65,6 @@ func NewBackendServer(telemetryProvider telemetry.Provider) Server {
 		srv.periodicallyClean()
 	})
 	return srv
-}
-
-func (srv *backendServer) SetStorageMetricAttributes(attrs ...attribute.KeyValue) {
-	srv.mu.Lock()
-	defer srv.mu.Unlock()
-
-	srv.storageMetricAttributes = slices.Clone(attrs)
-	if backend, ok := srv.backend.(interface {
-		SetMetricAttributes(attrs ...attribute.KeyValue)
-	}); ok {
-		backend.SetMetricAttributes(attrs...)
-	}
 }
 
 // AcquireLease acquires a lease.
@@ -858,7 +843,7 @@ func (srv *backendServer) newBackendLocked(ctx context.Context) (storage.Backend
 	switch srv.storageType {
 	case config.StorageFileName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new file store")
-		return file.New(srv.telemetryProvider, srv.storageConnectionString, file.WithMetricAttributes(srv.storageMetricAttributes...)), nil
+		return file.New(srv.telemetryProvider, srv.storageConnectionString), nil
 	case config.StorageInMemoryName:
 		log.Ctx(ctx).Info().Msg("databroker/backend: initializing new in-memory store")
 		return inmemory.New(srv.telemetryProvider), nil
