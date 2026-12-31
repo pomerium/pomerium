@@ -3,6 +3,7 @@ package envoyconfig
 import (
 	"bytes"
 	"context"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/asn1"
@@ -257,6 +258,10 @@ func validateCertificate(cert *tls.Certificate) error {
 	x509cert, err := x509.ParseCertificate(cert.Certificate[0])
 	if err != nil {
 		return err
+	}
+
+	if _, ok := x509cert.PublicKey.(*mldsa.PublicKey); ok {
+		return fmt.Errorf("ML-DSA TLS certificates are not supported yet, use an ECDSA P-384 or RSA certificate")
 	}
 
 	// check to make sure that if we require an OCSP staple that its available.
