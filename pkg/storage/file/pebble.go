@@ -243,30 +243,6 @@ func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransactio
 	return err
 }
 
-func listChangedRecordsAfter(
-	r reader,
-	recordType string,
-	afterRecordVersion uint64,
-) ([]*databrokerpb.Record, error) {
-	records := make([]*databrokerpb.Record, 0, batchSize)
-	var seq iter.Seq2[*databrokerpb.Record, error]
-	if recordType == "" {
-		seq = recordChangeKeySpace.iterate(r, afterRecordVersion)
-	} else {
-		seq = recordChangeIndexByTypeKeySpace.iterate(r, recordType, afterRecordVersion)
-	}
-	for record, err := range seq {
-		if err != nil {
-			return nil, fmt.Errorf("pebble: error iterating over record changes by type: %w", err)
-		}
-		records = append(records, record)
-		if len(records) > batchSize {
-			break
-		}
-	}
-	return records, nil
-}
-
 type pebbleImpl struct {
 	r pebble.Reader
 	w pebble.Writer
@@ -298,6 +274,24 @@ func (i pebbleImpl) Get(key []byte, fn func(value []byte) error) error {
 	err = fn(v)
 	_ = c.Close()
 	return err
+}
+
+func (i pebbleImpl) Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error] {
+	return pebbleutil.Iterate(i.r, &pebble.IterOptions{
+		LowerBound: minKeyInclusive,
+		UpperBound: maxKeyExclusive,
+	}, func(it *pebble.Iterator) ([2][]byte, error) {
+		return [2][]byte{it.Key(), it.Value()}, nil
+	})
+}
+
+func (i pebbleImpl) IterateReversed(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error] {
+	return pebbleutil.IterateReversed(i.r, &pebble.IterOptions{
+		LowerBound: minKeyInclusive,
+		UpperBound: maxKeyExclusive,
+	}, func(it *pebble.Iterator) ([2][]byte, error) {
+		return [2][]byte{it.Key(), it.Value()}, nil
+	})
 }
 
 func (i pebbleImpl) Set(key, value []byte) error {

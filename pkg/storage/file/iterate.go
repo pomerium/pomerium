@@ -294,3 +294,27 @@ func (backend *Backend) iterateRecordsForFilterLocked(
 		}
 	}
 }
+
+func listChangedRecordsAfter(
+	r reader,
+	recordType string,
+	afterRecordVersion uint64,
+) ([]*databrokerpb.Record, error) {
+	records := make([]*databrokerpb.Record, 0, batchSize)
+	var seq iter.Seq2[*databrokerpb.Record, error]
+	if recordType == "" {
+		seq = recordChangeKeySpace.iterate(r, afterRecordVersion)
+	} else {
+		seq = recordChangeIndexByTypeKeySpace.iterate(r, recordType, afterRecordVersion)
+	}
+	for record, err := range seq {
+		if err != nil {
+			return nil, fmt.Errorf("pebble: error iterating over record changes by type: %w", err)
+		}
+		records = append(records, record)
+		if len(records) > batchSize {
+			break
+		}
+	}
+	return records, nil
+}

@@ -329,26 +329,17 @@ func (ks optionsKeySpaceType) encodeValue(options *databrokerpb.Options) []byte 
 }
 
 func (ks optionsKeySpaceType) iterate(r reader) iter.Seq2[optionsNode, error] {
-	return func(yield func(optionsNode, error) bool) {
-		opts := &pebble.IterOptions{}
-		opts.LowerBound, opts.UpperBound = ks.bounds()
-
-		for node, err := range pebbleutil.Iterate(r, opts, func(it *pebble.Iterator) (node optionsNode, err error) {
-			node.recordType, err = ks.decodeKey(it.Key())
-			if err != nil {
-				return node, err
-			}
-			node.options, err = ks.decodeValue(it.Value())
-			if err != nil {
-				return node, err
-			}
-			return node, nil
-		}) {
-			if !yield(node, err) {
-				return
-			}
+	return convert(pebbleReader(r).Iterate(ks.bounds()), func(kv [2][]byte) (node optionsNode, err error) {
+		node.recordType, err = ks.decodeKey(kv[0])
+		if err != nil {
+			return node, err
 		}
-	}
+		node.options, err = ks.decodeValue(kv[1])
+		if err != nil {
+			return node, err
+		}
+		return node, nil
+	})
 }
 
 func (ks optionsKeySpaceType) set(w writer, recordType string, options *databrokerpb.Options) error {

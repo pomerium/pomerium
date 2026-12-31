@@ -2,6 +2,7 @@ package file
 
 import (
 	"errors"
+	"iter"
 
 	"github.com/pomerium/pomerium/pkg/pebbleutil"
 )
@@ -10,6 +11,8 @@ var ErrNotFound = errors.New("not found")
 
 type Reader interface {
 	Get(key []byte, fn func(value []byte) error) error
+	Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]
+	IterateReversed(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]
 }
 
 type Writer interface {
@@ -20,6 +23,28 @@ type Writer interface {
 
 func deletePrefix(w Writer, prefix []byte) error {
 	return w.DeleteRange(prefix, pebbleutil.PrefixToUpperBound(prefix))
+}
+
+func convert[From any, To any](seq iter.Seq2[From, error], fn func(From) (To, error)) iter.Seq2[To, error] {
+	return func(yield func(To, error) bool) {
+		for from, err := range seq {
+			var zero To
+			if err != nil {
+				yield(zero, nil)
+				return
+			}
+
+			to, err := fn(from)
+			if err != nil {
+				yield(zero, nil)
+				return
+			}
+
+			if !yield(to, nil) {
+				return
+			}
+		}
+	}
 }
 
 func get[T any](r Reader, key []byte, fn func(value []byte) (T, error)) (T, error) {
