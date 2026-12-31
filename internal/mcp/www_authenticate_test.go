@@ -4,6 +4,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpdiscovery"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestParseWWWAuthenticate(t *testing.T) {
@@ -13,6 +16,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 		name     string
 		input    string
 		expected *WWWAuthenticateParams
+		covers   []spectest.Requirement
 	}{
 		{
 			name:     "empty string returns nil",
@@ -35,6 +39,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 			expected: &WWWAuthenticateParams{
 				ResourceMetadata: "https://upstream/.well-known/oauth-protected-resource",
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:  "all parameters",
@@ -46,6 +51,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 				Error:            "insufficient_scope",
 				ErrorDescription: "Token does not have required scope",
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:  "scope with single value",
@@ -53,6 +59,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 			expected: &WWWAuthenticateParams{
 				Scope: []string{"mcp:admin"},
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:  "insufficient_scope error without scope param",
@@ -60,6 +67,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 			expected: &WWWAuthenticateParams{
 				Error: "insufficient_scope",
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:  "round-trip with SetWWWAuthenticateHeader output",
@@ -67,6 +75,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 			expected: &WWWAuthenticateParams{
 				ResourceMetadata: "https://example.com/.well-known/oauth-protected-resource",
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:  "non-string SFV values are silently skipped",
@@ -74,6 +83,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 			expected: &WWWAuthenticateParams{
 				ResourceMetadata: "https://example.com",
 			},
+			covers: []spectest.Requirement{mcpdiscovery.ClientsAbleParseWWWAuthenticate},
 		},
 		{
 			name:     "malformed SFV returns nil",
@@ -90,6 +100,7 @@ func TestParseWWWAuthenticate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, tc.covers...)
 			result := ParseWWWAuthenticate(tc.input)
 			assert.Equal(t, tc.expected, result)
 		})

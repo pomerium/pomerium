@@ -17,7 +17,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // refreshRoutesTestStorage is an in-memory upstream MCP token store for the
@@ -135,6 +137,7 @@ func decodeRefreshResponse(t *testing.T, w *httptest.ResponseRecorder) refreshRo
 
 func TestRefreshRoutesSuccess(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, oauth21.CaseClientDiscardOldRefreshToken)
 
 	srv, storage, tokenEndpoint := newRefreshTestHandler(t, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

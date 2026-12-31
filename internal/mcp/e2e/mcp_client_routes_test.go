@@ -15,10 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
 
@@ -230,6 +232,7 @@ func TestMCPClientRoutes(t *testing.T) {
 	})
 
 	t.Run("connect redirect_url to non-client host returns 400", func(t *testing.T) {
+		spectest.Covers(t, oauth21.ClientsNotExposeOpenRedirectors)
 		client := authenticatedClient(t, server1Route)
 		// Use a completely different host — it's neither an MCP client nor the server itself.
 		connectURL := server1Route.URL().Value() + endpoints.PathPomeriumMCPConnect +

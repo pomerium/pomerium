@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestIsInternalOrSpecial(t *testing.T) {
@@ -103,6 +106,7 @@ func TestIsInternalOrSpecial(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, mcpauthsec.ASFetchingMetadataConsiderServer)
 			ip := netip.MustParseAddr(tc.ip)
 			assert.Equal(t, tc.expected, isInternalOrSpecial(ip))
 		})

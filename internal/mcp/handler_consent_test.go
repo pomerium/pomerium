@@ -11,7 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpsec"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestAuthorizeConsent_RejectsInvalidRequest(t *testing.T) {
@@ -32,6 +34,7 @@ func TestAuthorizeConsent_RejectsInvalidRequest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, mcpsec.ConsentPageImplementCSRFProtection)
 
 			// PutMCPClientConsent and DeleteAuthorizationRequest panic if called.
 			store := &authorizeTestStorage{

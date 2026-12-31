@@ -12,6 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestSelectScopes(t *testing.T) {
@@ -19,6 +26,11 @@ func TestSelectScopes(t *testing.T) {
 
 	t.Run("www-authenticate scope takes priority", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t,
+			mcpauth.ClientsFollowPriorityOrderScope,
+			mcpauth.ClientsNotAssumeSetRelationship,
+			mcpauth.ClientsTreatScopesProvided,
+		)
 		result := selectScopes(
 			&WWWAuthenticateParams{Scope: []string{"openid", "profile"}},
 			[]string{"read", "write"},
@@ -28,12 +40,14 @@ func TestSelectScopes(t *testing.T) {
 
 	t.Run("falls back to PRM scopes", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpauth.ClientsFollowPriorityOrderScope)
 		result := selectScopes(nil, []string{"read", "write"})
 		assert.Equal(t, []string{"read", "write"}, result)
 	})
 
 	t.Run("nil www-authenticate falls back to PRM scopes", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpauth.ClientsFollowPriorityOrderScope)
 		result := selectScopes(
 			&WWWAuthenticateParams{},
 			[]string{"read"},
@@ -43,6 +57,7 @@ func TestSelectScopes(t *testing.T) {
 
 	t.Run("returns nil when no scopes available", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpauth.ClientsFollowPriorityOrderScope)
 		result := selectScopes(nil, nil)
 		assert.Nil(t, result)
 	})
@@ -53,6 +68,11 @@ func TestBuildAuthorizationURL(t *testing.T) {
 
 	t.Run("full params", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t,
+			mcpauthsec.ClientsImplementPKCEAccordingOAuth,
+			oauth21.ClientIDClientIdentifier,
+			oauth21.ResponseTypeAuthorizationEndpoint,
+		)
 		result, err := buildAuthorizationURL("https://auth.example.com/authorize", &authorizationURLParams{
 			ClientID:            "https://proxy.example.com/.pomerium/mcp/client/metadata.json",
 			RedirectURI:         "https://proxy.example.com/.pomerium/mcp/client/oauth/callback",
@@ -102,6 +122,7 @@ func TestBuildAuthorizationURL(t *testing.T) {
 
 	t.Run("endpoint with existing query params", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, oauth21.AuthorizationEndpointURLNot)
 		result, err := buildAuthorizationURL("https://auth.example.com/authorize?tenant=abc", &authorizationURLParams{
 			ClientID:            "client-id",
 			RedirectURI:         "https://example.com/callback",
@@ -133,6 +154,11 @@ func TestBuildAuthorizationURL(t *testing.T) {
 
 func TestBuildCallbackURL(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t,
+		mcpauthsec.RedirectURIsLocalhostHTTPS,
+		oauth21.RedirectURIAbsoluteURI,
+		oauth21.RedirectURINotFragmentComponent,
+	)
 
 	result := buildCallbackURL("proxy.example.com")
 	assert.Equal(t, "https://proxy.example.com/.pomerium/mcp/client/oauth/callback", result)
@@ -140,6 +166,12 @@ func TestBuildCallbackURL(t *testing.T) {
 
 func TestBuildClientIDURL(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t,
+		mcpregistration.ClientIDURLHTTPSSchemeContainPath,
+		cimd.ClientIdentifierURLHTTPSURLScheme,
+		cimd.ClientIdentifierURLContainPath,
+		cimd.ClientIdentifierURLNotContainQuery,
+	)
 
 	result := buildClientIDURL("proxy.example.com")
 	assert.Equal(t, "https://proxy.example.com/.pomerium/mcp/client/metadata.json", result)
@@ -147,6 +179,7 @@ func TestBuildClientIDURL(t *testing.T) {
 
 func TestGeneratePKCE(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, oauth21.ClientsCodeChallengeMethodsDoNot)
 
 	verifier, challenge, err := generatePKCE()
 	assert.NoError(t, err)
@@ -372,6 +405,7 @@ func TestRunDiscovery_ResourceValidation(t *testing.T) {
 
 	t.Run("www-authenticate resource_metadata rejects http scheme", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpsec.ClientsRequireHTTPSOAuthRelated, mcpsec.ClientsSanitizeValidateURLs)
 
 		wwwAuth := &WWWAuthenticateParams{
 			ResourceMetadata: "http://trusted.example.com/.well-known/oauth-protected-resource",
@@ -384,6 +418,7 @@ func TestRunDiscovery_ResourceValidation(t *testing.T) {
 
 	t.Run("www-authenticate resource_metadata blocked by domain allowlist", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpsec.ClientsDeployedServerConsiderSSRF, mcpsec.ClientsSanitizeValidateURLs)
 
 		// Domain matcher that does NOT allow the test server's domain
 		matcher := NewDomainMatcher([]string{"trusted.example.com"})
@@ -408,6 +443,7 @@ func TestRunDiscovery_ResourceValidation(t *testing.T) {
 
 	t.Run("authorization_servers URL from PRM blocked by domain allowlist", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpsec.ClientsDeployedServerConsiderSSRF, mcpsec.ClientsSanitizeValidateURLs)
 
 		// PRM returns an authorization_servers URL on an untrusted domain.
 		// The PRM itself is fetched from a well-known URL (no domain check needed),
@@ -514,6 +550,7 @@ func TestRunUpstreamOAuthSetup(t *testing.T) {
 
 	t.Run("success with CIMD", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpauth.ASClientsSupportOAuthClientID)
 
 		var srvURL string
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -568,6 +605,7 @@ func TestRunUpstreamOAuthSetup(t *testing.T) {
 
 	t.Run("CIMD not supported returns error", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpregistration.ClientsCheckCapabilityFallBack)
 
 		var srvURL string
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -736,6 +774,7 @@ func TestRunUpstreamOAuthSetup(t *testing.T) {
 
 	t.Run("pre-registered credentials with discovery", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpregistration.ClientsSupportOptionStaticClient)
 
 		var srvURL string
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -845,6 +884,7 @@ func TestBuildAuthorizationURL_ExtraParams(t *testing.T) {
 
 	t.Run("reserved OAuth params cannot be overridden", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, oauth21.RequestResponseNotMoreThanOnceInAuthorizationEndpoint)
 		result, err := buildAuthorizationURL("https://auth.example.com/authorize", &authorizationURLParams{
 			ClientID:            "real-client-id",
 			RedirectURI:         "https://example.com/callback",
@@ -1005,6 +1045,7 @@ func TestCheckResourceAllowed(t *testing.T) {
 		prmResource       string
 		expectAllowed     bool
 		expectError       bool
+		covers            []spectest.Requirement
 	}{
 		{
 			name:              "identical URLs",
@@ -1125,12 +1166,14 @@ func TestCheckResourceAllowed(t *testing.T) {
 			upstreamServerURL: "https://Example.Com/path",
 			prmResource:       "https://example.com/path",
 			expectAllowed:     true,
+			covers:            []spectest.Requirement{mcpauth.WhileCanonicalFormAcceptUppercase},
 		},
 		{
 			name:              "case-insensitive scheme comparison",
 			upstreamServerURL: "HTTPS://example.com/path",
 			prmResource:       "https://example.com/path",
 			expectAllowed:     true,
+			covers:            []spectest.Requirement{mcpauth.WhileCanonicalFormAcceptUppercase},
 		},
 		{
 			// Regression for ENG-3963: ingress controller emits upstream URLs with
@@ -1175,6 +1218,7 @@ func TestCheckResourceAllowed(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, tt.covers...)
 			allowed, err := checkResourceAllowed(tt.upstreamServerURL, tt.prmResource)
 			if tt.expectError {
 				assert.Error(t, err)

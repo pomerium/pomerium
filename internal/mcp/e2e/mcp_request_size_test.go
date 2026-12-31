@@ -13,7 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcptools"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // TestMCPOversizedToolCallFailsClosed verifies that a tools/call whose body
@@ -23,6 +25,7 @@ import (
 func TestMCPOversizedToolCallFailsClosed(t *testing.T) {
 	for _, tc := range downstreamProtocols {
 		t.Run(tc.name, func(t *testing.T) {
+			spectest.Covers(t, mcptools.ServersImplementProperAccess)
 			testMCPOversizedToolCallFailsClosed(t, tc.proto)
 		})
 	}

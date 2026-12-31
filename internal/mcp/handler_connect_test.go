@@ -18,8 +18,10 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 )
 
@@ -80,6 +82,7 @@ func TestIsValidRedirectURL(t *testing.T) {
 		requestHost string // Host header on the incoming request
 		redirectURL string // redirect_url query parameter
 		wantValid   bool
+		covers      []spectest.Requirement
 	}{
 		{
 			name:        "missing redirect_url",
@@ -106,6 +109,7 @@ func TestIsValidRedirectURL(t *testing.T) {
 			name:        "unknown third-party host",
 			requestHost: "server.example.com",
 			redirectURL: "https://evil.example.com/callback",
+			covers:      []spectest.Requirement{oauth21.ClientsNotExposeOpenRedirectors},
 		},
 		{
 			name:        "same host as request (portal redirect)",
@@ -140,6 +144,7 @@ func TestIsValidRedirectURL(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			spectest.Covers(t, tt.covers...)
 			got := srv.isValidRedirectURL(tt.redirectURL, tt.requestHost)
 			assert.Equal(t, tt.wantValid, got)
 		})
@@ -345,6 +350,7 @@ func TestRegisterWithUpstreamAS_EmptyClientID(t *testing.T) {
 // refresh_token, ConnectGet must refresh it silently instead of forcing interactive reauth.
 func TestConnect_ExpiredTokenWithRefreshToken_RefreshesSilently(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, oauth21.RefreshTokenRefreshTokenIssued)
 
 	const (
 		testHost        = "test.example.com"
