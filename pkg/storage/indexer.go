@@ -188,7 +188,7 @@ type btreeIndexer struct {
 	btree    *btree.Table[[2]string]
 }
 
-func NewBTreeIndexer(degree int) Indexer {
+func NewBTreeIndexer() Indexer {
 	return &btreeIndexer{
 		accessMu: &sync.RWMutex{},
 		btree: btree.NewTableOptions(btree.TableOptions[[2]string]{

@@ -58,7 +58,7 @@ func NewRecordCollection() RecordCollection {
 		records:        make(map[string]recordCollectionNode),
 		insertionOrder: list.New(),
 		indexMgr: NewIndexManager(func() Indexer {
-			return NewBTreeIndexer(2)
+			return NewBTreeIndexer()
 		}),
 	}
 }
