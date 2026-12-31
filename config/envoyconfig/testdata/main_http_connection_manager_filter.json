@@ -66,6 +66,15 @@
         "typedConfig": {
           "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
           "defaultSourceCode": {
+            "inlineString": "-- Pomerium serves its own endpoints (such as /.pomerium/callback/, whose URL\n-- carries session credentials) from the same origin as the upstream. This\n-- filter disables browser features that would let an upstream observe requests\n-- made to those endpoints:\n--\n--   - Service workers can intercept navigations anywhere in their scope.\n--   - Network Error Logging (NEL) can report the URL of every request made to\n--     the origin to a server chosen by the upstream.\n\nfunction envoy_on_request(request_handle)\n    -- Browsers always send this header when fetching a service worker script,\n    -- and page scripts can neither set it to another value nor remove it.\n    if request_handle:headers():get(\"service-worker\") ~= \"script\" then\n        return\n    end\n\n    -- Block by default, including for requests which don't match any route.\n    if request_handle:metadata():get(\"allow_service_workers\") then\n        return\n    end\n\n    request_handle:respond(\n        { [\":status\"] = \"403\", [\"content-type\"] = \"text/plain; charset=UTF-8\" },\n        \"Forbidden: service workers are not allowed for this route\\n\"\n    )\nend\n\nfunction envoy_on_response(response_handle)\n    -- NEL headers from the upstream have been removed by the router, so any\n    -- which remain were set by the Pomerium configuration. Otherwise tell the\n    -- browser to discard any policy it previously stored for this origin.\n    local headers = response_handle:headers()\n    if headers:get(\"nel\") == nil then\n        headers:replace(\"nel\", '{\"max_age\":0}')\n    end\nend\n"
+          }
+        }
+      },
+      {
+        "name": "envoy.filters.http.lua",
+        "typedConfig": {
+          "@type": "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua",
+          "defaultSourceCode": {
             "inlineString": "local function starts_with(str, start)\n    return str:sub(1, #start) == start\nend\n\nfunction envoy_on_request(request_handle)\n    local headers = request_handle:headers()\n    local metadata = request_handle:metadata()\n\n    local remove_impersonate_headers = metadata:get(\"remove_impersonate_headers\")\n    if remove_impersonate_headers then\n        local to_remove = {}\n        for k, v in pairs(headers) do\n            if starts_with(k, \"impersonate-\") then\n                table.insert(to_remove, k)\n            end\n        end\n\n        for k, v in pairs(to_remove) do\n            headers:remove(v)\n        end\n    end\nend\n\nfunction envoy_on_response(response_handle) end\n"
           }
         }
@@ -2203,7 +2212,46 @@
           "bodyFormatOverride": {
             "contentType": "text/html; charset=UTF-8",
             "textFormatSource": {
-              "inlineBytes": "PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KICA8aGVhZD4KICAgIDxtZXRhIGNoYXJzZXQ9InV0Zi04IiAvPgogICAgPGxpbmsgaWQ9ImZhdmljb24iIHJlbD0ic2hvcnRjdXQgaWNvbiIgaHJlZj0iLy5wb21lcml1bS9mYXZpY29uLmljbz92PTIiIC8+CiAgICA8bGluawogICAgICBjbGFzcz0icG9tZXJpdW1fZmF2aWNvbiIKICAgICAgcmVsPSJhcHBsZS10b3VjaC1pY29uIgogICAgICBzaXplcz0iMTgweDE4MCIKICAgICAgaHJlZj0iLy5wb21lcml1bS9hcHBsZS10b3VjaC1pY29uLnBuZyIKICAgIC8+CiAgICA8bGluawogICAgICBjbGFzcz0icG9tZXJpdW1fZmF2aWNvbiIKICAgICAgcmVsPSJpY29uIgogICAgICBzaXplcz0iMzJ4MzIiCiAgICAgIGhyZWY9Ii8ucG9tZXJpdW0vZmF2aWNvbi0zMngzMi5wbmciCiAgICAvPgogICAgPGxpbmsKICAgICAgY2xhc3M9InBvbWVyaXVtX2Zhdmljb24iCiAgICAgIHJlbD0iaWNvbiIKICAgICAgc2l6ZXM9IjE2eDE2IgogICAgICBocmVmPSIvLnBvbWVyaXVtL2Zhdmljb24tMTZ4MTYucG5nIgogICAgLz4KICAgIDxtZXRhCiAgICAgIG5hbWU9InZpZXdwb3J0IgogICAgICBjb250ZW50PSJ3aWR0aD1kZXZpY2Utd2lkdGgsIGluaXRpYWwtc2NhbGU9MSwgc2hyaW5rLXRvLWZpdD1ubyIKICAgIC8+CiAgICA8dGl0bGU+RXJyb3I8L3RpdGxlPgogICAgPGxpbmsgcmVsPSJzdHlsZXNoZWV0IiBocmVmPSIvLnBvbWVyaXVtL2luZGV4LmNzcyIgLz4KICA8L2hlYWQ+CiAgPGJvZHk+CiAgICA8bm9zY3JpcHQ+WW91IG5lZWQgdG8gZW5hYmxlIEphdmFTY3JpcHQgdG8gcnVuIHRoaXMgYXBwLjwvbm9zY3JpcHQ+CiAgICA8ZGl2IGlkPSJyb290Ij48L2Rpdj4KICAgIDxzY3JpcHQ+CiAgICAgIHdpbmRvdy5QT01FUklVTV9EQVRBID0geyJwYWdlIjoiRXJyb3IiLCJyZXF1ZXN0SWQiOiIlU1RSRUFNX0lEJSIsInJlc3BvbnNlRmxhZ3MiOiIlUkVTUE9OU0VfRkxBR1MlIiwic3RhdHVzIjoiJVJFU1BPTlNFX0NPREUlIiwic3RhdHVzVGV4dCI6IiVSRVNQT05TRV9DT0RFX0RFVEFJTFMlIn07CiAgICA8L3NjcmlwdD4KICAgIDxzY3JpcHQgc3JjPSIvLnBvbWVyaXVtL2luZGV4LmpzIj48L3NjcmlwdD4KICA8L2JvZHk+CjwvaHRtbD4K"
+              "inlineBytes": "{{.UpstreamErrorHTML}}"
+            }
+          },
+          "filter": {
+            "responseFlagFilter": {
+              "flags": [
+                "UC",
+                "UF",
+                "UH",
+                "UMSDR",
+                "UO",
+                "UPE",
+                "UR",
+                "URX",
+                "UT"
+              ]
+            }
+          },
+          "headersToAdd": [
+            {
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
+              "header": {
+                "key": "X-Frame-Options",
+                "value": "SAMEORIGIN"
+              }
+            },
+            {
+              "appendAction": "OVERWRITE_IF_EXISTS_OR_ADD",
+              "header": {
+                "key": "X-XSS-Protection",
+                "value": "1; mode=block"
+              }
+            }
+          ]
+        },
+        {
+          "bodyFormatOverride": {
+            "contentType": "text/html; charset=UTF-8",
+            "textFormatSource": {
+              "inlineBytes": "{{.ErrorHTML}}"
             }
           },
           "filter": {

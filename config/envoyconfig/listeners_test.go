@@ -3,6 +3,7 @@ package envoyconfig
 import (
 	"bytes"
 	"embed"
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -104,7 +105,7 @@ func TestBuildListeners(t *testing.T) {
 							}]
 						}
 					}
-				}`, httpConfig.Get("httpFilters.9").String(),
+				}`, httpConfig.Get("httpFilters.10").String(),
 					"should add alt-svc header")
 			case "quic-ingress":
 				hasQUIC = true
@@ -177,7 +178,15 @@ func Test_buildMainHTTPConnectionManagerFilter(t *testing.T) {
 	filter, err := b.buildMainHTTPConnectionManagerFilter(t.Context(), config.New(options), false, false)
 	require.NoError(t, err)
 
-	testutil.AssertProtoJSONEqual(t, testData(t, "main_http_connection_manager_filter.json", nil), filter)
+	upstreamMapper, err := buildLocalReplyMapperForHTML(options, nil, nil, "UpstreamError")
+	require.NoError(t, err)
+	errorMapper, err := buildLocalReplyMapperForHTML(options, nil, nil, "Error")
+	require.NoError(t, err)
+
+	testutil.AssertProtoJSONEqual(t, testData(t, "main_http_connection_manager_filter.json", map[string]string{
+		"UpstreamErrorHTML": base64.StdEncoding.EncodeToString(upstreamMapper.GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes()),
+		"ErrorHTML":         base64.StdEncoding.EncodeToString(errorMapper.GetBodyFormatOverride().GetTextFormatSource().GetInlineBytes()),
+	}), filter)
 }
 
 func Test_buildMainHTTPConnectionManagerFilter_RejectPathSemicolons(t *testing.T) {

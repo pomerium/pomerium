@@ -326,7 +326,7 @@ func TestLoadSessionHandle(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 
 		assert.Equal(t, http.StatusOK, w.Code)
-		assert.Contains(t, w.Body.String(), "window.POMERIUM_DATA")
+		assert.Contains(t, w.Body.String(), "User Details Not Available")
 		assert.NotContains(t, w.Body.String(), "___SESSION_ID___")
 		clearTimeout()
 	})

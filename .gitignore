@@ -2,8 +2,6 @@
 .*.yml
 .*.yaml
 .*.json
-!ui/.oxfmtrc.json
-!ui/.oxlintrc.json
 .*.rego
 *.jq
 pem
@@ -60,12 +58,6 @@ tags
 .idea
 *.ipr
 *.iml
-
-# dependencies
-ui/node_modules
-ui/bower_components
-ui/dist/index.js
-ui/dist/index.css
 
 # for building static assets
 node_modules

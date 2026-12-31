@@ -15,28 +15,13 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # full history and tags so the build can derive its version via git describe
           fetch-depth: 0
 
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version-file: .tool-versions
-          package-manager-cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore npm cache
-        id: npm-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.npm
-          key: npm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            npm-${{ runner.os }}-
-
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: .tool-versions
           cache: false # restored below, saved by the build job in test.yaml
@@ -53,17 +38,17 @@ jobs:
             go-${{ runner.os }}-
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: gcloud authenticate
         id: gcloud-auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           project_id: ${{ secrets.GCP_PRODUCTION_PROJECT_ID }}
           workload_identity_provider: projects/95775604221/locations/global/workloadIdentityPools/github-actions/providers/github
 
       - name: gcloud sdk
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
           skip_install: true
 
@@ -90,7 +75,6 @@ jobs:
       - name: Build Binary
         run: |
           set -euo pipefail
-          make build-ui
 
           mkdir -p dist/docker/amd64 dist/docker/arm64
 
@@ -103,7 +87,7 @@ jobs:
           cp -R licenses dist/docker/arm64/licenses
 
       - name: Docker Publish - Main AMD64
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./dist/docker/amd64
           file: ./.github/Dockerfile-release
@@ -120,7 +104,7 @@ jobs:
             POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Main ARM64
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./dist/docker/arm64
           file: ./.github/Dockerfile-release
@@ -159,7 +143,7 @@ jobs:
           done
 
       - name: Docker Publish - Debug Main AMD64
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./dist/docker/amd64
           file: ./.github/Dockerfile-release-debug
@@ -176,7 +160,7 @@ jobs:
             POMERIUM_OFFICIAL_BUILD=1
 
       - name: Docker Publish - Debug Main ARM64
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./dist/docker/arm64
           file: ./.github/Dockerfile-release-debug

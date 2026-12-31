@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	envoy_config_core_v3 "github.com/envoyproxy/go-control-plane/envoy/config/core/v3"
 	envoy_config_route_v3 "github.com/envoyproxy/go-control-plane/envoy/config/route/v3"
@@ -26,6 +27,13 @@ import (
 const (
 	httpCluster = "pomerium-control-plane-http"
 )
+
+// reportingResponseHeaders are removed from upstream responses. They configure
+// the browser to send reports about requests to an arbitrary server. A Network
+// Error Logging policy applies to the whole origin, so those reports would
+// include the URLs of Pomerium's own endpoints. They can still be set using
+// set_response_headers, which is applied after they are removed.
+var reportingResponseHeaders = []string{"NEL", "Report-To", "Reporting-Endpoints"}
 
 func (b *Builder) buildPomeriumHTTPRoutes(
 	options *config.Options,
@@ -277,9 +285,10 @@ func (b *Builder) buildRouteForPolicyAndMatch(
 			Operation: "ingress: ${method} ${host}${path}",
 			Propagate: wrapperspb.Bool(false),
 		},
-		Metadata:               &envoy_config_core_v3.Metadata{},
-		RequestHeadersToRemove: getRequestHeadersToRemove(cfg.Options, policy),
-		ResponseHeadersToAdd:   toEnvoyHeaders(cfg.Options.GetSetResponseHeadersForPolicy(policy)),
+		Metadata:                &envoy_config_core_v3.Metadata{},
+		RequestHeadersToRemove:  getRequestHeadersToRemove(cfg.Options, policy),
+		ResponseHeadersToAdd:    toEnvoyHeaders(cfg.Options.GetSetResponseHeadersForPolicy(policy)),
+		ResponseHeadersToRemove: reportingResponseHeaders,
 	}
 	if policy.Redirect != nil {
 		action, err := b.buildPolicyRouteRedirectAction(policy.Redirect)
@@ -300,6 +309,9 @@ func (b *Builder) buildRouteForPolicyAndMatch(
 
 	luaMetadata := map[string]*structpb.Value{
 		"rewrite_response_headers": getRewriteHeadersMetadata(policy.RewriteResponseHeaders),
+	}
+	if policy.AllowServiceWorkers.Or(false) {
+		luaMetadata["allow_service_workers"] = structpb.NewBoolValue(true)
 	}
 
 	// disable authentication entirely when the proxy is fronting authenticate
@@ -467,12 +479,10 @@ func (b *Builder) buildPolicyRouteRouteAction(options *config.Options, policy *c
 				},
 				Terminal: true,
 			},
-			// if the routing key is missing, hash by the ip.
+			// if the routing key is missing, hash by a cookie.
 			{
-				PolicySpecifier: &envoy_config_route_v3.RouteAction_HashPolicy_ConnectionProperties_{
-					ConnectionProperties: &envoy_config_route_v3.RouteAction_HashPolicy_ConnectionProperties{
-						SourceIp: true,
-					},
+				PolicySpecifier: &envoy_config_route_v3.RouteAction_HashPolicy_Cookie_{
+					Cookie: getCookieHashPolicy(options),
 				},
 				Terminal: true,
 			},
@@ -704,4 +714,26 @@ func getRewriteHeadersMetadata(headers []config.RewriteHeader) *structpb.Value {
 	_ = json.Unmarshal(bs, &obj)
 	v, _ := structpb.NewValue(obj)
 	return v
+}
+
+func getCookieHashPolicy(options *config.Options) *envoy_config_route_v3.RouteAction_HashPolicy_Cookie {
+	c := new(envoy_config_route_v3.RouteAction_HashPolicy_Cookie)
+	c.Name = options.CookieName + "_affinity"
+	c.Path = "/"
+	c.Ttl = durationpb.New(365 * 24 * time.Hour)
+	c.Attributes = []*envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{{
+		Name: "Secure",
+	}}
+	if options.CookieSameSite != "" {
+		c.Attributes = append(c.Attributes, &envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{
+			Name:  "SameSite",
+			Value: options.CookieSameSite,
+		})
+	}
+	if options.CookieHTTPOnly {
+		c.Attributes = append(c.Attributes, &envoy_config_route_v3.RouteAction_HashPolicy_CookieAttribute{
+			Name: "HttpOnly",
+		})
+	}
+	return c
 }

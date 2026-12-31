@@ -149,6 +149,7 @@ func TestHandleAuth(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodGet, "/oidc/auth?"+q.Encode(), nil)
+		r.Header.Set("Accept", "application/json") // the HTML page renders the URLs as links
 		h.HandleAuth(w, r)
 		res := w.Result()
 		assert.Equal(t, http.StatusBadRequest, res.StatusCode)

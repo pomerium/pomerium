@@ -2,7 +2,6 @@ package hpke
 
 import (
 	"fmt"
-	"maps"
 	"net/url"
 
 	"github.com/klauspost/compress/zstd"
@@ -82,7 +81,6 @@ func DecryptURLValues(
 	receiverPrivateKey *PrivateKey,
 	encrypted url.Values,
 ) (senderPublicKey *PublicKey, values url.Values, err error) {
-	var decrypted url.Values
 	switch {
 	case IsEncryptedURLV1(encrypted):
 		senderPublicKey, err = PublicKeyFromString(encrypted.Get(paramSenderPublicKey))
@@ -100,7 +98,7 @@ func DecryptURLValues(
 			return nil, nil, fmt.Errorf("hpke: failed to open sealed message: %w", err)
 		}
 
-		decrypted, err = decodeQueryStringV1(message)
+		values, err = decodeQueryStringV1(message)
 		if err != nil {
 			return nil, nil, fmt.Errorf("hpke: invalid query parameter: %w", err)
 		}
@@ -120,16 +118,13 @@ func DecryptURLValues(
 			return nil, nil, fmt.Errorf("hpke: failed to open sealed message: %w", err)
 		}
 
-		decrypted, err = decodeQueryStringV2(message)
+		values, err = decodeQueryStringV2(message)
 		if err != nil {
 			return nil, nil, fmt.Errorf("hpke: invalid query parameter: %w", err)
 		}
 	default:
 		return nil, nil, fmt.Errorf("hpke: missing query parameters")
 	}
-
-	values = withoutHPKEParams(encrypted)
-	maps.Copy(values, decrypted)
 
 	return senderPublicKey, values, err
 }

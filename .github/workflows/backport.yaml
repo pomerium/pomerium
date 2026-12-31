@@ -32,7 +32,7 @@ jobs:
     steps:
       - name: Download PR number
         if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: backport-pr
           run-id: ${{ github.event.workflow_run.id }}
@@ -57,19 +57,19 @@ jobs:
 
       - name: Generate token
         id: generate_token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ secrets.BACKPORT_APP_APPID }}
           private-key: ${{ secrets.BACKPORT_APP_PRIVATE_KEY }}
 
       - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # the backport action pushes branches with these credentials
           token: ${{ steps.generate_token.outputs.token }}
 
       - name: Backport
-        uses: korthout/backport-action@ad272ff24e4a8593bf18a951a154ae6af93b26b8 # v5.0.0
+        uses: korthout/backport-action@9dce6d167545b056008566103faa694b173d3b3f # v5.1.0
         with:
           github_token: ${{ steps.generate_token.outputs.token }}
           source_pr_number: ${{ steps.pr.outputs.number }}

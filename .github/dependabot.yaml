@@ -9,9 +9,10 @@ updates:
       docker:
         patterns:
           - "*"
-    ignore:
-      - dependency-name: node
-        update-types: ["version-update:semver-major"]
+      docker-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "docker"
     directory: "/.github/"
     schedule:
@@ -21,9 +22,10 @@ updates:
       docker:
         patterns:
           - "*"
-    ignore:
-      - dependency-name: node
-        update-types: ["version-update:semver-major"]
+      docker-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -31,6 +33,10 @@ updates:
     open-pull-requests-limit: 50
     groups:
       github-actions:
+        patterns:
+          - "*"
+      github-actions-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "gomod"
@@ -73,12 +79,20 @@ updates:
           - "github.com/atotto/clipboard"
           - "github.com/sahilm/fuzzy"
           - "github.com/creack/pty"
+      go-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "gomod"
     directory: "/pkg/grpc/config/"
     schedule:
       interval: "monthly"
     groups:
       go-grpc-config:
+        patterns:
+          - "*"
+      go-grpc-config-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "gomod"
@@ -89,31 +103,46 @@ updates:
       go-grpc-databroker:
         patterns:
           - "*"
-  - package-ecosystem: "npm"
-    directory: "/ui"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 50
-    groups:
-      npm:
+      go-grpc-databroker-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/browser"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     groups:
       npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/ws-server"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     groups:
       npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   # npm workspace for the container-based e2e suites (mcp, downstream-mtls);
@@ -121,10 +150,20 @@ updates:
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/suites"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     groups:
       npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"
   # In-container MCP server for the mcp suite - a separate npm project outside
@@ -133,9 +172,19 @@ updates:
   - package-ecosystem: "npm"
     directory: "/internal/acceptance/suites/mcp/upstream"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     open-pull-requests-limit: 50
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     groups:
       npm:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+      npm-security:
+        applies-to: security-updates
         patterns:
           - "*"

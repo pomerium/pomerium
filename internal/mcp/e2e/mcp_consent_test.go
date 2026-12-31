@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -24,21 +25,31 @@ import (
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
-var pomeriumDataRE = regexp.MustCompile(`window\.POMERIUM_DATA = (.*);`)
+var (
+	consentAuthReqIDRE = regexp.MustCompile(`name="auth_req_id" value="([^"]*)"`)
+	consentRowRE       = regexp.MustCompile(`<th scope="row">([^<]*)</th>\s*<td>([^<]*)</td>`)
+)
 
-// requireConsentPage returns the page data of the MCP consent page that resp holds.
-func requireConsentPage(t *testing.T, resp *http.Response) map[string]any {
+// consentPage is the content of the MCP consent page.
+type consentPage struct {
+	authReqID string
+	rows      map[string]string
+}
+
+// requireConsentPage returns the content of the MCP consent page that resp holds.
+func requireConsentPage(t *testing.T, resp *http.Response) consentPage {
 	t.Helper()
 	require.Equal(t, http.StatusOK, resp.StatusCode,
 		"expected the MCP consent page, got a redirect to %q", resp.Header.Get("Location"))
 	body, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
-	m := pomeriumDataRE.FindSubmatch(body)
+	m := consentAuthReqIDRE.FindSubmatch(body)
 	require.NotNil(t, m, "expected the MCP consent page")
-	var data map[string]any
-	require.NoError(t, json.Unmarshal(m[1], &data))
-	require.Equal(t, "MCPConsent", data["page"])
-	return data
+	page := consentPage{authReqID: html.UnescapeString(string(m[1])), rows: map[string]string{}}
+	for _, row := range consentRowRE.FindAllSubmatch(body, -1) {
+		page.rows[string(row[1])] = html.UnescapeString(string(row[2]))
+	}
+	return page
 }
 
 // postConsent submits the consent form of the page at pageURL.
@@ -58,8 +69,8 @@ func postConsent(t *testing.T, client *http.Client, pageURL *url.URL, authReqID 
 // submitConsent answers the consent page that resp holds, and returns the response.
 func submitConsent(t *testing.T, client *http.Client, resp *http.Response, approve bool) *http.Response {
 	t.Helper()
-	data := requireConsentPage(t, resp)
-	return postConsent(t, client, resp.Request.URL, data["authReqId"].(string), approve)
+	page := requireConsentPage(t, resp)
+	return postConsent(t, client, resp.Request.URL, page.authReqID, approve)
 }
 
 func TestMCPAuthorizeConsent(t *testing.T) {
@@ -173,10 +184,10 @@ func TestMCPAuthorizeConsent(t *testing.T) {
 
 	t.Run("unapproved client gets the consent page", func(t *testing.T) {
 		resp := authorize(t, clientA, redirectURIA)
-		data := requireConsentPage(t, resp)
+		page := requireConsentPage(t, resp)
 
-		assert.Equal(t, "Matrix Test Client", data["clientName"])
-		assert.Equal(t, redirectURIA, data["redirectUri"])
+		assert.Equal(t, "Matrix Test Client", page.rows["Client"])
+		assert.Equal(t, redirectURIA, page.rows["Redirects to"])
 		assert.Contains(t, resp.Header.Get("Content-Security-Policy"), "frame-ancestors 'none'")
 		assert.Zero(t, upstreamAuthorizations.Load(),
 			"third-party authorization must not start before the consent")
@@ -193,8 +204,8 @@ func TestMCPAuthorizeConsent(t *testing.T) {
 	})
 
 	t.Run("approval does not carry over to another client", func(t *testing.T) {
-		data := requireConsentPage(t, authorize(t, clientB, redirectURIB))
-		assert.Equal(t, redirectURIB, data["redirectUri"])
+		page := requireConsentPage(t, authorize(t, clientB, redirectURIB))
+		assert.Equal(t, redirectURIB, page.rows["Redirects to"])
 	})
 
 	t.Run("denial returns access_denied and is not remembered", func(t *testing.T) {

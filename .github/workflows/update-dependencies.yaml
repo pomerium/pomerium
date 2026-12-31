@@ -1,35 +1,137 @@
 name: Update Dependencies
+permissions:
+  contents: read
 
 on:
   schedule:
     - cron: "40 1 * * *"
+  workflow_call:
+    inputs:
+      branch:
+        required: true
+        type: string
   workflow_dispatch:
+    inputs:
+      branch:
+        description: Run from main. Choose a target branch or leave blank for main and the latest release.
+        required: false
+        type: string
+  pull_request:
+    branches:
+      - main
+    paths:
+      - .github/workflows/update-dependencies.yaml
+      - .github/workflows/update-branch-dependencies.yaml
+      - scripts/update-dependencies
+      - scripts/test-update-dependencies
 
 jobs:
-  update-dependencies:
+  branches:
     runs-on: ubuntu-latest
+    outputs:
+      branches: ${{ steps.branches.outputs.branches }}
     steps:
-      - name: Get Latest Release
-        uses: rez0n/actions-github-release@05fabbd6b2b3ce3383299555ea518faea69b736d
-        id: latest_release
+      - name: Checkout updater tests
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ github.repository }}
-          type: "stable"
+          persist-credentials: false
 
-      - name: Get Latest Release Branch
-        id: latest_release_branch
+      - name: Test updater
+        if: github.event_name == 'pull_request'
+        run: ./scripts/test-update-dependencies
+
+      - name: Get Branches
+        id: branches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_BRANCH: ${{ inputs.branch }}
+        shell: bash
         run: |
-          latest_release_branch="$(echo ${{ steps.latest_release.outputs.release }} | sed -E 's/^v?([0-9]+)[.]([0-9]+)[.].*$/\1-\2-0/')"
-          echo "value=$latest_release_branch" >> "$GITHUB_OUTPUT"
+          if [ -n "$INPUT_BRANCH" ]; then
+            branches="$(jq -cn --arg b "$INPUT_BRANCH" '[$b]')"
+          else
+            tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+            release_branch="$(echo "$tag" | sed -E 's/^v?([0-9]+)[.]([0-9]+)[.].*$/\1-\2-0/')"
+            branches="$(jq -cn --arg b "$release_branch" '["main", $b] | unique')"
+            if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+              branches="$(gh api --paginate "repos/$GITHUB_REPOSITORY/branches?per_page=100" --jq '.[].name' \
+                | ./scripts/update-dependencies release-branches "$release_branch")"
+            fi
+          fi
+          echo "branches=$branches" >> "$GITHUB_OUTPUT"
 
-      - name: Trigger Update Latest Release Dependencies
-        uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855
+  update-dependencies:
+    needs: branches
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: ${{ fromJSON(needs.branches.outputs.branches) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          workflow: update-branch-dependencies.yaml
-          inputs: '{"branch":"${{ steps.latest_release_branch.outputs.value }}"}'
+          fetch-depth: 0
+          ref: ${{ github.event_name == 'pull_request' && matrix.branch == 'main' && github.sha || matrix.branch }}
 
-      - name: Trigger Update Main Dependencies
-        uses: benc-uk/workflow-dispatch@d004979be141727c7a17c28f603e2facc40d0855
+      - name: Get Update Script
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/scripts/update-dependencies?ref=$GITHUB_SHA" \
+            > "$RUNNER_TEMP/update-dependencies"
+          chmod +x "$RUNNER_TEMP/update-dependencies"
+
+      - name: Setup Mise
+        uses: jdx/mise-action@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+
+      - name: Update Tools
+        run: |
+          "$RUNNER_TEMP/update-dependencies" tools \
+            golang@minor \
+            golangci-lint@major \
+            nodejs@major \
+            protoc \
+            goreleaser@major
+
+      - name: Update Docker Dependencies
+        run: |
+          "$RUNNER_TEMP/update-dependencies" docker
+
+      - name: Update Pomerium Dependencies
+        if: matrix.branch == 'main'
+        run: |
+          mise exec -- "$RUNNER_TEMP/update-dependencies" go-modules \
+            github.com/pomerium/datasource@main \
+            github.com/pomerium/protoutil@main \
+            github.com/pomerium/webauthn@main
+
+      - name: Proto
+        run: mise exec -- make proto
+
+      - name: Create CI token
+        if: github.event_name != 'pull_request'
+        id: ci-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          workflow: update-branch-dependencies.yaml
-          inputs: '{"branch":"main"}'
+          client-id: ${{ secrets.POMERIUM_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.POMERIUM_CI_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+
+      - name: Create Pull Request
+        if: github.event_name != 'pull_request'
+        uses: peter-evans/create-pull-request@e5b5aa8e18f676760a46ca8f5678522165749f77 # v8.1.5
+        with:
+          author: pomerium-ci-bot[bot] <346165314+pomerium-ci-bot[bot]@users.noreply.github.com>
+          base: ${{ matrix.branch }}
+          body: "This PR updates dependencies not managed by dependabot."
+          branch: ci/update-${{ matrix.branch }}
+          commit-message: "ci: update dependencies"
+          delete-branch: true
+          labels: ci
+          title: "ci: update ${{ matrix.branch }} dependencies"
+          token: ${{ steps.ci-token.outputs.token }}

@@ -198,6 +198,75 @@ func TestLuaRejectPathSemicolons(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestLuaProtectOrigin(t *testing.T) {
+	t.Parallel()
+
+	L := newLua(t)
+	require.NoError(t, L.DoString(luascripts.ProtectOrigin))
+
+	t.Run("request", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			headers  map[string]string
+			metadata map[string]any
+			block    bool
+		}{
+			{"not a service worker", map[string]string{":path": "/sw.js"}, nil, false},
+			{"root script", map[string]string{":path": "/sw.js", "service-worker": "script"}, nil, true},
+			{"nested script", map[string]string{":path": "/a/b/sw.js", "service-worker": "script"}, nil, true},
+			{"disallowed", map[string]string{":path": "/sw.js", "service-worker": "script"}, map[string]any{"allow_service_workers": false}, true},
+			{"allowed", map[string]string{":path": "/sw.js", "service-worker": "script"}, map[string]any{"allow_service_workers": true}, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var status any
+				handle := newLuaType(L, map[string]lua.LGFunction{
+					"headers": func(L *lua.LState) int {
+						L.Push(newLuaHeaders(L, tc.headers))
+						return 1
+					},
+					"metadata": func(L *lua.LState) int {
+						L.Push(newLuaMetadata(L, tc.metadata))
+						return 1
+					},
+					"respond": func(L *lua.LState) int {
+						status = fromLua(L, L.CheckTable(2)).(map[string]any)[":status"]
+						return 0
+					},
+				})
+				require.NoError(t, L.CallByParam(lua.P{
+					Fn:      L.GetGlobal("envoy_on_request"),
+					Protect: true,
+				}, handle))
+
+				if tc.block {
+					assert.Equal(t, "403", status)
+				} else {
+					assert.Nil(t, status)
+				}
+			})
+		}
+	})
+
+	t.Run("response", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			headers map[string]string
+			expect  string
+		}{
+			{"clears stored policy", map[string]string{}, `{"max_age":0}`},
+			{"keeps configured policy", map[string]string{"nel": "CONFIGURED"}, "CONFIGURED"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				require.NoError(t, L.CallByParam(lua.P{
+					Fn:      L.GetGlobal("envoy_on_response"),
+					Protect: true,
+				}, newLuaResponseHandle(L, tc.headers, nil, nil)))
+				assert.Equal(t, tc.expect, tc.headers["nel"])
+			})
+		}
+	})
+}
+
 func newLua(t *testing.T) *lua.LState {
 	L := lua.NewState()
 	t.Cleanup(L.Close)

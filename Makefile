@@ -74,7 +74,7 @@ generate-code:
 	$(GO) run ./internal/generate
 
 .PHONY: build
-build: build-ui build-go
+build: build-go
 	@echo "==> $@"
 
 .PHONY: build-debug
@@ -88,15 +88,10 @@ build-go: deps-build
 	@CGO_ENABLED=0 $(GO) build -tags "$(BUILDTAGS)" ${GO_LDFLAGS} -o $(BINDIR)/$(NAME) ./cmd/"$(NAME)"
 
 DEBUG_LOCAL_ENVOY_PATH ?=
-build-local: build-ui # Builds pomerium core with a local envoy build
+build-local: # Builds pomerium core with a local envoy build
 	@echo "==> $@"
 	@echo "${DEBUG_LOCAL_ENVOY_PATH}"
 	@CGO_ENABLED=0 $(GO) build -tags "debug_local_envoy $(BUILDTAGS)" -ldflags "-s -w $(CTIMEVAR) -X $(PKG)/pkg/envoy.DebugLocalEnvoyPath=$(DEBUG_LOCAL_ENVOY_PATH)" -o $(BINDIR)/$(NAME) ./cmd/"$(NAME)"
-
-.PHONY: build-ui
-build-ui: npm-install
-	@echo "==> $@"
-	@cd ui; npm run build
 
 .PHONY: go-fix
 go-fix: deps-build
@@ -104,7 +99,7 @@ go-fix: deps-build
 	$(GO) fix ./...
 
 .PHONY: docker
-docker: build-ui ## Builds the local root image through the release Dockerfile.
+docker: ## Builds the local root image through the release Dockerfile.
 	@echo "==> $@"
 	@set -eu; \
 		_temp_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/pomerium-debug.XXXXXX")"; \
@@ -115,7 +110,7 @@ docker: build-ui ## Builds the local root image through the release Dockerfile.
 		docker build -t pomerium/pomerium:local -f .github/Dockerfile-release "$$_temp_dir"
 
 .PHONY: docker-debug
-docker-debug: build-ui ## Builds the local root debug image through the release debug Dockerfile.
+docker-debug: ## Builds the local root debug image through the release debug Dockerfile.
 	@echo "==> $@"
 	@set -eu; \
 		_temp_dir="$$(mktemp -d "$${TMPDIR:-/tmp}/pomerium-debug.XXXXXX")"; \
@@ -197,11 +192,6 @@ clean: ## Cleanup any build binaries or packages.
 snapshot: deps-build ## Builds the cross-compiled binaries, naming them in such a way for release (eg. binary-GOOS-GOARCH)
 	@echo "==> $@"
 	@$(GO) run github.com/goreleaser/goreleaser/v2@${GORELEASER_VERSION} release --clean -f .github/goreleaser.yaml --snapshot
-
-.PHONY: npm-install
-npm-install:
-	@echo "==> $@"
-	cd ui ; npm ci
 
 .PHONY: help
 help:
