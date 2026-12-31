@@ -11,7 +11,6 @@ import (
 
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	registrypb "github.com/pomerium/pomerium/pkg/grpc/registry"
-	"github.com/pomerium/pomerium/pkg/pebbleutil"
 )
 
 // pebble is an ordered key-value database
@@ -57,7 +56,7 @@ type getByIndex struct {
 
 func (ks indexableFieldsKeySpaceType) bounds(idx getByIndex) ([]byte, []byte) {
 	prefix := ks.encodeIndex(idx)
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks indexableFieldsKeySpaceType) decodeKey(data []byte) (idx index, err error) {
@@ -117,7 +116,7 @@ func (ks indexableFieldsKeySpaceType) encodeKey(
 
 func (ks indexableFieldsKeySpaceType) fieldBounds(recordType string, field string) ([]byte, []byte) {
 	prefix := encodeJoinedKey(prefixIndexableFieldsKeySpace, []byte(recordType), []byte(field))
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks indexableFieldsKeySpaceType) iterateIDs(
@@ -151,7 +150,7 @@ var leaseKeySpace leaseKeySpaceType
 
 func (ks leaseKeySpaceType) bounds() (lowerBound, upperBound []byte) {
 	prefix := encodeSimpleKey(prefixLeaseKeySpace, nil)
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks leaseKeySpaceType) decodeKey(data []byte) (leaseName string, err error) {
@@ -286,7 +285,7 @@ var optionsKeySpace optionsKeySpaceType
 
 func (ks optionsKeySpaceType) bounds() (lowerBound, upperBound []byte) {
 	prefix := []byte{prefixOptionsKeySpace}
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks optionsKeySpaceType) decodeKey(data []byte) (string, error) {
@@ -347,12 +346,12 @@ var recordKeySpace recordKeySpaceType
 
 func (ks recordKeySpaceType) bounds() (lowerBound, upperBound []byte) {
 	prefix := encodeSimpleKey(prefixRecordKeySpace, nil)
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks recordKeySpaceType) boundsForRecordType(recordType string) (lowerBound, upperBound []byte) {
 	prefix := encodeJoinedKey(prefixRecordKeySpace, []byte(recordType), []byte{})
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks recordKeySpaceType) decodeKey(data []byte) (recordType, recordID string, err error) {
@@ -444,7 +443,7 @@ var recordIndexByTypeVersionKeySpace recordIndexByTypeVersionKeySpaceType
 
 func (ks recordIndexByTypeVersionKeySpaceType) bounds(recordType string) ([]byte, []byte) {
 	prefix := encodeJoinedKey(prefixRecordIndexByTypeVersionKeySpace, []byte(recordType), []byte{})
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks recordIndexByTypeVersionKeySpaceType) decodeValue(data []byte) string {
@@ -490,7 +489,7 @@ var recordChangeKeySpace recordChangeKeySpaceType
 
 func (ks recordChangeKeySpaceType) bounds(afterRecordVersion uint64) (lowerBound, upperBound []byte) {
 	return encodeSimpleKey(prefixRecordChangeKeySpace, encodeUint64(afterRecordVersion+1)),
-		pebbleutil.PrefixToUpperBound(encodeSimpleKey(prefixRecordChangeKeySpace, nil))
+		prefixToUpperBound(encodeSimpleKey(prefixRecordChangeKeySpace, nil))
 }
 
 func (ks recordChangeKeySpaceType) decodeValue(data []byte) (*databrokerpb.Record, error) {
@@ -570,7 +569,7 @@ var recordChangeIndexByTypeKeySpace recordChangeIndexByTypeKeySpaceType
 
 func (ks recordChangeIndexByTypeKeySpaceType) bounds(recordType string, afterRecordVersion uint64) ([]byte, []byte) {
 	return encodeJoinedKey(prefixRecordChangeIndexByTypeKeySpace, []byte(recordType), encodeUint64(afterRecordVersion+1)),
-		pebbleutil.PrefixToUpperBound(encodeJoinedKey(prefixRecordChangeIndexByTypeKeySpace, []byte(recordType), []byte{}))
+		prefixToUpperBound(encodeJoinedKey(prefixRecordChangeIndexByTypeKeySpace, []byte(recordType), []byte{}))
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) decodeKey(data []byte) (recordType string, version uint64, err error) {
@@ -633,7 +632,7 @@ var registryServiceKeySpace registryServiceKeySpaceType
 
 func (ks registryServiceKeySpaceType) bounds() (lowerBound []byte, upperBound []byte) {
 	prefix := []byte{prefixRegistryServiceKeySpace}
-	return prefix, pebbleutil.PrefixToUpperBound(prefix)
+	return prefix, prefixToUpperBound(prefix)
 }
 
 func (ks registryServiceKeySpaceType) decodeKey(data []byte) (kind registrypb.ServiceKind, endpoint string, err error) {

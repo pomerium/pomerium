@@ -56,3 +56,15 @@ func get[T any](r Reader, key []byte, fn func(value []byte) (T, error)) (T, erro
 	})
 	return t, err
 }
+
+func prefixToUpperBound(prefix []byte) []byte {
+	upperBound := make([]byte, len(prefix))
+	copy(upperBound, prefix)
+	for i := len(upperBound) - 1; i >= 0; i-- {
+		upperBound[i] = upperBound[i] + 1
+		if upperBound[i] != 0 {
+			return upperBound[:i+1]
+		}
+	}
+	return nil // no upper-bound
+}
