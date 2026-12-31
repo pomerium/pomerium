@@ -1,21 +1,18 @@
-package file
+package orderedkv
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/pomerium/pomerium/pkg/pebbleutil"
 )
 
 func TestMigrate(t *testing.T) {
 	t.Parallel()
 
-	db := pebbleutil.MustOpenMemory(nil)
-	rw := pebbleReaderWriter(db)
-	require.NoError(t, migrate(rw))
-	kvs := dumpDatabase(t, rw)
+	db := NewBTreeDatabase()
+	require.NoError(t, migrate(db))
+	kvs := dumpDatabase(t, db)
 	if assert.Len(t, kvs, 4) {
 		assert.Equal(t, []byte{0x02, 0x01}, kvs[0][0],
 			"should set server version")

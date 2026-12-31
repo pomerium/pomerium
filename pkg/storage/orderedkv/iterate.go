@@ -1,4 +1,4 @@
-package file
+package orderedkv
 
 import (
 	"context"
@@ -229,11 +229,13 @@ func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r Reader, idx get
 			// present since v0.32.0, we keep this check to handle it
 			if errors.Is(err, storage.ErrNotFound) {
 				// clean up orphaned index
-				_ = indexableFieldsKeySpace.delete(pebbleWriter(backend.db), index{
-					recordType: idx.recordType,
-					field:      idx.field,
-					fieldValue: idx.fieldValue,
-					recordID:   recordID,
+				_ = backend.db.Update(func(rw ReaderWriter) error {
+					return indexableFieldsKeySpace.delete(rw, index{
+						recordType: idx.recordType,
+						field:      idx.field,
+						fieldValue: idx.fieldValue,
+						recordID:   recordID,
+					})
 				})
 				continue
 			}

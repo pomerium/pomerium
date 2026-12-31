@@ -1,4 +1,4 @@
-package file_test
+package orderedkv_test
 
 import (
 	"testing"

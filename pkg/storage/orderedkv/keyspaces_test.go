@@ -1,4 +1,4 @@
-package file
+package orderedkv
 
 import (
 	"fmt"
@@ -16,7 +16,6 @@ import (
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/registry"
 	"github.com/pomerium/pomerium/pkg/iterutil"
-	"github.com/pomerium/pomerium/pkg/pebbleutil"
 )
 
 func TestKeyspaces(t *testing.T) {
@@ -25,14 +24,13 @@ func TestKeyspaces(t *testing.T) {
 	t.Run("lease", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
-		_, err := leaseKeySpace.get(rw, "unknown-lease")
+		_, err := leaseKeySpace.get(db, "unknown-lease")
 		assert.ErrorIs(t, err, ErrNotFound)
 
 		for i := range 10 {
-			err := leaseKeySpace.set(rw,
+			err := leaseKeySpace.set(db,
 				fmt.Sprintf("lease-%d", i),
 				fmt.Sprintf("id-%d", i),
 				time.Date(2025, 8, 4, 15, 0, 0, i*1000, time.UTC),
@@ -45,7 +43,7 @@ func TestKeyspaces(t *testing.T) {
 			assert.NoError(t, err)
 		}
 		for i := range 10 {
-			lease, err := leaseKeySpace.get(rw, fmt.Sprintf("lease-%d", i))
+			lease, err := leaseKeySpace.get(db, fmt.Sprintf("lease-%d", i))
 			assert.NoError(t, err)
 			assert.Equal(t, fmt.Sprintf("id-%d", i), lease.Id)
 			assert.Equal(t, time.Date(2025, 8, 4, 15, 0, 0, i*1000, time.UTC), lease.ExpiresAt.AsTime())
@@ -131,13 +129,12 @@ func TestKeyspaces(t *testing.T) {
 					0x0a, 0x0e, 0x0a, 0x03, 0x6b, 0x65, 0x79, 0x12, 0x07, 0x1a, 0x05, 0x76, 0x61, 0x6c, 0x75, 0x65,
 				},
 			},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 	})
 
 	t.Run("indexable fields", func(t *testing.T) {
 		t.Parallel()
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		type getTc struct {
 			req getByIndex
@@ -209,7 +206,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, idx := range indices {
-			assert.NoError(t, indexableFieldsKeySpace.set(rw, idx))
+			assert.NoError(t, indexableFieldsKeySpace.set(db, idx))
 		}
 
 		tcs := []getTc{
@@ -243,7 +240,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -273,13 +270,13 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for idx, req := range noIndexReq {
-			ids, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), req))
+			ids, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, req))
 			assert.NoError(t, err, fmt.Sprintf("no index recorded test case :%d failed", idx))
 			assert.ElementsMatch(t, []string{}, ids, fmt.Sprintf("no index recorded test case :%d failed", idx))
 		}
 
-		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(pebbleWriter(db), "session", "no-such-field"))
-		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(pebbleWriter(db), "session", "user_id"))
+		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(db, "session", "no-such-field"))
+		assert.NoError(t, indexableFieldsKeySpace.deleteByIndex(db, "session", "user_id"))
 
 		tcs2 := []getTc{
 			{
@@ -312,7 +309,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs2 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -342,7 +339,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs3 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -351,7 +348,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		// edit
-		assert.NoError(t, indexableFieldsKeySpace.set(pebbleWriter(db), index{
+		assert.NoError(t, indexableFieldsKeySpace.set(db, index{
 			recordType: "session2",
 			field:      "user_id",
 			fieldValue: "userC",
@@ -360,7 +357,7 @@ func TestKeyspaces(t *testing.T) {
 		)
 
 		// delete
-		assert.NoError(t, indexableFieldsKeySpace.delete(pebbleWriter(db), index{
+		assert.NoError(t, indexableFieldsKeySpace.delete(db, index{
 			recordType: "session2",
 			field:      "user_id",
 			fieldValue: "userA",
@@ -401,7 +398,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 
 		for _, tc := range tcs4 {
-			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(pebbleReader(db), tc.req))
+			got, err := iterutil.CollectWithError(indexableFieldsKeySpace.iterateIDs(db, tc.req))
 			if tc.err != nil {
 				assert.Error(t, err)
 			} else {
@@ -413,48 +410,46 @@ func TestKeyspaces(t *testing.T) {
 	t.Run("metadata", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
-		version, err := metadataKeySpace.getServerVersion(rw)
+		version, err := metadataKeySpace.getServerVersion(db)
 		assert.Equal(t, uint64(0), version)
 		assert.ErrorIs(t, err, ErrNotFound)
 
-		err = metadataKeySpace.setServerVersion(rw, 56)
+		err = metadataKeySpace.setServerVersion(db, 56)
 		assert.NoError(t, err)
 
-		version, err = metadataKeySpace.getServerVersion(rw)
+		version, err = metadataKeySpace.getServerVersion(db)
 		assert.Equal(t, uint64(56), version)
 		assert.NoError(t, err)
 
-		version, err = metadataKeySpace.getMigration(rw)
+		version, err = metadataKeySpace.getMigration(db)
 		assert.Equal(t, uint64(0), version)
 		assert.ErrorIs(t, err, ErrNotFound)
 
-		err = metadataKeySpace.setMigration(rw, 78)
+		err = metadataKeySpace.setMigration(db, 78)
 		assert.NoError(t, err)
 
-		version, err = metadataKeySpace.getMigration(rw)
+		version, err = metadataKeySpace.getMigration(db)
 		assert.Equal(t, uint64(78), version)
 		assert.NoError(t, err)
 
 		assert.Equal(t, [][2][]byte{
 			{{0x02, 0x01}, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x38}},
 			{{0x02, 0x02}, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x4e}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 	})
 	t.Run("options", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		lowerBound, upperBound := optionsKeySpace.bounds()
 		assert.Equal(t, []byte{0x03}, lowerBound)
 		assert.Equal(t, []byte{0x04}, upperBound)
 
 		for i := range 10 {
-			assert.NoError(t, optionsKeySpace.set(rw,
+			assert.NoError(t, optionsKeySpace.set(db,
 				fmt.Sprintf("t%d", i),
 				&databrokerpb.Options{Capacity: new(uint64(i))}))
 		}
@@ -470,9 +465,9 @@ func TestKeyspaces(t *testing.T) {
 			{{0x03, 't', '7'}, {0x08, 0x07}},
 			{{0x03, 't', '8'}, {0x08, 0x08}},
 			{{0x03, 't', '9'}, {0x08, 0x09}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 
-		nodes, err := iterutil.CollectWithError(optionsKeySpace.iterate(rw))
+		nodes, err := iterutil.CollectWithError(optionsKeySpace.iterate(db))
 		assert.NoError(t, err)
 		assert.Empty(t, cmp.Diff(
 			[]optionsNode{
@@ -492,31 +487,30 @@ func TestKeyspaces(t *testing.T) {
 			protocmp.Transform()))
 
 		for i := range 9 {
-			assert.NoError(t, optionsKeySpace.delete(rw, fmt.Sprintf("t%d", i)))
+			assert.NoError(t, optionsKeySpace.delete(db, fmt.Sprintf("t%d", i)))
 		}
 
 		assert.Equal(t, [][2][]byte{
 			{{0x03, 't', '9'}, {0x08, 0x09}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 	})
 	t.Run("record", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		// check bounds
 		lowerBound, upperBound := recordKeySpace.bounds()
 		assert.Equal(t, []byte{0x06}, lowerBound)
 		assert.Equal(t, []byte{0x07}, upperBound)
 
-		record, err := recordKeySpace.get(rw, "t1", "i1")
+		record, err := recordKeySpace.get(db, "t1", "i1")
 		assert.ErrorIs(t, err, ErrNotFound)
 		assert.Nil(t, record)
 
 		for i := range 10 {
 			recordType, recordID := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i)
-			err = recordKeySpace.set(rw, &databrokerpb.Record{
+			err = recordKeySpace.set(db, &databrokerpb.Record{
 				Version: uint64(i + 1),
 				Type:    recordType,
 				Id:      recordID,
@@ -525,7 +519,7 @@ func TestKeyspaces(t *testing.T) {
 		}
 		for i := range 10 {
 			recordType, recordID := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i)
-			record, err = recordKeySpace.get(rw, recordType, recordID)
+			record, err = recordKeySpace.get(db, recordType, recordID)
 			assert.NoError(t, err)
 			assert.Empty(t, cmp.Diff(&databrokerpb.Record{
 				Version: uint64(i + 1),
@@ -544,9 +538,9 @@ func TestKeyspaces(t *testing.T) {
 			{{0x06, 't', '1', 0x00, 'i', '5'}, {0x08, 0x06, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '5'}},
 			{{0x06, 't', '1', 0x00, 'i', '7'}, {0x08, 0x08, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '7'}},
 			{{0x06, 't', '1', 0x00, 'i', '9'}, {0x08, 0x0a, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '9'}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 
-		records, err := iterutil.CollectWithError(recordKeySpace.iterateAll(rw))
+		records, err := iterutil.CollectWithError(recordKeySpace.iterateAll(db))
 		assert.NoError(t, err)
 		assert.Empty(t, cmp.Diff([]*databrokerpb.Record{
 			{Type: "t0", Id: "i0", Version: 1},
@@ -564,16 +558,15 @@ func TestKeyspaces(t *testing.T) {
 		// delete the records
 		for i := range 10 {
 			recordType, recordID := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i)
-			err = recordKeySpace.delete(rw, recordType, recordID)
+			err = recordKeySpace.delete(db, recordType, recordID)
 			assert.NoError(t, err)
 		}
-		assert.Equal(t, [][2][]byte{}, dumpDatabase(t, rw))
+		assert.Equal(t, [][2][]byte{}, dumpDatabase(t, db))
 	})
 	t.Run("record-index-by-type-version", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		// check bounds
 		lowerBound, upperBound := recordIndexByTypeVersionKeySpace.bounds("T")
@@ -582,23 +575,22 @@ func TestKeyspaces(t *testing.T) {
 
 		for i := range 10 {
 			recordType, recordID := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i)
-			err := recordIndexByTypeVersionKeySpace.set(rw, recordType, recordID, uint64(1000-i))
+			err := recordIndexByTypeVersionKeySpace.set(db, recordType, recordID, uint64(1000-i))
 			assert.NoError(t, err)
 		}
 
-		ids, err := iterutil.CollectWithError(recordIndexByTypeVersionKeySpace.iterateIDsReversed(rw, "t0"))
+		ids, err := iterutil.CollectWithError(recordIndexByTypeVersionKeySpace.iterateIDsReversed(db, "t0"))
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"i0", "i2", "i4", "i6", "i8"}, ids)
 
-		ids, err = iterutil.CollectWithError(recordIndexByTypeVersionKeySpace.iterateIDsReversed(rw, "t1"))
+		ids, err = iterutil.CollectWithError(recordIndexByTypeVersionKeySpace.iterateIDsReversed(db, "t1"))
 		assert.NoError(t, err)
 		assert.Equal(t, []string{"i1", "i3", "i5", "i7", "i9"}, ids)
 	})
 	t.Run("record-change", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		// check bounds
 		lowerBound, upperBound := recordChangeKeySpace.bounds(32)
@@ -607,7 +599,7 @@ func TestKeyspaces(t *testing.T) {
 
 		for i := range 10 {
 			recordType, recordID := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i)
-			err := recordChangeKeySpace.set(rw, &databrokerpb.Record{
+			err := recordChangeKeySpace.set(db, &databrokerpb.Record{
 				Version: uint64(i + 1),
 				Type:    recordType,
 				Id:      recordID,
@@ -626,17 +618,17 @@ func TestKeyspaces(t *testing.T) {
 			{{0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08}, {0x08, 0x08, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '7'}},
 			{{0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x09}, {0x08, 0x09, 0x12, 0x02, 't', '0', 0x1a, 0x02, 'i', '8'}},
 			{{0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a}, {0x08, 0x0a, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '9'}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 
-		version, err := recordChangeKeySpace.getFirstVersion(rw)
+		version, err := recordChangeKeySpace.getFirstVersion(db)
 		assert.NoError(t, err)
 		assert.Equal(t, uint64(1), version)
 
-		version, err = recordChangeKeySpace.getLastVersion(rw)
+		version, err = recordChangeKeySpace.getLastVersion(db)
 		assert.NoError(t, err)
 		assert.Equal(t, uint64(10), version)
 
-		record, err := recordChangeKeySpace.get(rw, 3)
+		record, err := recordChangeKeySpace.get(db, 3)
 		assert.NoError(t, err)
 		assert.Empty(t, cmp.Diff(&databrokerpb.Record{
 			Type:    "t0",
@@ -644,7 +636,7 @@ func TestKeyspaces(t *testing.T) {
 			Version: 3,
 		}, record, protocmp.Transform()))
 
-		records, err := iterutil.CollectWithError(recordChangeKeySpace.iterate(rw, 8))
+		records, err := iterutil.CollectWithError(recordChangeKeySpace.iterate(db, 8))
 		assert.NoError(t, err)
 		assert.Empty(t, cmp.Diff([]*databrokerpb.Record{
 			{
@@ -660,18 +652,17 @@ func TestKeyspaces(t *testing.T) {
 		}, records, protocmp.Transform()))
 
 		for i := range 9 {
-			assert.NoError(t, recordChangeKeySpace.delete(rw, uint64(i+1)))
+			assert.NoError(t, recordChangeKeySpace.delete(db, uint64(i+1)))
 		}
 
 		assert.Equal(t, [][2][]byte{
 			{{0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a}, {0x08, 0x0a, 0x12, 0x02, 't', '1', 0x1a, 0x02, 'i', '9'}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 	})
 	t.Run("record-change-index-by-type", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 
 		// check bounds
 		lowerBound, upperBound := recordChangeIndexByTypeKeySpace.bounds("t", 8)
@@ -680,7 +671,7 @@ func TestKeyspaces(t *testing.T) {
 
 		for i := range 10 {
 			recordType, version := fmt.Sprintf("t%d", i%2), uint64(i+1)
-			assert.NoError(t, recordChangeIndexByTypeKeySpace.set(rw, recordType, version))
+			assert.NoError(t, recordChangeIndexByTypeKeySpace.set(db, recordType, version))
 		}
 
 		assert.Equal(t, [][2][]byte{
@@ -694,18 +685,18 @@ func TestKeyspaces(t *testing.T) {
 			{{0x05, 't', '1', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x06}, {}},
 			{{0x05, 't', '1', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08}, {}},
 			{{0x05, 't', '1', 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0a}, {}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 
 		for i := range 10 {
 			recordType, recordID, version := fmt.Sprintf("t%d", i%2), fmt.Sprintf("i%d", i), uint64(i+1)
-			assert.NoError(t, recordChangeKeySpace.set(rw, &databrokerpb.Record{
+			assert.NoError(t, recordChangeKeySpace.set(db, &databrokerpb.Record{
 				Version: version,
 				Type:    recordType,
 				Id:      recordID,
 			}))
 		}
 
-		records, err := iterutil.CollectWithError(recordChangeIndexByTypeKeySpace.iterate(rw, "t0", 8))
+		records, err := iterutil.CollectWithError(recordChangeIndexByTypeKeySpace.iterate(db, "t0", 8))
 		assert.NoError(t, err)
 		assert.Empty(t, cmp.Diff([]*databrokerpb.Record{
 			{
@@ -718,8 +709,7 @@ func TestKeyspaces(t *testing.T) {
 	t.Run("registry-service", func(t *testing.T) {
 		t.Parallel()
 
-		db := pebbleutil.MustOpenMemory(nil)
-		rw := pebbleReaderWriter(db)
+		db := NewBTreeDatabase()
 		tm0 := time.Date(2025, 8, 7, 0, 0, 0, 0, time.UTC)
 
 		// check bounds
@@ -728,7 +718,7 @@ func TestKeyspaces(t *testing.T) {
 		assert.Equal(t, []byte{0x09}, upperBound)
 
 		for i := range 10 {
-			assert.NoError(t, registryServiceKeySpace.set(rw, registryServiceNode{
+			assert.NoError(t, registryServiceKeySpace.set(db, registryServiceNode{
 				kind:      registry.ServiceKind(i%2 + 1),
 				endpoint:  fmt.Sprintf("%d", i),
 				expiresAt: tm0,
@@ -746,9 +736,9 @@ func TestKeyspaces(t *testing.T) {
 			{{0x08, 0x02, '5'}, {0x00, 0x06, 0x3b, 0xbb, 0x23, 0x74, 0x20, 0x00}},
 			{{0x08, 0x02, '7'}, {0x00, 0x06, 0x3b, 0xbb, 0x23, 0x74, 0x20, 0x00}},
 			{{0x08, 0x02, '9'}, {0x00, 0x06, 0x3b, 0xbb, 0x23, 0x74, 0x20, 0x00}},
-		}, dumpDatabase(t, rw))
+		}, dumpDatabase(t, db))
 
-		nodes, err := iterutil.CollectWithError(registryServiceKeySpace.iterate(rw))
+		nodes, err := iterutil.CollectWithError(registryServiceKeySpace.iterate(db))
 		assert.NoError(t, err)
 		assert.Equal(t, []registryServiceNode{
 			{registry.ServiceKind_DATABROKER, "0", tm0},
@@ -764,12 +754,12 @@ func TestKeyspaces(t *testing.T) {
 		}, nodes)
 
 		for i := range 10 {
-			assert.NoError(t, registryServiceKeySpace.delete(rw, registry.ServiceKind(i%2+1), fmt.Sprintf("%d", i)))
+			assert.NoError(t, registryServiceKeySpace.delete(db, registry.ServiceKind(i%2+1), fmt.Sprintf("%d", i)))
 		}
 
-		assert.Empty(t, dumpDatabase(t, rw))
+		assert.Empty(t, dumpDatabase(t, db))
 
-		nodes, err = iterutil.CollectWithError(registryServiceKeySpace.iterate(rw))
+		nodes, err = iterutil.CollectWithError(registryServiceKeySpace.iterate(db))
 		assert.NoError(t, err)
 		assert.Empty(t, nodes)
 	})

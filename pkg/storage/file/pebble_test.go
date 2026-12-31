@@ -1,4 +1,4 @@
-package file_test
+package file
 
 import (
 	"os"
@@ -8,8 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/pomerium/pomerium/pkg/storage/file"
 )
 
 func TestOpenPebbleDB(t *testing.T) {
@@ -20,7 +18,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("empty", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := file.OpenPebbleDB("")
+		db, err := openPebbleDatabase("")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -29,7 +27,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("bare", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := file.OpenPebbleDB("file:")
+		db, err := openPebbleDatabase("file:")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -38,7 +36,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("empty path", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := file.OpenPebbleDB("file://")
+		db, err := openPebbleDatabase("file://")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -47,7 +45,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("absolute path", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := file.OpenPebbleDB(dir)
+		db, err := openPebbleDatabase(dir)
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "MANIFEST-000001"))

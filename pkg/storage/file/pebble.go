@@ -7,24 +7,21 @@ import (
 	"iter"
 	"net/url"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/cockroachdb/pebble/v2"
+	"go.opentelemetry.io/otel/metric"
 
 	"github.com/pomerium/pomerium/internal/fileutil"
 	"github.com/pomerium/pomerium/internal/log"
-	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/grpc/registry"
-	"github.com/pomerium/pomerium/pkg/health"
 	"github.com/pomerium/pomerium/pkg/pebbleutil"
-	"github.com/pomerium/pomerium/pkg/storage"
+	"github.com/pomerium/pomerium/pkg/storage/orderedkv"
+	"github.com/pomerium/pomerium/pkg/telemetry"
 )
 
-// OpenPebbleDB opens a pebble db for the given dsn string.
-func OpenPebbleDB(dsn string) (*pebble.DB, error) {
+// openPebbleDatabase opens a pebble db for the given dsn string.
+func openPebbleDatabase(dsn string) (*pebbleDatabase, error) {
 	// pick a default location
 	if dsn == "" || dsn == "file:" || dsn == "file://" {
 		dsn = "file://" + filepath.Join(fileutil.DataDir(), "databroker")
@@ -42,181 +39,41 @@ func OpenPebbleDB(dsn string) (*pebble.DB, error) {
 
 	switch u.Scheme {
 	case "memory":
-		return pebbleutil.MustOpenMemory(nil), nil
+		return newPebbleDatabase(pebbleutil.MustOpenMemory(nil)), nil
 	case "file":
 		log.Info().Str("path", u.Path).Msg("pebble: opening database")
 		db, err := pebbleutil.Open(u.Path, nil)
 		if err != nil {
 			return nil, fmt.Errorf("pebble: error opening database at %s: %w", u.Path, err)
 		}
-		return db, nil
+		return newPebbleDatabase(db), nil
 	default:
 		return nil, fmt.Errorf("pebble: unknown dsn scheme: %s", u.Scheme)
 	}
 }
 
-func (backend *Backend) init() error {
-	backend.initOnce.Do(func() {
-		backend.db, backend.initErr = OpenPebbleDB(backend.dsn)
-		if backend.initErr != nil {
-			return
-		}
-
-		rw := pebbleReaderWriter(backend.db)
-
-		err := migrate(rw)
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error migrating database: %w", err)
-			return
-		}
-
-		backend.serverVersion, err = metadataKeySpace.getServerVersion(rw)
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error getting server version: %w", err)
-			return
-		}
-
-		backend.earliestRecordVersion, err = recordChangeKeySpace.getFirstVersion(rw)
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error getting earliest record version: %w", err)
-			return
-		}
-
-		backend.latestRecordVersion, err = recordChangeKeySpace.getLastVersion(rw)
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error getting earliest record version: %w", err)
-			return
-		}
-
-		err = backend.initIndices()
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error initializing indices: %w", err)
-			return
-		}
-
-		backend.metricRegistration, err = backend.registerMetrics()
-		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error registering metrics: %w", err)
-			return
-		}
-	})
-	if backend.initErr != nil {
-		health.ReportError(
-			health.StorageBackend,
-			backend.initErr,
-			health.StrAttr("backend", "file"),
-		)
-	} else {
-		health.ReportRunning(
-			health.StorageBackend,
-			health.StrAttr("backend", "file"),
-		)
-	}
-	return backend.initErr
+type pebbleDatabase struct {
+	mu                 sync.RWMutex
+	db                 *pebble.DB
+	metricRegistration metric.Registration
 }
 
-func (backend *Backend) initIndices() error {
-	batch := backend.db.NewIndexedBatch()
-	defer func() { _ = batch.Close() }()
-
-	now := time.Now()
-	rw := pebbleReaderWriter(batch)
-
-	backend.options = make(map[string]*databrokerpb.Options)
-	for node, err := range optionsKeySpace.iterate(rw) {
-		if err != nil {
-			return fmt.Errorf("pebble: error iterating over options: %w", err)
-		}
-		backend.options[node.recordType] = node.options
-	}
-
-	backend.recordCIDRIndex = newRecordCIDRIndex()
-	for record, err := range recordKeySpace.iterateAll(rw) {
-		if err != nil {
-			return fmt.Errorf("pebble: error iterating over records: %w", err)
-		}
-
-		if prefix := storage.GetRecordIndexCIDR(record.GetData()); prefix != nil {
-			backend.recordCIDRIndex.add(recordCIDRNode{recordType: record.GetType(), recordID: record.GetId(), prefix: *prefix})
-		}
-	}
-
-	backend.registryServiceIndex = newRegistryServiceIndex()
-	for node, err := range registryServiceKeySpace.iterate(rw) {
-		if err != nil {
-			return fmt.Errorf("pebble: error iterating over registry services: %w", err)
-		}
-		if node.expiresAt.Before(now) {
-			err = registryServiceKeySpace.delete(rw, node.kind, node.endpoint)
-			if err != nil {
-				return fmt.Errorf("pebble: error deleting expired registry service: %w", err)
-			}
-		} else {
-			backend.registryServiceIndex.add(&registry.Service{Kind: node.kind, Endpoint: node.endpoint}, now, node.expiresAt.Sub(now))
-		}
-	}
-
-	err := batch.Commit(nil)
-	if err != nil {
-		return fmt.Errorf("pebble: error committing changes: %w", err)
-	}
-
-	return nil
+func newPebbleDatabase(db *pebble.DB) *pebbleDatabase {
+	return &pebbleDatabase{db: db}
 }
 
-type readOnlyTransaction struct {
-	Reader
+func (db *pebbleDatabase) Close() error {
+	return db.db.Close()
 }
 
-func (backend *Backend) withReadOnlyTransaction(fn func(tx readOnlyTransaction) error) error {
-	err := backend.init()
-	if err != nil {
-		return fmt.Errorf("pebble: error initializing: %w", err)
-	}
+func (db *pebbleDatabase) Update(fn func(orderedkv.ReaderWriter) error) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 
-	backend.mu.RLock()
-	defer backend.mu.RUnlock()
+	db.db.Metrics()
 
-	select {
-	case <-backend.closeCtx.Done():
-		return context.Cause(backend.closeCtx)
-	default:
-	}
-
-	err = fn(readOnlyTransaction{pebbleReader(backend.db)})
-
-	return err
-}
-
-type readWriteTransaction struct {
-	ReaderWriter
-
-	onCommitCallbacks []func()
-}
-
-func (tx *readWriteTransaction) onCommit(callback func()) {
-	tx.onCommitCallbacks = append(tx.onCommitCallbacks, callback)
-}
-
-func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransaction) error) error {
-	err := backend.init()
-	if err != nil {
-		return fmt.Errorf("pebble: error initializing: %w", err)
-	}
-
-	backend.mu.Lock()
-	defer backend.mu.Unlock()
-
-	select {
-	case <-backend.closeCtx.Done():
-		return context.Cause(backend.closeCtx)
-	default:
-	}
-
-	batch := backend.db.NewIndexedBatch()
-
-	tx := &readWriteTransaction{ReaderWriter: pebbleReaderWriter(batch)}
-	err = fn(tx)
+	batch := db.db.NewIndexedBatch()
+	err := fn(pebbleImpl{r: batch, w: batch})
 	if err != nil {
 		_ = batch.Close()
 		return err
@@ -224,69 +81,224 @@ func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransactio
 
 	err = batch.Commit(nil)
 	if err != nil {
-		return fmt.Errorf("pebble: error committing: %w", err)
-	}
-
-	for _, f := range slices.Backward(tx.onCommitCallbacks) {
-		f()
-	}
-
-	return err
-}
-
-type pebbleDatabase struct {
-	mu sync.RWMutex
-	db *pebble.DB
-}
-
-func newPebbleDatabase(db *pebble.DB) Database {
-	return &pebbleDatabase{db: db}
-}
-
-func (db *pebbleDatabase) Update(fn func(ReaderWriter) error) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	batch := db.db.NewIndexedBatch()
-	err := fn(pebbleReaderWriter(batch))
-	if err != nil {
-		return err
-	}
-
-	err = batch.Commit(nil)
-	if err != nil {
 		return err
 	}
 
 	return nil
 }
 
-func (db *pebbleDatabase) View(fn func(Reader) error) error {
+func (db *pebbleDatabase) View(fn func(orderedkv.Reader) error) error {
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	return fn(pebbleReader(db.db))
+	return fn(pebbleImpl{r: db.db})
+}
+
+func (db *pebbleDatabase) registerMetrics(telemetryProvider telemetry.Provider) (metric.Registration, error) {
+	m := telemetryProvider.Meter("")
+
+	blockCacheSize, err := m.Int64ObservableGauge("storage.pebble.block_cache.size",
+		metric.WithDescription("The number of bytes inuse by the cache."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	blockCacheCount, err := m.Int64ObservableGauge("storage.pebble.block_cache.count",
+		metric.WithDescription("The count of objects (blocks or tables) in the cache."),
+		metric.WithUnit("{object}"))
+	if err != nil {
+		return nil, err
+	}
+
+	blockCacheHits, err := m.Int64ObservableGauge("storage.pebble.block_cache.hits",
+		metric.WithDescription("The number of cache hits."),
+		metric.WithUnit("{hit}"))
+	if err != nil {
+		return nil, err
+	}
+
+	blockCacheMisses, err := m.Int64ObservableGauge("storage.pebble.block_cache.misses",
+		metric.WithDescription("The number of cache misses."),
+		metric.WithUnit("{miss}"))
+	if err != nil {
+		return nil, err
+	}
+
+	compactionCount, err := m.Int64ObservableGauge("storage.pebble.compactions",
+		metric.WithDescription("The total number of compactions, and per-compaction type counts."),
+		metric.WithUnit("{compaction}"))
+	if err != nil {
+		return nil, err
+	}
+
+	ingestionCount, err := m.Int64ObservableGauge("storage.pebble.ingestions",
+		metric.WithDescription("The total number of ingestions"),
+		metric.WithUnit("{ingestion}"))
+	if err != nil {
+		return nil, err
+	}
+
+	flushCount, err := m.Int64ObservableGauge("storage.pebble.flushes",
+		metric.WithDescription("The total number of flushes"),
+		metric.WithUnit("{flush}"))
+	if err != nil {
+		return nil, err
+	}
+
+	filterHits, err := m.Int64ObservableGauge("storage.pebble.filter.hits",
+		metric.WithDescription("The number of hits for the filter policy. This is the number of times the filter policy was successfully used to avoid access of a data block."),
+		metric.WithUnit("{hit}"))
+	if err != nil {
+		return nil, err
+	}
+
+	filterMisses, err := m.Int64ObservableGauge("storage.pebble.filter.misses",
+		metric.WithDescription("The number of misses for the filter policy. This is the number of times the filter policy was checked but was unable to filter an access of a data block."),
+		metric.WithUnit("{miss}"))
+	if err != nil {
+		return nil, err
+	}
+
+	memTableSize, err := m.Int64ObservableGauge("storage.pebble.mem_table.size",
+		metric.WithDescription("The number of bytes allocated by memtables and large (flushable) batches."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	memTableCount, err := m.Int64ObservableGauge("storage.pebble.mem_table.count",
+		metric.WithDescription("The count of memtables."),
+		metric.WithUnit("{mem_table}"))
+	if err != nil {
+		return nil, err
+	}
+
+	snapshotCount, err := m.Int64ObservableGauge("storage.pebble.snapshot.count",
+		metric.WithDescription("The number of currently open snapshots."),
+		metric.WithUnit("{snapshot}"))
+	if err != nil {
+		return nil, err
+	}
+
+	walFiles, err := m.Int64ObservableGauge("storage.pebble.wal.files",
+		metric.WithDescription("Number of live WAL files."),
+		metric.WithUnit("{file}"))
+	if err != nil {
+		return nil, err
+	}
+
+	walSize, err := m.Int64ObservableGauge("storage.pebble.wal.size",
+		metric.WithDescription("Size of the live data in the WAL files. Note that with WAL file recycling this is less than the actual on-disk size of the WAL files."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	diskSpaceUsage, err := m.Int64ObservableGauge("storage.pebble.disk_space_usage",
+		metric.WithDescription("DiskSpaceUsage returns the total disk space used by the database in bytes, including live and obsolete files. This only includes local files, i.e., remote files (as known to objstorage.Provider) are not included."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	virtualSSTables, err := m.Int64ObservableGauge("storage.pebble.virtual_sstables",
+		metric.WithDescription("NumVirtual is the number of virtual sstables in the latest version summed over every level in the lsm."),
+		metric.WithUnit("{sstable}"))
+	if err != nil {
+		return nil, err
+	}
+
+	virtualSize, err := m.Int64ObservableGauge("storage.pebble.virtual_size",
+		metric.WithDescription("VirtualSize is the sum of the sizes of the virtual sstables in the latest version. BackingTableSize - VirtualSize gives an estimate for the space amplification caused by not compacting virtual sstables."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	readAmplification, err := m.Int64ObservableGauge("storage.pebble.read_amplification",
+		metric.WithDescription("ReadAmp returns the current read amplification of the database. It's computed as the number of sublevels in L0 + the number of non-empty levels below L0."))
+	if err != nil {
+		return nil, err
+	}
+
+	totalSubLevels, err := m.Int64ObservableGauge("storage.pebble.sublevels",
+		metric.WithDescription("The number of sublevels. The sublevel count corresponds to the read amplification for the level. An empty level will have a sublevel count of 0, implying no read amplification. Only L0 will have a sublevel count other than 0 or 1."),
+		metric.WithUnit("{sublevel}"))
+	if err != nil {
+		return nil, err
+	}
+
+	totalTableCount, err := m.Int64ObservableGauge("storage.pebble.tables",
+		metric.WithDescription("The total count of sstables."),
+		metric.WithUnit("{table}"))
+	if err != nil {
+		return nil, err
+	}
+
+	totalTableSize, err := m.Int64ObservableGauge("storage.pebble.table_size",
+		metric.WithDescription("The total size in bytes of the sstables in the level. Note that if tables contain references to blob files, this quantity does not include the the size of the blob files or the referenced values."),
+		metric.WithUnit("By"))
+	if err != nil {
+		return nil, err
+	}
+
+	return m.RegisterCallback(
+		func(ctx context.Context, o metric.Observer) error {
+			db.mu.Lock()
+			pm := db.db.Metrics()
+			db.mu.Unlock()
+			o.ObserveInt64(blockCacheSize, pm.BlockCache.Size)
+			o.ObserveInt64(blockCacheCount, pm.BlockCache.Count)
+			o.ObserveInt64(blockCacheHits, pm.BlockCache.Hits)
+			o.ObserveInt64(blockCacheMisses, pm.BlockCache.Misses)
+			o.ObserveInt64(compactionCount, pm.Compact.Count)
+			o.ObserveInt64(ingestionCount, int64(pm.Ingest.Count))
+			o.ObserveInt64(flushCount, pm.Flush.Count)
+			o.ObserveInt64(filterHits, pm.Filter.Hits)
+			o.ObserveInt64(filterMisses, pm.Filter.Misses)
+			o.ObserveInt64(memTableSize, int64(pm.MemTable.Size))
+			o.ObserveInt64(memTableCount, pm.MemTable.Count)
+			o.ObserveInt64(snapshotCount, int64(pm.Snapshots.Count))
+			o.ObserveInt64(walFiles, pm.WAL.Files)
+			o.ObserveInt64(walSize, int64(pm.WAL.Size))
+			o.ObserveInt64(diskSpaceUsage, int64(pm.DiskSpaceUsage()))
+			o.ObserveInt64(virtualSSTables, int64(pm.NumVirtual()))
+			o.ObserveInt64(virtualSize, int64(pm.VirtualSize()))
+			o.ObserveInt64(readAmplification, int64(pm.ReadAmp()))
+			total := pm.Total()
+			o.ObserveInt64(totalSubLevels, int64(total.Sublevels))
+			o.ObserveInt64(totalTableCount, total.TablesCount)
+			o.ObserveInt64(totalTableSize, total.TablesSize)
+			return nil
+		},
+		blockCacheSize,
+		blockCacheCount,
+		blockCacheHits,
+		blockCacheMisses,
+		compactionCount,
+		ingestionCount,
+		flushCount,
+		filterHits,
+		filterMisses,
+		memTableSize,
+		memTableCount,
+		snapshotCount,
+		walFiles,
+		walSize,
+		diskSpaceUsage,
+		virtualSSTables,
+		virtualSize,
+		readAmplification,
+		totalSubLevels,
+		totalTableCount,
+		totalTableSize,
+	)
 }
 
 type pebbleImpl struct {
 	r pebble.Reader
 	w pebble.Writer
-}
-
-func pebbleReader(r pebble.Reader) Reader {
-	return pebbleImpl{r: r}
-}
-
-func pebbleReaderWriter(rw interface {
-	pebble.Reader
-	pebble.Writer
-},
-) ReaderWriter {
-	return pebbleImpl{r: rw, w: rw}
-}
-
-func pebbleWriter(w pebble.Writer) Writer {
-	return pebbleImpl{w: w}
 }
 
 func (i pebbleImpl) Delete(key []byte) error {
@@ -300,7 +312,7 @@ func (i pebbleImpl) DeleteRange(minKeyInclusive, maxKeyExclusive []byte) error {
 func (i pebbleImpl) Get(key []byte, fn func(value []byte) error) error {
 	v, c, err := i.r.Get(key)
 	if errors.Is(err, pebble.ErrNotFound) {
-		return ErrNotFound
+		return orderedkv.ErrNotFound
 	} else if err != nil {
 		return err
 	}

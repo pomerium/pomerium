@@ -1,4 +1,4 @@
-package file
+package orderedkv
 
 import (
 	"errors"
@@ -27,6 +27,7 @@ type ReaderWriter interface {
 }
 
 type Database interface {
+	Close() error
 	Update(fn func(ReaderWriter) error) error
 	View(fn func(Reader) error) error
 }
