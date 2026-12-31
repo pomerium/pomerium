@@ -4,27 +4,25 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/cockroachdb/pebble/v2"
-
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
-func migrate(db *pebble.DB) error {
+func migrate(rw ReaderWriter) error {
 	migrations := []func() error{
 		func() error {
 			return errors.Join(
-				metadataKeySpace.setServerVersion(db, cryptutil.NewRandomUInt64()),
+				metadataKeySpace.setServerVersion(rw, cryptutil.NewRandomUInt64()),
 			)
 		},
 		func() error {
 			return errors.Join(
-				metadataKeySpace.setCheckpointServerVersion(db, 0),
-				metadataKeySpace.setCheckpointRecordVersion(db, 0),
+				metadataKeySpace.setCheckpointServerVersion(rw, 0),
+				metadataKeySpace.setCheckpointRecordVersion(rw, 0),
 			)
 		},
 	}
 
-	current, err := metadataKeySpace.getMigration(db)
+	current, err := metadataKeySpace.getMigration(rw)
 	if errors.Is(err, ErrNotFound) {
 		current = 0
 	} else if err != nil {
@@ -37,7 +35,7 @@ func migrate(db *pebble.DB) error {
 			return fmt.Errorf("pebble: error migrating to version %d: %w", i+1, err)
 		}
 
-		err = metadataKeySpace.setMigration(db, i+1)
+		err = metadataKeySpace.setMigration(rw, i+1)
 		if err != nil {
 			return fmt.Errorf("pebble: error setting migration version %d: %w", i+1, err)
 		}

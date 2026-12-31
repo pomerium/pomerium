@@ -58,7 +58,7 @@ func (backend *Backend) iterateChangedRecords(
 			var records []*databrokerpb.Record
 			err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 				var err error
-				records, err = listChangedRecordsAfter(tx, recordType, afterRecordVersion)
+				records, err = listChangedRecordsAfter(pebbleReader(tx), recordType, afterRecordVersion)
 				return err
 			})
 			if err != nil {
@@ -109,7 +109,7 @@ func (backend *Backend) iterateLatestRecords(
 		var records []*databrokerpb.Record
 		err := backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 			var err error
-			records, err = backend.listLatestRecordsLocked(tx, recordType, filter)
+			records, err = backend.listLatestRecordsLocked(pebbleReader(tx), recordType, filter)
 			return err
 		})
 		if err != nil {
@@ -133,7 +133,7 @@ func (backend *Backend) iterateLatestRecords(
 }
 
 func (backend *Backend) iterateRecordsLocked(
-	r reader,
+	r Reader,
 	recordType string,
 ) iter.Seq2[*databrokerpb.Record, error] {
 	if recordType != "" {
@@ -143,7 +143,7 @@ func (backend *Backend) iterateRecordsLocked(
 }
 
 func (backend *Backend) iterateRecordsForIDLocked(
-	r reader,
+	r Reader,
 	recordType string,
 	recordID string,
 ) iter.Seq2[*databrokerpb.Record, error] {
@@ -173,7 +173,7 @@ func (backend *Backend) iterateRecordsForIDLocked(
 }
 
 func (backend *Backend) iterateRecordsForIndexLocked(
-	r reader,
+	r Reader,
 	recordType string,
 	indexValue string,
 ) iter.Seq2[*databrokerpb.Record, error] {
@@ -207,8 +207,8 @@ func (backend *Backend) iterateRecordsForIndexLocked(
 	return func(_ func(*databrokerpb.Record, error) bool) {}
 }
 
-func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r reader, idx getByIndex) iter.Seq2[*databrokerpb.Record, error] {
-	seq := indexableFieldsKeySpace.iterateIDs(pebbleReader(r), idx)
+func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r Reader, idx getByIndex) iter.Seq2[*databrokerpb.Record, error] {
+	seq := indexableFieldsKeySpace.iterateIDs(r, idx)
 
 	return func(yield func(*databrokerpb.Record, error) bool) {
 		for recordID, err := range seq {
@@ -245,7 +245,7 @@ func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r reader, idx get
 }
 
 func (backend *Backend) iterateRecordsForFilterLocked(
-	r reader,
+	r Reader,
 	recordType string,
 	filter storage.FilterExpression,
 ) iter.Seq2[*databrokerpb.Record, error] {
@@ -296,7 +296,7 @@ func (backend *Backend) iterateRecordsForFilterLocked(
 }
 
 func listChangedRecordsAfter(
-	r reader,
+	r Reader,
 	recordType string,
 	afterRecordVersion uint64,
 ) ([]*databrokerpb.Record, error) {

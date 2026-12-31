@@ -135,7 +135,7 @@ func (backend *Backend) Clean(
 	var anyExpired bool
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
 		var err error
-		anyExpired, err = backend.cleanLocked(tx, options)
+		anyExpired, err = backend.cleanLocked(pebbleReaderWriter(tx), options)
 		if anyExpired {
 			tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		}
@@ -156,7 +156,7 @@ func (backend *Backend) Clear(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.clearLocked(tx)
+		return backend.clearLocked(pebbleReaderWriter(tx))
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -175,7 +175,7 @@ func (backend *Backend) Get(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		record, err = backend.getRecordLocked(tx, recordType, recordID)
+		record, err = backend.getRecordLocked(pebbleReader(tx), recordType, recordID)
 		return err
 	})
 	if storage.IsNotFound(err) {
@@ -196,7 +196,7 @@ func (backend *Backend) GetCheckpoint(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		serverVersion, recordVersion, err = backend.getCheckpointLocked(tx)
+		serverVersion, recordVersion, err = backend.getCheckpointLocked(pebbleReader(tx))
 		return err
 	})
 	if err != nil {
@@ -238,7 +238,7 @@ func (backend *Backend) Lease(
 
 	err = backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
 		var err error
-		acquired, err = backend.leaseLocked(tx, leaseName, leaseID, ttl, metadata)
+		acquired, err = backend.leaseLocked(pebbleReaderWriter(tx), leaseName, leaseID, ttl, metadata)
 		return err
 	})
 	if err != nil {
@@ -257,7 +257,7 @@ func (backend *Backend) ListLeases(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		leases, err = backend.listLeasesLocked(tx)
+		leases, err = backend.listLeasesLocked(pebbleReader(tx))
 		return err
 	})
 	if err != nil {
@@ -276,7 +276,7 @@ func (backend *Backend) ListTypes(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		recordTypes, err = backend.listTypesLocked(tx)
+		recordTypes, err = backend.listTypesLocked(pebbleReader(tx))
 		return err
 	})
 	if err != nil {
@@ -299,7 +299,7 @@ func (backend *Backend) Put(
 		tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		var err error
 		serverVersion = backend.serverVersion
-		err = backend.putRecordsLocked(tx, records, storage.GetPutOptions(opts...))
+		err = backend.putRecordsLocked(pebbleReaderWriter(tx), records, storage.GetPutOptions(opts...))
 		return err
 	})
 	if err != nil {
@@ -322,7 +322,7 @@ func (backend *Backend) Patch(
 		tx.onCommit(func() { backend.onRecordChange.Broadcast(ctx) })
 		var err error
 		serverVersion = backend.serverVersion
-		patchedRecords, err = backend.patchRecordsLocked(tx, records, fields)
+		patchedRecords, err = backend.patchRecordsLocked(pebbleReaderWriter(tx), records, fields)
 		return err
 	})
 	if err != nil {
@@ -342,7 +342,7 @@ func (backend *Backend) SetCheckpoint(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.setCheckpointLocked(tx, serverVersion, recordVersion)
+		return backend.setCheckpointLocked(pebbleReaderWriter(tx), serverVersion, recordVersion)
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -361,7 +361,7 @@ func (backend *Backend) SetOptions(
 	defer op.Complete()
 
 	err := backend.withReadWriteTransaction(func(tx *readWriteTransaction) error {
-		return backend.setOptionsLocked(tx, recordType, options)
+		return backend.setOptionsLocked(pebbleReaderWriter(tx), recordType, options)
 	})
 	if err != nil {
 		return op.Failure(err)
@@ -405,7 +405,7 @@ func (backend *Backend) Versions(
 
 	err = backend.withReadOnlyTransaction(func(tx readOnlyTransaction) error {
 		var err error
-		serverVersion, earliestRecordVersion, latestRecordVersion, err = backend.versionsLocked(tx)
+		serverVersion, earliestRecordVersion, latestRecordVersion, err = backend.versionsLocked(pebbleReader(tx))
 		return err
 	})
 	if err != nil {
@@ -416,7 +416,7 @@ func (backend *Backend) Versions(
 }
 
 func (backend *Backend) cleanLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	options storage.CleanOptions,
 ) (anyExpired bool, err error) {
 	// iterate over the record changes, deleting any before RemoveRecordChangesBefore
@@ -447,7 +447,7 @@ func (backend *Backend) cleanLocked(
 }
 
 func (backend *Backend) cleanExpiredRecordsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	options storage.CleanOptions,
 ) (anyDeleted bool, err error) {
 	now := time.Now()
@@ -478,7 +478,7 @@ func (backend *Backend) cleanExpiredRecordsLocked(
 }
 
 func (backend *Backend) clearLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 ) error {
 	newServerVersion := cryptutil.NewRandomUInt64()
 	err := errors.Join(
@@ -487,7 +487,7 @@ func (backend *Backend) clearLocked(
 		recordIndexByTypeVersionKeySpace.deleteAll(rw),
 		recordChangeKeySpace.deleteAll(rw),
 		recordChangeIndexByTypeKeySpace.deleteAll(rw),
-		indexableFieldsKeySpace.deleteAll(pebbleWriter(rw)),
+		indexableFieldsKeySpace.deleteAll(rw),
 		metadataKeySpace.setServerVersion(rw, newServerVersion),
 		metadataKeySpace.setCheckpointServerVersion(rw, 0),
 		metadataKeySpace.setCheckpointRecordVersion(rw, 0),
@@ -507,7 +507,7 @@ func (backend *Backend) clearLocked(
 }
 
 func (backend *Backend) deleteRecordLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	recordType, recordID string,
 ) error {
 	record, err := recordKeySpace.get(rw, recordType, recordID)
@@ -557,7 +557,7 @@ func (backend *Backend) deleteRecordLocked(
 }
 
 func (backend *Backend) enforceOptionsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	recordType string,
 ) error {
 	options, ok := backend.options[recordType]
@@ -588,9 +588,7 @@ func (backend *Backend) enforceOptionsLocked(
 	return nil
 }
 
-func (backend *Backend) getCheckpointLocked(
-	r reader,
-) (serverVersion, recordVersion uint64, err error) {
+func (backend *Backend) getCheckpointLocked(r Reader) (serverVersion, recordVersion uint64, err error) {
 	serverVersion, err = metadataKeySpace.getCheckpointServerVersion(r)
 	if err != nil {
 		return 0, 0, err
@@ -611,7 +609,7 @@ func (backend *Backend) getOptionsLocked(recordType string) (*databrokerpb.Optio
 }
 
 func (backend *Backend) getRecordLocked(
-	r reader,
+	r Reader,
 	recordType, recordID string,
 ) (*databrokerpb.Record, error) {
 	record, err := recordKeySpace.get(r, recordType, recordID)
@@ -627,7 +625,7 @@ func (backend *Backend) getRecordLocked(
 }
 
 func (backend *Backend) leaseLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	leaseName, leaseID string,
 	ttl time.Duration,
 	metadata *structpb.Struct,
@@ -658,7 +656,7 @@ func (backend *Backend) leaseLocked(
 }
 
 func (backend *Backend) listLatestRecordsLocked(
-	r reader,
+	r Reader,
 	recordType string,
 	filter storage.FilterExpression,
 ) ([]*databrokerpb.Record, error) {
@@ -666,13 +664,13 @@ func (backend *Backend) listLatestRecordsLocked(
 }
 
 func (backend *Backend) listLeasesLocked(
-	r reader,
+	r Reader,
 ) ([]*databrokerpb.Lease, error) {
 	return iterutil.CollectWithError(leaseKeySpace.iterate(r))
 }
 
 func (backend *Backend) listTypesLocked(
-	r reader,
+	r Reader,
 ) ([]string, error) {
 	var recordTypes []string
 	for recordType, err := range recordKeySpace.iterateTypes(r) {
@@ -685,7 +683,7 @@ func (backend *Backend) listTypesLocked(
 }
 
 func (backend *Backend) patchRecordLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	record *databrokerpb.Record,
 	fields *fieldmaskpb.FieldMask,
 ) error {
@@ -703,7 +701,7 @@ func (backend *Backend) patchRecordLocked(
 }
 
 func (backend *Backend) patchRecordsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	records []*databrokerpb.Record,
 	fields *fieldmaskpb.FieldMask,
 ) (patchedRecords []*databrokerpb.Record, err error) {
@@ -737,7 +735,7 @@ func (backend *Backend) patchRecordsLocked(
 }
 
 func (backend *Backend) putRecordsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	records []*databrokerpb.Record,
 	options storage.PutOptions,
 ) (err error) {
@@ -780,7 +778,7 @@ func (backend *Backend) putRecordsLocked(
 // checkRecordVersionsLocked returns databrokerpb.ErrRecordVersionMismatch unless
 // every record's Version equals the version currently stored (0 when absent).
 func (backend *Backend) checkRecordVersionsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	records []*databrokerpb.Record,
 ) error {
 	for _, record := range records {
@@ -801,7 +799,7 @@ func (backend *Backend) checkRecordVersionsLocked(
 }
 
 func (backend *Backend) setCheckpointLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	serverVersion uint64,
 	recordVersion uint64,
 ) error {
@@ -812,7 +810,7 @@ func (backend *Backend) setCheckpointLocked(
 }
 
 func (backend *Backend) setOptionsLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	recordType string,
 	options *databrokerpb.Options,
 ) error {
@@ -820,7 +818,7 @@ func (backend *Backend) setOptionsLocked(
 	toDelete, toAdd := slicesutil.Difference(existingOpts.GetIndexableFields(), options.GetIndexableFields())
 
 	for _, field := range toDelete {
-		if err := indexableFieldsKeySpace.deleteByIndex(pebbleWriter(rw), recordType, field); err != nil {
+		if err := indexableFieldsKeySpace.deleteByIndex(rw, recordType, field); err != nil {
 			return err
 		}
 	}
@@ -850,7 +848,7 @@ func (backend *Backend) setOptionsLocked(
 }
 
 // deleteIndexLocked only fails when the delete operation on the keyspace fails
-func (backend *Backend) deleteIndexLocked(w writer, record *databrokerpb.Record) error {
+func (backend *Backend) deleteIndexLocked(w Writer, record *databrokerpb.Record) error {
 	opts, ok := backend.options[record.Type]
 	if !ok {
 		return nil
@@ -865,7 +863,7 @@ func (backend *Backend) deleteIndexLocked(w writer, record *databrokerpb.Record)
 		return nil
 	}
 	for field, fieldVal := range m {
-		if err := indexableFieldsKeySpace.delete(pebbleWriter(w), index{
+		if err := indexableFieldsKeySpace.delete(w, index{
 			recordType: record.GetType(),
 			field:      field,
 			fieldValue: fieldVal,
@@ -878,7 +876,7 @@ func (backend *Backend) deleteIndexLocked(w writer, record *databrokerpb.Record)
 }
 
 // setIndexLocked only return an error when the keyspace write fails.
-func (backend *Backend) setIndexLocked(w writer, record *databrokerpb.Record, fieldOverride ...[]string) error {
+func (backend *Backend) setIndexLocked(w Writer, record *databrokerpb.Record, fieldOverride ...[]string) error {
 	if len(fieldOverride) > 1 {
 		panic("passed in multiple field override lists")
 	}
@@ -901,7 +899,7 @@ func (backend *Backend) setIndexLocked(w writer, record *databrokerpb.Record, fi
 		return nil
 	}
 	for field, fieldVal := range m {
-		if err := indexableFieldsKeySpace.set(pebbleWriter(w), index{
+		if err := indexableFieldsKeySpace.set(w, index{
 			recordType: record.GetType(),
 			field:      field,
 			fieldValue: fieldVal,
@@ -914,7 +912,7 @@ func (backend *Backend) setIndexLocked(w writer, record *databrokerpb.Record, fi
 }
 
 func (backend *Backend) updateRecordLocked(
-	rw readerWriter,
+	rw ReaderWriter,
 	record *databrokerpb.Record,
 ) error {
 	if record.GetDeletedAt() != nil {
@@ -981,7 +979,7 @@ func (backend *Backend) syncLatestLocked(
 }
 
 func (backend *Backend) versionsLocked(
-	_ reader,
+	_ Reader,
 ) (serverVersion, earliestRecordVersion, latestRecordVersion uint64, err error) {
 	return backend.serverVersion, backend.earliestRecordVersion, backend.latestRecordVersion, nil
 }

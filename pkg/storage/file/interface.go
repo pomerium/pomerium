@@ -21,6 +21,11 @@ type Writer interface {
 	Set(key, value []byte) error
 }
 
+type ReaderWriter interface {
+	Reader
+	Writer
+}
+
 func deletePrefix(w Writer, prefix []byte) error {
 	return w.DeleteRange(prefix, pebbleutil.PrefixToUpperBound(prefix))
 }

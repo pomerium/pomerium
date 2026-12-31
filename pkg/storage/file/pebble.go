@@ -54,19 +54,6 @@ func OpenPebbleDB(dsn string) (*pebble.DB, error) {
 	}
 }
 
-type (
-	reader interface {
-		pebble.Reader
-	}
-	writer interface {
-		pebble.Writer
-	}
-	readerWriter interface {
-		reader
-		writer
-	}
-)
-
 func (backend *Backend) init() error {
 	backend.initOnce.Do(func() {
 		backend.db, backend.initErr = OpenPebbleDB(backend.dsn)
@@ -74,25 +61,27 @@ func (backend *Backend) init() error {
 			return
 		}
 
-		err := migrate(backend.db)
+		rw := pebbleReaderWriter(backend.db)
+
+		err := migrate(rw)
 		if err != nil {
 			backend.initErr = fmt.Errorf("pebble: error migrating database: %w", err)
 			return
 		}
 
-		backend.serverVersion, err = metadataKeySpace.getServerVersion(backend.db)
+		backend.serverVersion, err = metadataKeySpace.getServerVersion(rw)
 		if err != nil {
 			backend.initErr = fmt.Errorf("pebble: error getting server version: %w", err)
 			return
 		}
 
-		backend.earliestRecordVersion, err = recordChangeKeySpace.getFirstVersion(backend.db)
+		backend.earliestRecordVersion, err = recordChangeKeySpace.getFirstVersion(rw)
 		if err != nil {
 			backend.initErr = fmt.Errorf("pebble: error getting earliest record version: %w", err)
 			return
 		}
 
-		backend.latestRecordVersion, err = recordChangeKeySpace.getLastVersion(backend.db)
+		backend.latestRecordVersion, err = recordChangeKeySpace.getLastVersion(rw)
 		if err != nil {
 			backend.initErr = fmt.Errorf("pebble: error getting earliest record version: %w", err)
 			return
@@ -130,9 +119,10 @@ func (backend *Backend) initIndices() error {
 	defer func() { _ = batch.Close() }()
 
 	now := time.Now()
+	rw := pebbleReaderWriter(batch)
 
 	backend.options = make(map[string]*databrokerpb.Options)
-	for node, err := range optionsKeySpace.iterate(backend.db) {
+	for node, err := range optionsKeySpace.iterate(rw) {
 		if err != nil {
 			return fmt.Errorf("pebble: error iterating over options: %w", err)
 		}
@@ -140,7 +130,7 @@ func (backend *Backend) initIndices() error {
 	}
 
 	backend.recordCIDRIndex = newRecordCIDRIndex()
-	for record, err := range recordKeySpace.iterateAll(backend.db) {
+	for record, err := range recordKeySpace.iterateAll(rw) {
 		if err != nil {
 			return fmt.Errorf("pebble: error iterating over records: %w", err)
 		}
@@ -151,12 +141,12 @@ func (backend *Backend) initIndices() error {
 	}
 
 	backend.registryServiceIndex = newRegistryServiceIndex()
-	for node, err := range registryServiceKeySpace.iterate(backend.db) {
+	for node, err := range registryServiceKeySpace.iterate(rw) {
 		if err != nil {
 			return fmt.Errorf("pebble: error iterating over registry services: %w", err)
 		}
 		if node.expiresAt.Before(now) {
-			err = registryServiceKeySpace.delete(batch, node.kind, node.endpoint)
+			err = registryServiceKeySpace.delete(rw, node.kind, node.endpoint)
 			if err != nil {
 				return fmt.Errorf("pebble: error deleting expired registry service: %w", err)
 			}
@@ -174,7 +164,7 @@ func (backend *Backend) initIndices() error {
 }
 
 type readOnlyTransaction struct {
-	reader
+	pebble.Reader
 }
 
 func (backend *Backend) withReadOnlyTransaction(fn func(tx readOnlyTransaction) error) error {
@@ -250,6 +240,14 @@ type pebbleImpl struct {
 
 func pebbleReader(r pebble.Reader) Reader {
 	return pebbleImpl{r: r}
+}
+
+func pebbleReaderWriter(rw interface {
+	pebble.Reader
+	pebble.Writer
+},
+) ReaderWriter {
+	return pebbleImpl{r: rw, w: rw}
 }
 
 func pebbleWriter(w pebble.Writer) Writer {

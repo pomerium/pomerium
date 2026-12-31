@@ -176,7 +176,7 @@ func (backend *Backend) registerMetrics() (metric.Registration, error) {
 	return m.RegisterCallback(func(ctx context.Context, o metric.Observer) error {
 		backend.mu.RLock()
 		pm := backend.db.Metrics()
-		serverVersion, recordVersion, err := backend.getCheckpointLocked(backend.db)
+		serverVersion, recordVersion, err := backend.getCheckpointLocked(pebbleReader(backend.db))
 		attrs := backend.metricAttributes
 		backend.mu.RUnlock()
 

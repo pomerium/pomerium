@@ -13,8 +13,9 @@ func TestMigrate(t *testing.T) {
 	t.Parallel()
 
 	db := pebbleutil.MustOpenMemory(nil)
-	require.NoError(t, migrate(db))
-	kvs := dumpDatabase(t, db)
+	rw := pebbleReaderWriter(db)
+	require.NoError(t, migrate(rw))
+	kvs := dumpDatabase(t, rw)
 	if assert.Len(t, kvs, 4) {
 		assert.Equal(t, []byte{0x02, 0x01}, kvs[0][0],
 			"should set server version")

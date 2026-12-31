@@ -103,7 +103,7 @@ func (backend *Backend) putRegistryServicesLocked(tx *readWriteTransaction, svcs
 	now := time.Now()
 	// update the services in pebble
 	for _, svc := range svcs {
-		err := registryServiceKeySpace.set(tx, registryServiceNode{
+		err := registryServiceKeySpace.set(pebbleReaderWriter(tx), registryServiceNode{
 			kind:      svc.GetKind(),
 			endpoint:  svc.GetEndpoint(),
 			expiresAt: now.Add(ttl),
