@@ -463,9 +463,12 @@ func (backend *Backend) init(ctx context.Context) (serverVersion uint64, pool *p
 		return serverVersion, nil, err
 	}
 
-	if backend.cfg.tracerProvider != nil {
+	var statsOptions []otelpgx.StatsOption
+	if backend.cfg.telemetryProvider != nil {
 		config.ConnConfig.Tracer = otelpgx.NewTracer(
-			otelpgx.WithTracerProvider(backend.cfg.tracerProvider))
+			otelpgx.WithTracerProvider(backend.cfg.telemetryProvider), otelpgx.WithMeterProvider(backend.cfg.telemetryProvider))
+		statsOptions = append(statsOptions,
+			otelpgx.WithStatsMeterProvider(backend.cfg.telemetryProvider))
 	}
 
 	pool, err = pgxpool.NewWithConfig(context.Background(), config)
@@ -473,7 +476,7 @@ func (backend *Backend) init(ctx context.Context) (serverVersion uint64, pool *p
 		return serverVersion, nil, fmt.Errorf("error creating pgxpool: %w", err)
 	}
 
-	err = otelpgx.RecordStats(pool)
+	err = otelpgx.RecordStats(pool, statsOptions...)
 	if err != nil {
 		return serverVersion, nil, fmt.Errorf("error recording stats: %w", err)
 	}

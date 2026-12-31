@@ -11,7 +11,6 @@ import (
 	"connectrpc.com/connect"
 	"github.com/cenkalti/backoff/v4"
 	"github.com/rs/zerolog"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -69,11 +68,11 @@ func WithFollowerHealthAttrs(attrs ...health.Attr) FollowerOption {
 // NewClusteredFollowerServer creates a new clustered follower databroker
 // server. A clustered follower server forwards all requests to a leader
 // databroker via the passed client connection.
-func NewClusteredFollowerServer(tracerProvider oteltrace.TracerProvider, local Server, leaderCC grpc.ClientConnInterface, opts ...FollowerOption) Server {
+func NewClusteredFollowerServer(telemetryProvider telemetry.Provider, local Server, leaderCC grpc.ClientConnInterface, opts ...FollowerOption) Server {
 	options := &FollowerOptions{}
 	options.Apply(opts...)
 	srv := &clusteredFollowerServer{
-		telemetry:        *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "databroker-clustered-follower-server"),
+		telemetry:        *telemetry.NewComponent(telemetryProvider, zerolog.DebugLevel, "databroker-clustered-follower-server"),
 		leaderCC:         leaderCC,
 		leader:           NewForwardingServer(leaderCC),
 		local:            local,

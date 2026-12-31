@@ -7,8 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/iterutil"
 	"github.com/pomerium/pomerium/pkg/storage"
@@ -19,7 +19,7 @@ import (
 func TestBackend(t *testing.T) {
 	t.Parallel()
 
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	t.Cleanup(func() { backend.Close() })
 
 	storagetest.TestBackend(t, backend)
@@ -28,7 +28,7 @@ func TestBackend(t *testing.T) {
 func TestIndexing(t *testing.T) {
 	t.Parallel()
 
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	t.Cleanup(func() { backend.Close() })
 
 	storagetest.TestIndexing(t, backend)
@@ -37,7 +37,7 @@ func TestIndexing(t *testing.T) {
 func TestSyncOldRecords(t *testing.T) {
 	t.Parallel()
 
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	t.Cleanup(func() { backend.Close() })
 
 	storagetest.TestSyncOldRecords(t, backend)
@@ -47,7 +47,7 @@ func TestExpiry(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	defer func() { _ = backend.Close() }()
 
 	serverVersion, _, _, err := backend.Versions(ctx)
@@ -82,7 +82,7 @@ func TestExpiry(t *testing.T) {
 func TestFilter(t *testing.T) {
 	t.Parallel()
 
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	t.Cleanup(func() { _ = backend.Close() })
 
 	storagetest.TestFilter(t, backend)
@@ -91,14 +91,14 @@ func TestFilter(t *testing.T) {
 func TestClear(t *testing.T) {
 	t.Parallel()
 
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	t.Cleanup(func() { _ = backend.Close() })
 
 	storagetest.TestClear(t, backend)
 }
 
 func BenchmarkPut(b *testing.B) {
-	backend := inmemory.New(noop.NewTracerProvider())
+	backend := inmemory.New(telemetry.NewNoopProvider())
 	defer func() { _ = backend.Close() }()
 
 	storagetest.BenchmarkPut(b, backend)

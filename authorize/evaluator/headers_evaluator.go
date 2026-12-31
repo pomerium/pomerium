@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/logfields"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
@@ -32,12 +33,12 @@ type HeadersEvaluator struct {
 }
 
 // NewHeadersEvaluator creates a new HeadersEvaluator.
-func NewHeadersEvaluator(store *store.Store) *HeadersEvaluator {
+func NewHeadersEvaluator(telemetryProvider telemetry.Provider, store *store.Store) *HeadersEvaluator {
 	return &HeadersEvaluator{
-		evaluationCount: metrics.Int64Counter("authorize.header_evaluator.evaluations",
+		evaluationCount: metrics.Int64Counter(telemetryProvider, "authorize.header_evaluator.evaluations",
 			metric.WithDescription("Number of header evaluations."),
 			metric.WithUnit("{evaluation}")),
-		evaluationDuration: metrics.Int64Histogram("authorize.header_evaluator.evaluation.duration",
+		evaluationDuration: metrics.Int64Histogram(telemetryProvider, "authorize.header_evaluator.evaluation.duration",
 			metric.WithDescription("Duration of header evaluation."),
 			metric.WithUnit("ms")),
 

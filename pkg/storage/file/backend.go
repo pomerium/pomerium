@@ -14,7 +14,6 @@ import (
 	"github.com/rs/zerolog"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -74,9 +73,9 @@ func WithMetricAttributes(attrs ...attribute.KeyValue) Option {
 }
 
 // New creates a new Backend.
-func New(tracerProvider oteltrace.TracerProvider, dsn string, opts ...Option) *Backend {
+func New(telemetryProvider telemetry.Provider, dsn string, opts ...Option) *Backend {
 	backend := &Backend{
-		telemetry:        *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "storage.pebble"),
+		telemetry:        *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "storage.pebble"),
 		dsn:              dsn,
 		onRecordChange:   signal.New(),
 		onServiceChange:  signal.New(),

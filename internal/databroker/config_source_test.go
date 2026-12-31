@@ -11,11 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/signal"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -44,7 +44,7 @@ func TestConfigSource(t *testing.T) {
 	defer func() { _ = li.Close() }()
 	_, outboundPort, _ := net.SplitHostPort(li.Addr().String())
 
-	srv := NewBackendServer(noop.NewTracerProvider())
+	srv := NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 
 	s := grpc.NewServer()
@@ -69,7 +69,7 @@ func TestConfigSource(t *testing.T) {
 	baseSource := config.NewStaticSource(cfg)
 	done := signal.New()
 	ch := done.Bind()
-	NewConfigSource(ctx, noop.NewTracerProvider(), baseSource, EnableConfigValidation(true),
+	NewConfigSource(ctx, telemetry.NewNoopProvider(), baseSource, EnableConfigValidation(true),
 		func(ctx context.Context, cfg *config.Config) {
 			if len(cfg.Options.AdditionalPolicies) == 1 {
 				done.Broadcast(ctx)
@@ -109,7 +109,7 @@ func TestConfigSource(t *testing.T) {
 
 func TestAllDBConfigs(t *testing.T) {
 	baseSource := config.NewStaticSource(config.New(nil))
-	src := NewConfigSource(t.Context(), noop.NewTracerProvider(), baseSource, EnableConfigValidation(false))
+	src := NewConfigSource(t.Context(), telemetry.NewNoopProvider(), baseSource, EnableConfigValidation(false))
 
 	insert := func(m map[string]dbConfig, cfgs ...dbConfig) {
 		for _, cfg := range cfgs {

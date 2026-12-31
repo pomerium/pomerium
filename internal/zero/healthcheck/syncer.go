@@ -12,7 +12,8 @@ import (
 
 func (c *Checker) ConfigSyncer(ctx context.Context) error {
 	syncer := databrokerutil.NewSyncer(ctx, "zero-health-check", c,
-		databrokerutil.WithTypeURL(protoutil.GetTypeURL(new(configpb.Config))))
+		databrokerutil.WithTypeURL(protoutil.GetTypeURL(new(configpb.Config))),
+		databrokerutil.WithSyncerTelemetryProvider(c.telemetryProvider))
 	return syncer.Run(ctx)
 }
 

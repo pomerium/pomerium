@@ -9,7 +9,6 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 	grpc "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -18,6 +17,7 @@ import (
 	"google.golang.org/protobuf/types/known/structpb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker/mock_databroker"
@@ -30,7 +30,7 @@ func TestSyncQuerier(t *testing.T) {
 
 	ctx := testutil.GetContext(t, 10*time.Minute)
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
@@ -141,7 +141,7 @@ func TestSyncQuerierCancellable(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.GetContext(t, 10*time.Minute)
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 
 	t.Cleanup(srv.Stop)
 

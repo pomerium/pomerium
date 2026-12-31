@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 
 	"github.com/pomerium/pomerium/internal/telemetry"
@@ -74,9 +73,9 @@ type clientManager struct {
 }
 
 // NewClientManager creates a new ClientManager.
-func NewClientManager(tracerProvider oteltrace.TracerProvider, options ...ClientManagerOption) ClientManager {
+func NewClientManager(telemetryProvider telemetry.Provider, options ...ClientManagerOption) ClientManager {
 	return &clientManager{
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "grpc-client-manager"),
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "grpc-client-manager"),
 		active:    make(map[string]*clientManagerActiveClient),
 		idle:      make(map[string]*clientManagerIdleClient),
 		cfg:       getClientManagerConfig(options...),

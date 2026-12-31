@@ -8,25 +8,29 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
 
 type Checker struct {
-	bootstrap        config.Source
-	databrokerClient databroker.DataBrokerServiceClient
-	forceCheck       chan struct{}
-	configs          atomic.Value
+	telemetryProvider telemetry.Provider
+	bootstrap         config.Source
+	databrokerClient  databroker.DataBrokerServiceClient
+	forceCheck        chan struct{}
+	configs           atomic.Value
 }
 
 func NewChecker(
+	telemetryProvider telemetry.Provider,
 	bootstrap config.Source,
 	databrokerClient databroker.DataBrokerServiceClient,
 ) *Checker {
 	c := &Checker{
-		bootstrap:        bootstrap,
-		databrokerClient: databrokerClient,
-		forceCheck:       make(chan struct{}, 1),
+		telemetryProvider: telemetryProvider,
+		bootstrap:         bootstrap,
+		databrokerClient:  databrokerClient,
+		forceCheck:        make(chan struct{}, 1),
 	}
 	return c
 }

@@ -10,7 +10,6 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/volatiletech/null/v9"
 	"go.opentelemetry.io/otel/attribute"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -55,12 +54,12 @@ type storageMetricAttributeSetter interface {
 
 // NewClusteredServer creates a new clustered server. A clustered server is
 // either a follower, a leader, or in an erroring state.
-func NewClusteredServer(tracerProvider oteltrace.TracerProvider, local Server, cfg *config.Config) Server {
+func NewClusteredServer(telemetryProvider telemetry.Provider, local Server, cfg *config.Config) Server {
 	srv := &clusteredServer{
-		telemetry:      *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "databroker-clustered-server"),
+		telemetry:      *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "databroker-clustered-server"),
 		local:          local,
-		clientManager:  NewClientManager(tracerProvider),
-		streamLayer:    raft.NewStreamLayer(tracerProvider),
+		clientManager:  NewClientManager(telemetryProvider),
+		streamLayer:    raft.NewStreamLayer(telemetryProvider),
 		currentOptions: cfg.Options.DataBroker,
 	}
 	srv.activeCtx, srv.activeCancel = context.WithCancelCause(context.Background())
@@ -566,7 +565,7 @@ func (srv *clusteredServer) updateLeaderElectorLocked() {
 	// if there's a raft bind address, use raft to determine the leader
 	if srv.currentOptions.RaftBindAddress.IsValid() {
 		log.Ctx(ctx).Info().Msg("using raft leader elector")
-		srv.currentLeaderElector = NewRaftLeaderElector(srv.telemetry.GetTracerProvider(), srv.streamLayer, srv.currentOptions, srv.OnLeaderChange)
+		srv.currentLeaderElector = NewRaftLeaderElector(srv.telemetry.GetProvider(), srv.streamLayer, srv.currentOptions, srv.OnLeaderChange)
 		return
 	}
 
@@ -649,7 +648,7 @@ func (srv *clusteredServer) updateServerLocked() {
 		srv.currentServer = NewClusteredLeaderServer(srv.local)
 	} else {
 		log.Ctx(ctx).Info().Msg("node is a follower")
-		srv.currentServer = NewClusteredFollowerServer(srv.telemetry.GetTracerProvider(), srv.local, srv.clientManager.GetClient(leaderGRPCAddress.String))
+		srv.currentServer = NewClusteredFollowerServer(srv.telemetry.GetProvider(), srv.local, srv.clientManager.GetClient(leaderGRPCAddress.String))
 	}
 }
 

@@ -8,14 +8,14 @@ import (
 	envoy_common_ratelimit_v3 "github.com/envoyproxy/go-control-plane/envoy/extensions/common/ratelimit/v3"
 	envoy_service_ratelimit_v3 "github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3"
 	"github.com/stretchr/testify/assert"
-	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/ssh/ratelimit"
 )
 
 func TestRateLimiter(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
-		rls := ratelimit.NewRateLimiter(noop.NewTracerProvider(), nil)
+		rls := ratelimit.NewRateLimiter(telemetry.NewNoopProvider(), nil)
 
 		resp, err := rls.ShouldRateLimit(t.Context(), &envoy_service_ratelimit_v3.RateLimitRequest{
 			Domain: "a",
@@ -41,7 +41,7 @@ func TestRateLimiter(t *testing.T) {
 	})
 
 	t.Run("override", func(t *testing.T) {
-		rlsBad := ratelimit.NewRateLimiter(noop.NewTracerProvider(), &fakeRateLimitServer{})
+		rlsBad := ratelimit.NewRateLimiter(telemetry.NewNoopProvider(), &fakeRateLimitServer{})
 		resp, err := rlsBad.ShouldRateLimit(t.Context(), &envoy_service_ratelimit_v3.RateLimitRequest{
 			Domain: "a",
 			Descriptors: []*envoy_common_ratelimit_v3.RateLimitDescriptor{

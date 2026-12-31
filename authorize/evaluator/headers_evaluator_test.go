@@ -26,6 +26,7 @@ import (
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/httputil"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
@@ -63,7 +64,7 @@ func BenchmarkHeadersEvaluator(b *testing.B) {
 	s.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("email", "groups", "user", "CUSTOM_KEY"))
 	s.UpdateSigningKey(privateJWK)
 
-	e := NewHeadersEvaluator(s)
+	e := NewHeadersEvaluator(telemetry.NewNoopProvider(), s)
 
 	req := &Request{
 		HTTP: RequestHTTP{
@@ -107,7 +108,7 @@ func TestHeadersEvaluator(t *testing.T) {
 		store := store.New()
 		store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user", "CUSTOM_KEY"))
 		store.UpdateSigningKey(privateJWK)
-		e := NewHeadersEvaluator(store)
+		e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 		return e.Evaluate(ctx, input, rego.EvalTime(iat))
 	}
 
@@ -534,7 +535,7 @@ func TestHeadersEvaluator(t *testing.T) {
 			store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user"))
 			store.UpdateSigningKey(privateJWK)
 			store.UpdateMCPAccessTokenProvider(mockProvider)
-			e := NewHeadersEvaluator(store)
+			e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 			return e.Evaluate(ctx, input, rego.EvalTime(iat))
 		}
 
@@ -670,7 +671,7 @@ func TestHeadersEvaluator(t *testing.T) {
 			store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user"))
 			store.UpdateSigningKey(privateJWK)
 			// Don't set MCP provider
-			e := NewHeadersEvaluator(store)
+			e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 
 			output, err := e.Evaluate(ctx, &Request{
 				Policy: &config.Policy{
@@ -698,7 +699,7 @@ func TestHeadersEvaluator(t *testing.T) {
 			store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user"))
 			store.UpdateSigningKey(privateJWK)
 			store.UpdateMCPAccessTokenProvider(errorProvider)
-			e := NewHeadersEvaluator(store)
+			e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 
 			_, err := e.Evaluate(ctx, &Request{
 				Policy: &config.Policy{
@@ -725,7 +726,7 @@ func TestHeadersEvaluator_JWTIssuerFormat(t *testing.T) {
 
 	eval := func(_ *testing.T, input *Request) (*HeadersResponse, error) {
 		ctx := t.Context()
-		e := NewHeadersEvaluator(store)
+		e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 		return e.Evaluate(ctx, input)
 	}
 
@@ -930,7 +931,7 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 				&session.Session{Id: "s1", UserId: "u1"},
 				&user.User{Id: "u1", Email: "u1@example.com"},
 			))
-			output, err := NewHeadersEvaluator(s).Evaluate(ctx, &Request{
+			output, err := NewHeadersEvaluator(telemetry.NewNoopProvider(), s).Evaluate(ctx, &Request{
 				IsInternal:        tc.internal,
 				Policy:            &tc.policy,
 				BearerTokenFormat: tc.format,
@@ -1056,7 +1057,7 @@ func TestHeadersEvaluator_JWTAssertionFor(t *testing.T) {
 			s.UpdateSigningKey(privateJWK)
 			s.UpdateJWTAssertionKeys(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{*publicJWK}})
 
-			res, err := NewHeadersEvaluator(s).Evaluate(t.Context(), &Request{
+			res, err := NewHeadersEvaluator(telemetry.NewNoopProvider(), s).Evaluate(t.Context(), &Request{
 				Policy: &tc.policy,
 				HTTP: RequestHTTP{
 					Method:  http.MethodGet,
@@ -1145,7 +1146,7 @@ func TestHeadersEvaluator_JWTGroupsFilter(t *testing.T) {
 					JWTGroupsFilter: config.NewJWTGroupsFilter(c.routeFilter),
 				}
 			}
-			e := NewHeadersEvaluator(store)
+			e := NewHeadersEvaluator(telemetry.NewNoopProvider(), store)
 			resp, err := e.Evaluate(ctx, req)
 			require.NoError(t, err)
 			decoded := decodeJWTAssertion(t, resp.Headers)

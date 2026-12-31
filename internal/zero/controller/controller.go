@@ -186,7 +186,7 @@ func (c *controller) runReconcilerLeased(ctx context.Context, client databroker.
 		return reconciler.Run(ctx,
 			reconciler.WithAPI(c.api),
 			reconciler.WithDataBrokerClient(client),
-			reconciler.WithTracerProvider(c.cfg.tracerProvider),
+			reconciler.WithTelemetryProvider(c.cfg.telemetryProvider),
 		)
 	})
 }
@@ -199,7 +199,7 @@ func (c *controller) runSessionAnalyticsLeased(ctx context.Context, client datab
 
 func (c *controller) runHealthChecksLeased(ctx context.Context, client databroker.DataBrokerServiceClient) error {
 	return retry.WithBackoff(ctx, "zero-healthcheck", func(ctx context.Context) error {
-		checker := healthcheck.NewChecker(c.bootstrapConfig, client)
+		checker := healthcheck.NewChecker(c.cfg.telemetryProvider, c.bootstrapConfig, client)
 		eg, ctx := errgroup.WithContext(ctx)
 		eg.Go(func() error { return checker.Run(ctx) })
 		eg.Go(func() error {

@@ -7,9 +7,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/nullable"
@@ -34,7 +34,7 @@ func TestNewProxyStateFromConfig_IdentityProviderResolver(t *testing.T) {
 	}
 	newState := func(t *testing.T, previous *proxyState, opts *config.Options) *proxyState {
 		t.Helper()
-		state, err := newProxyStateFromConfig(t.Context(), previous, noop.NewTracerProvider(),
+		state, err := newProxyStateFromConfig(t.Context(), previous, telemetry.NewNoopProvider(),
 			config.New(opts), new(grpc.CachedOutboundGRPClientConn))
 		require.NoError(t, err)
 		return state

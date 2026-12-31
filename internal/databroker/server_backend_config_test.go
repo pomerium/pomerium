@@ -12,12 +12,12 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/grpc/config/configconnect"
 	"github.com/pomerium/pomerium/pkg/storage/storagetest"
@@ -26,7 +26,7 @@ import (
 func TestConfigServiceAvailableLogFields(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -46,7 +46,7 @@ func TestConfigServiceAvailableLogFields(t *testing.T) {
 func TestConfigServiceKeyPairs(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -66,7 +66,7 @@ func TestConfigServiceKeyPairs(t *testing.T) {
 func TestConfigServicePolicies(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -86,7 +86,7 @@ func TestConfigServicePolicies(t *testing.T) {
 func TestConfigServiceRoutes(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -105,7 +105,7 @@ func TestConfigServiceRoutes(t *testing.T) {
 func TestConfigServiceLocalRoutes(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	to, err := url.Parse("https://to.example.com")
 	require.NoError(t, err)
@@ -138,7 +138,7 @@ func TestConfigServiceLocalRoutes(t *testing.T) {
 func TestConfigServiceServiceAccounts(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -158,7 +158,7 @@ func TestConfigServiceServiceAccounts(t *testing.T) {
 func TestConfigSettings(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
@@ -235,7 +235,7 @@ func TestConfigSettings(t *testing.T) {
 func TestConfigLocalSettings(t *testing.T) {
 	t.Parallel()
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
 		DataBroker: config.DataBrokerOptions{StorageType: config.StorageInMemoryName},

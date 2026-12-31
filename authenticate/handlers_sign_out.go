@@ -48,7 +48,7 @@ func (a *Authenticate) signOutAndRedirect(w http.ResponseWriter, r *http.Request
 	options := a.options.Load()
 	idpID := a.getIdentityProviderIDForRequest(r)
 
-	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
+	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.telemetryProvider, options, idpID)
 	if err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func (a *Authenticate) revokeSession(ctx context.Context, w http.ResponseWriter,
 
 	idpID := r.FormValue(urlutil.QueryIdentityProviderID)
 
-	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
+	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.telemetryProvider, options, idpID)
 	if err != nil {
 		return ""
 	}

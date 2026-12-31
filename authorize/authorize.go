@@ -12,7 +12,6 @@ import (
 	envoy_eds_v3 "github.com/envoyproxy/go-control-plane/envoy/service/endpoint/v3"
 	envoy_service_ratelimit_v3 "github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3"
 	"github.com/rs/zerolog"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
@@ -25,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/recording"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
@@ -51,8 +51,8 @@ type Authorize struct {
 	policyIndexer    ssh.PolicyIndexer
 	accessRequestMgr *ssh.StreamAccessRequestManager
 
-	tracerProvider oteltrace.TracerProvider
-	tracer         oteltrace.Tracer
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
 
 	outboundGrpcConn grpc.CachedOutboundGRPClientConn
 	*ratelimit.RateLimiter
@@ -90,8 +90,8 @@ func WithRateLimitServer(rls envoy_service_ratelimit_v3.RateLimitServiceServer) 
 
 // New validates and creates a new Authorize service from a set of config options.
 func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, error) {
-	tracerProvider := trace.NewTracerProvider(ctx, "Authorize")
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
+	telemetryProvider := telemetry.NewProvider(ctx, "Authorize")
+	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 
 	o := &options{
 		policyIndexerCtor: func(eval ssh.SSHEvaluator) ssh.PolicyIndexer {
@@ -107,36 +107,36 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*Authorize, e
 	}
 
 	a := &Authorize{
-		logDuration: metrics.Int64Histogram("authorize.log.duration",
+		logDuration: metrics.Int64Histogram(telemetryProvider, "authorize.log.duration",
 			metric.WithDescription("Duration of authorize log execution."),
 			metric.WithUnit("ms")),
 
-		store:           store.New(),
-		tracerProvider:  tracerProvider,
-		tracer:          tracer,
-		recordingServer: atomic.Pointer[recording.Server]{},
+		store:             store.New(),
+		telemetryProvider: telemetryProvider,
+		tracer:            tracer,
+		recordingServer:   atomic.Pointer[recording.Server]{},
 
 		outboundGrpcConn: grpc.CachedOutboundGRPClientConn{Name: "authorize"},
 	}
 	a.currentConfig.Store(cfg)
 	a.updateExtAuthzToken(cfg)
-	state, err := newAuthorizeStateFromConfig(ctx, nil, tracerProvider, cfg, a.store, &a.outboundGrpcConn)
+	state, err := newAuthorizeStateFromConfig(ctx, nil, telemetryProvider, cfg, a.store, &a.outboundGrpcConn)
 	if err != nil {
 		return nil, err
 	}
 	a.state.Store(state)
-	rls := ratelimit.NewRateLimiter(trace.NewTracerProvider(ctx, "RLS"), o.rls)
+	rls := ratelimit.NewRateLimiter(telemetry.NewProvider(ctx, "RLS"), o.rls)
 	a.RateLimiter = rls
-	codeIssuer := code.NewIssuer(ctx, a)
-	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a)
+	codeIssuer := code.NewIssuer(ctx, a.telemetryProvider, a)
+	a.accessRequestMgr = ssh.NewStreamAccessRequestManager(a.telemetryProvider, a)
 	a.accessTracker = NewAccessTracker(a, accessTrackerMaxSize, accessTrackerDebouncePeriod)
 	a.policyIndexer = o.policyIndexerCtor(a)
 	a.ssh = ssh.NewStreamManager(
 		ctx,
+		a.telemetryProvider,
 		ssh.NewAuth(
-			a, &a.currentConfig, a.tracerProvider, codeIssuer, a.accessRequestMgr,
-			ssh.WithMetricMeter(otel.Meter("ssh_auth_code")),
-			ssh.WithTracer(a.tracerProvider.Tracer(trace.PomeriumCoreTracer)),
+			a, &a.currentConfig, a.telemetryProvider, codeIssuer, a.accessRequestMgr,
+			ssh.WithTracer(a.telemetryProvider.Tracer(trace.PomeriumCoreTracer)),
 		),
 		a.policyIndexer,
 		a.accessRequestMgr,
@@ -203,6 +203,7 @@ func validateOptions(o *config.Options) error {
 // newPolicyEvaluator returns an policy evaluator.
 func newPolicyEvaluator(
 	ctx context.Context,
+	telemetryProvider telemetry.Provider,
 	opts *config.Options, store *store.Store, previous *evaluator.Evaluator,
 	evaluatorOpts ...evaluator.Option,
 ) (*evaluator.Evaluator, error) {
@@ -262,7 +263,7 @@ func newPolicyEvaluator(
 		evaluator.WithJWTGroupsFilter(opts.JWTGroupsFilter),
 		evaluator.WithDefaultJWTIssuerFormat(opts.JWTIssuerFormat),
 	}, evaluatorOpts...)
-	return evaluator.New(ctx, store, previous, evaluatorOpts...)
+	return evaluator.New(ctx, telemetryProvider, store, previous, evaluatorOpts...)
 }
 
 // OnConfigChange updates internal structures based on config.Options
@@ -270,7 +271,7 @@ func (a *Authorize) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	currentState := a.state.Load()
 	a.currentConfig.Store(cfg)
 	a.updateExtAuthzToken(cfg)
-	if newState, err := newAuthorizeStateFromConfig(ctx, currentState, a.tracerProvider, cfg, a.store, &a.outboundGrpcConn); err != nil {
+	if newState, err := newAuthorizeStateFromConfig(ctx, currentState, a.telemetryProvider, cfg, a.store, &a.outboundGrpcConn); err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("authorize: error updating state")
 	} else {
 		a.state.Store(newState)

@@ -3,8 +3,10 @@ package controller
 import (
 	"time"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/pomerium/pomerium/internal/telemetry"
 )
 
 // Option configures a controller.
@@ -23,7 +25,7 @@ type controllerConfig struct {
 	reconcilerLeaseDuration  time.Duration
 	databrokerRequestTimeout time.Duration
 	shutdownTimeout          time.Duration
-	tracerProvider           oteltrace.TracerProvider
+	telemetryProvider        telemetry.Provider
 }
 
 // WithTmpDir sets the temporary directory to use.
@@ -124,10 +126,10 @@ func WithShutdownTimeout(timeout time.Duration) Option {
 	}
 }
 
-// WithTracerProvider sets the tracer provider in the config.
-func WithTracerProvider(tracerProvider oteltrace.TracerProvider) Option {
+// WithTelemetryProvider sets the telemetry provider in the config.
+func WithTelemetryProvider(telemetryProvider telemetry.Provider) Option {
 	return func(cfg *controllerConfig) {
-		cfg.tracerProvider = tracerProvider
+		cfg.telemetryProvider = telemetryProvider
 	}
 }
 
@@ -140,7 +142,7 @@ func newControllerConfig(opts ...Option) *controllerConfig {
 		WithDatabrokerLeaseDuration(time.Second * 30),
 		WithDatabrokerRequestTimeout(time.Second * 30),
 		WithShutdownTimeout(time.Second * 10),
-		WithTracerProvider(noop.NewTracerProvider()),
+		WithTelemetryProvider(telemetry.CombineProviders(noop.NewTracerProvider(), otel.GetMeterProvider())),
 	} {
 		opt(c)
 	}

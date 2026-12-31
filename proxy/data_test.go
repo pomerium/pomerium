@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -17,6 +16,7 @@ import (
 	"github.com/pomerium/datasource/pkg/directory"
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -33,7 +33,7 @@ func Test_getUserInfoData(t *testing.T) {
 	defer clearTimeout()
 
 	t.Run("incoming idp token", func(t *testing.T) {
-		srv := databroker.NewBackendServer(noop.NewTracerProvider())
+		srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		t.Cleanup(srv.Stop)
 
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
@@ -56,7 +56,7 @@ func Test_getUserInfoData(t *testing.T) {
 	})
 
 	t.Run("session", func(t *testing.T) {
-		srv := databroker.NewBackendServer(noop.NewTracerProvider())
+		srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		t.Cleanup(srv.Stop)
 
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {

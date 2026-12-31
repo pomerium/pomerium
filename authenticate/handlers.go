@@ -55,7 +55,7 @@ func (a *Authenticate) Mount(r *mux.Router) {
 			return nil
 		})
 	})
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.tracerProvider)))
+	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(a.telemetryProvider), otelhttp.WithMeterProvider(a.telemetryProvider)))
 
 	// redirect / to /.pomerium/
 	r.Path("/").Handler(http.RedirectHandler(endpoints.PathPomeriumDashboard+"/", http.StatusFound))
@@ -218,7 +218,7 @@ func (a *Authenticate) reauthenticateOrFail(w http.ResponseWriter, r *http.Reque
 	options := a.options.Load()
 	idpID := a.getIdentityProviderIDForRequest(r)
 
-	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
+	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.telemetryProvider, options, idpID)
 	if err != nil {
 		return err
 	}
@@ -351,7 +351,7 @@ Or contact your administrator.
 
 	idpID := state.flow.GetIdentityProviderIDForURLValues(redirectURL.Query())
 
-	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.tracerProvider, options, idpID)
+	authenticator, err := a.cfg.getIdentityProvider(a.backgroundCtx, a.telemetryProvider, options, idpID)
 	if err != nil {
 		return nil, err
 	}

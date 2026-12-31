@@ -6,10 +6,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 
 	"github.com/pomerium/pomerium/authorize/internal/store"
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc"
 )
 
@@ -36,7 +36,7 @@ func TestNewAuthorizeStateFromConfig_IdentityProviderResolverReuse(t *testing.T)
 	}
 	newState := func(t *testing.T, previous *authorizeState, opts *config.Options) *authorizeState {
 		t.Helper()
-		state, err := newAuthorizeStateFromConfig(t.Context(), previous, noop.NewTracerProvider(),
+		state, err := newAuthorizeStateFromConfig(t.Context(), previous, telemetry.NewNoopProvider(),
 			config.New(opts), store.New(), new(grpc.CachedOutboundGRPClientConn))
 		require.NoError(t, err)
 		return state
