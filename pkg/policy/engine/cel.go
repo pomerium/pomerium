@@ -353,11 +353,11 @@ func mentions(u *types.Unknown, name string) bool {
 	for _, id := range u.IDs() {
 		trails, _ := u.GetAttributeTrails(id)
 		for _, t := range trails {
-			s := t.Variable()
+			parts := []string{t.Variable()}
 			for _, q := range t.QualifierPath() {
-				s += "." + fmt.Sprint(q)
+				parts = append(parts, fmt.Sprint(q))
 			}
-			if s == name || strings.HasPrefix(s, name+".") {
+			if s := strings.Join(parts, "."); s == name || strings.HasPrefix(s, name+".") {
 				return true
 			}
 		}

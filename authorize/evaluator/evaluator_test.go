@@ -840,16 +840,11 @@ func TestMissingPolicyRefuses(t *testing.T) {
 	require.NoError(t, p.Validate())
 	e, err := NewPolicyEvaluator(t.Context(), store.New(), p, false)
 	require.NoError(t, err)
-	opa, err := NewOPAPolicyEvaluator(t.Context(), store.New(), p, false)
-	require.NoError(t, err)
+	requireDenyScript(t, p)
 	for _, mode := range []SSHEvalMode{EvalModeDefault, EvalModeReverseTunnel} {
-		req := &PolicyRequest{SSH: RequestSSH{EvalMode: mode}}
-		res, err := e.Evaluate(t.Context(), req)
+		res, err := e.Evaluate(t.Context(), &PolicyRequest{SSH: RequestSSH{EvalMode: mode}})
 		require.NoError(t, err)
 		assert.True(t, res.Deny.Value)
-		res, err = opa.EvaluateAt(t.Context(), req, time.Now())
-		require.NoError(t, err)
-		assert.True(t, res.Deny.Value, "an older proxy must refuse too")
 	}
 }
 

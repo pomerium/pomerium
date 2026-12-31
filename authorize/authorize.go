@@ -249,7 +249,6 @@ func newPolicyEvaluator(
 		evaluator.WithExplanations(slices.Contains(opts.GetAuthorizeLogFields(), logfields.AuthorizeLogFieldPolicyExplanation)),
 		evaluator.WithClientCA(clientCA),
 		evaluator.WithAddDefaultClientCertificateRule(opts.AddDefaultClientCertificateRule()),
-		evaluator.WithCompareWithOPA(opts.IsRuntimeFlagSet(config.RuntimeFlagPolicyCompareWithOPA)),
 		evaluator.WithClientCRL(clientCRL),
 		evaluator.WithClientCertConstraints(clientCertConstraints),
 		evaluator.WithSigningKey(signingKey),

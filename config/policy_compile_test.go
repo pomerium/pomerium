@@ -62,11 +62,8 @@ func TestValidatePolicies(t *testing.T) {
 	opts.AdditionalPolicies = []Policy{{From: "https://a.example.com", SubPolicies: []SubPolicy{{Rego: []string{"package pomerium.policy\nallow := true"}}}}}
 	assert.ErrorIs(t, opts.ValidatePolicies(), ErrCustomRego)
 
-	opts.RuntimeFlags[RuntimeFlagPolicyCompareWithOPA] = true
-	assert.NoError(t, opts.ValidatePolicies(), "OPA still runs it")
-
 	opts.AdditionalPolicies = []Policy{{From: "https://a.example.com", SubPolicies: []SubPolicy{{SourcePPL: `allow: user.emial == ""`}}}}
-	assert.Error(t, opts.ValidatePolicies(), "OPA cannot run CEL")
+	assert.ErrorContains(t, opts.ValidatePolicies(), "emial")
 }
 
 // main keeps a field it does not know when it changes the others.

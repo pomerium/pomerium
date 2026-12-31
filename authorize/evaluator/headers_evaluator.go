@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/types/known/structpb"
 
@@ -16,7 +15,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
-// HeadersResponse is the output from the headers.rego script.
+// HeadersResponse is the generated headers.
 type HeadersResponse struct {
 	Headers             http.Header
 	HeadersToRemove     []string
@@ -24,7 +23,7 @@ type HeadersResponse struct {
 	AdditionalLogFields map[logfields.AuthorizeLogField]any
 }
 
-// A HeadersEvaluator evaluates the headers.rego script.
+// A HeadersEvaluator generates the headers.
 type HeadersEvaluator struct {
 	evaluationCount    metric.Int64Counter
 	evaluationDuration metric.Int64Histogram
@@ -46,13 +45,8 @@ func NewHeadersEvaluator(store *store.Store) *HeadersEvaluator {
 	}
 }
 
-// Evaluate evaluates the headers.rego script.
-func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, options ...rego.EvalOption) (*HeadersResponse, error) {
-	ectx := new(rego.EvalContext)
-	for _, option := range options {
-		option(ectx)
-	}
-	now := ectx.Time()
+// Evaluate generates the headers as of a time.
+func (e *HeadersEvaluator) Evaluate(ctx context.Context, req *Request, now time.Time) (*HeadersResponse, error) {
 	if now.IsZero() {
 		now = time.Now()
 	}

@@ -222,8 +222,7 @@ func (r *Rule) fillConditionalsFromObject(o Object) error {
 
 // A Criterion is used by a rule to determine if the rule matches or not.
 //
-// Criteria RegoRulesGenerators are registered based on the specified name.
-// Data is arbitrary JSON data sent to the generator.
+// Data is arbitrary JSON.
 type Criterion struct {
 	Name    string
 	SubPath string

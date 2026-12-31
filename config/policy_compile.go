@@ -165,50 +165,15 @@ func (p *Policy) HasCEL() bool {
 		})
 }
 
-// OnlyEngine reports whether OPA cannot decide for the route.
-func (p *Policy) OnlyEngine() bool {
-	if p.Policy != nil && OnlyEngine(p.Policy.Policy, nil) {
-		return true
-	}
-	if t := p.UpstreamTunnel; t != nil && t.SSHPolicy != nil && OnlyEngine(t.SSHPolicy.Policy, t.SSHPolicyRego) {
-		return true
-	}
-	return slices.ContainsFunc(p.SubPolicies, func(sp SubPolicy) bool {
-		if sp.SourcePPL == "" {
-			return false
-		}
-		// The script beside a source that cannot be read may be left over from
-		// an earlier one.
-		src, err := parser.ParseYAML(strings.NewReader(sp.SourcePPL))
-		return err != nil || OnlyEngine(src, sp.Rego)
-	})
-}
-
-// OnlyEngine reports whether OPA cannot decide for a policy with these scripts:
-// it has CEL, or a criterion that Core cannot generate a script for and nobody
-// else has sent one. Custom Rego does not stand in for the generated script.
-func OnlyEngine(p *parser.Policy, rego []string) bool {
-	if p == nil {
-		return false
-	}
-	return p.HasCEL() || slices.Contains(rego, policy.DenyScript) ||
-		!slices.ContainsFunc(rego, IsGeneratedRego) && !policy.CanGenerateRego(p)
-}
-
 // ValidatePolicies compiles the policy of every route, so that a configuration
-// with a policy that cannot be enforced is rejected as a whole. While OPA still
-// decides, a policy that only OPA can run is accepted.
+// with a policy that cannot be enforced is rejected as a whole.
 func (o *Options) ValidatePolicies() error {
 	compiler, err := NewPolicyCompiler(o.DataSources)
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
 	var errs error
-	comparing := o.IsRuntimeFlagSet(RuntimeFlagPolicyCompareWithOPA)
 	for p := range o.GetAllPolicies() {
-		if comparing && !p.OnlyEngine() {
-			continue
-		}
 		if _, err := p.Compile(compiler, false); err != nil {
 			errs = errors.Join(errs, fmt.Errorf("config: route %s: %w", p.From, err))
 		}

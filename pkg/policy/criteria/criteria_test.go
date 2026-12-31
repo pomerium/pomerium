@@ -1,22 +1,17 @@
-package criteria
+package criteria_test
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
+	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/open-policy-agent/opa/ast"
-	"github.com/open-policy-agent/opa/format"
-	"github.com/open-policy-agent/opa/rego"
-	"github.com/open-policy-agent/opa/types"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
-	"github.com/pomerium/pomerium/pkg/policy/generator"
+	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 	"github.com/pomerium/pomerium/pkg/protoutil"
 )
@@ -66,29 +61,6 @@ type (
 	}
 )
 
-func generateRegoFromYAML(raw string) (string, error) {
-	var options []generator.Option
-	for _, newMatcher := range All() {
-		options = append(options, generator.WithCriterion(newMatcher))
-	}
-
-	g := generator.New(options...)
-	p := parser.New()
-	policy, err := p.ParseYAML(strings.NewReader(raw))
-	if err != nil {
-		return "", err
-	}
-	m, err := g.Generate(policy)
-	if err != nil {
-		return "", err
-	}
-	bs, err := format.Ast(m)
-	if err != nil {
-		return "", err
-	}
-	return string(bs), nil
-}
-
 func makeRecord(object interface {
 	proto.Message
 	GetId() string
@@ -113,72 +85,67 @@ func makeStructRecord(recordType, recordID string, object any) *databroker.Recor
 	}
 }
 
+// evaluate returns the result as the generated Rego did: whether any rule
+// matched, why, and additional data if there are rules.
 func evaluate(t *testing.T,
 	rawPolicy string,
 	dataBrokerRecords []*databroker.Record,
 	input Input,
-) (rego.Vars, error) {
-	regoPolicy, err := generateRegoFromYAML(rawPolicy)
-	if err != nil {
-		return nil, fmt.Errorf("error parsing policy: %w", err)
-	}
-	t.Log(regoPolicy)
-
-	r := rego.New(
-		rego.Module("policy.rego", regoPolicy),
-		rego.Query("result = data.pomerium.policy"),
-		rego.Function2(&rego.Function{
-			Name: "get_databroker_record",
-			Decl: types.NewFunction([]types.Type{
-				types.S, types.S,
-			}, types.A),
-		}, func(_ rego.BuiltinContext, op1, op2 *ast.Term) (*ast.Term, error) {
-			recordType, ok := op1.Value.(ast.String)
-			if !ok {
-				return nil, fmt.Errorf("invalid type for record_type: %T", op1)
-			}
-
-			recordID, ok := op2.Value.(ast.String)
-			if !ok {
-				return nil, fmt.Errorf("invalid type for record_id: %T", op2)
-			}
-
-			for _, record := range dataBrokerRecords {
-				if string(recordType) == record.GetType() &&
-					string(recordID) == record.GetId() {
-					msg, _ := record.GetData().UnmarshalNew()
-					bs, _ := json.Marshal(msg)
-					v, err := ast.ValueFromReader(bytes.NewReader(bs))
-					if err != nil {
-						return nil, err
-					}
-					return ast.NewTerm(v), nil
-				}
-			}
-
-			return nil, nil
-		}),
-		SSHVerifyUserCert,
-		rego.Input(input),
-		rego.SetRegoVersion(ast.RegoV1),
-	)
-	preparedQuery, err := r.PrepareForEval(t.Context())
+) (M, error) {
+	t.Helper()
+	source, err := parser.ParseYAML(strings.NewReader(rawPolicy))
 	if err != nil {
 		return nil, err
 	}
-	resultSet, err := preparedQuery.Eval(t.Context(),
-		// set the eval time so we get a consistent result
-		rego.EvalTime(testingNow))
+	compiler, err := engine.NewCompiler()
 	if err != nil {
-		t.Log("source:", regoPolicy)
 		return nil, err
 	}
-	if len(resultSet) == 0 {
-		return make(rego.Vars), nil
+	policy, err := compiler.Compile(engine.Source{Name: "test", Policy: source})
+	if err != nil {
+		return nil, err
 	}
-	vars, ok := resultSet[0].Bindings["result"].(map[string]any)
-	if !ok {
-		return make(rego.Vars), nil
+
+	headers := map[string]string{}
+	for k, v := range input.HTTP.Headers {
+		headers[k] = strings.Join(v, ",")
 	}
-	return vars, nil
+	req := &engine.Request{
+		Now:       testingNow,
+		SessionID: input.Session.ID,
+		HTTP: engine.HTTP{
+			Method: input.HTTP.Method, Path: input.HTTP.Path, IP: input.HTTP.IP, Headers: headers,
+			ClientCertificate: engine.ClientCertificate{Presented: input.HTTP.ClientCertificate.Presented, Leaf: input.HTTP.ClientCertificate.Leaf},
+		},
+		SSH:                    engine.SSH(input.SSH),
+		MCP:                    engine.MCP{Method: input.MCP.Method},
+		ValidClientCertificate: input.IsValidClientCertificate,
+	}
+	if call := input.MCP.ToolCall; call != nil {
+		req.MCP.ToolCall, req.MCP.Tool = true, call.Name
+	}
+	d := policy.Evaluate(engine.NewFacts(t.Context(), req, func(_ context.Context, recordType, id string) (proto.Message, error) {
+		for _, record := range dataBrokerRecords {
+			if record.GetType() == recordType && record.GetId() == id {
+				return record.GetData().UnmarshalNew()
+			}
+		}
+		return nil, engine.ErrNotFound
+	}))
+
+	result := func(action parser.Action, r engine.Result) A {
+		reasons := A{}
+		for _, reason := range r.Reasons.Strings() {
+			reasons = append(reasons, reason)
+		}
+		if !slices.ContainsFunc(source.Rules, func(rule parser.Rule) bool { return rule.Action == action }) {
+			return A{r.Value, reasons}
+		}
+		data := M{}
+		if r.DeviceType != "" {
+			data["device_type"] = r.DeviceType
+		}
+		return A{r.Value, reasons, data}
+	}
+	return M{"allow": result(parser.ActionAllow, d.Allow), "deny": result(parser.ActionDeny, d.Deny)}, nil
 }

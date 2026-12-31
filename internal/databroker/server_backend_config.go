@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
@@ -30,7 +29,6 @@ import (
 	"github.com/pomerium/pomerium/pkg/identity"
 	"github.com/pomerium/pomerium/pkg/iterutil"
 	"github.com/pomerium/pomerium/pkg/logfields"
-	"github.com/pomerium/pomerium/pkg/policy"
 	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 	"github.com/pomerium/pomerium/pkg/protoutil"
@@ -50,9 +48,6 @@ type backendConfigServer struct {
 
 	localMu      sync.Mutex
 	localRecords map[string]storage.RecordCollection
-
-	allowCEL  atomic.Bool // every proxy can evaluate CEL
-	comparing atomic.Bool // OPA still decides, so it may be the only one to know a policy
 }
 
 func (srv *backendConfigServer) CreateKeyPair(
@@ -92,7 +87,7 @@ func (srv *backendConfigServer) CreatePolicy(
 	}
 	entity.CreatedAt = timestamppb.Now()
 
-	if err := srv.validatePolicy(ctx, entity, nil); err != nil {
+	if err := srv.validatePolicy(ctx, entity); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid policy: %w", err))
 	}
 
@@ -123,7 +118,7 @@ func (srv *backendConfigServer) CreateRoute(
 	}
 	entity.CreatedAt = timestamppb.Now()
 
-	if err := srv.validateRoute(ctx, entity, nil); err != nil {
+	if err := srv.validateRoute(ctx, entity); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid route: %w", err))
 	}
 
@@ -296,7 +291,6 @@ func (srv *backendConfigServer) GetPolicy(
 	if err != nil {
 		return nil, err
 	}
-	withoutScripts(entity)
 	entity.ModifiedAt = record.GetModifiedAt()
 
 	return connect.NewResponse(&configpb.GetPolicyResponse{
@@ -322,7 +316,6 @@ func (srv *backendConfigServer) GetRoute(
 	if err != nil {
 		return nil, err
 	}
-	withoutScripts(entity)
 	entity.ModifiedAt = record.GetModifiedAt()
 
 	return connect.NewResponse(&configpb.GetRouteResponse{
@@ -627,13 +620,11 @@ func (srv *backendConfigServer) UpdatePolicy(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("policy id is required"))
 	}
 
-	stored := proto.CloneOf(entity)
-	_, err := srv.getEntity(ctx, stored)
+	original := proto.CloneOf(entity)
+	_, err := srv.getEntity(ctx, original)
 	if err != nil {
 		return nil, err
 	}
-	original := proto.CloneOf(stored)
-	withoutScripts(original)
 
 	entity, err = applyUpdateMask(original, entity, req.Msg.UpdateMask)
 	if err != nil {
@@ -641,11 +632,11 @@ func (srv *backendConfigServer) UpdatePolicy(
 	}
 	entity.CreatedAt = original.CreatedAt
 
-	if err := srv.validatePolicy(ctx, entity, stored); err != nil {
+	if err := srv.validatePolicy(ctx, entity); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid policy: %w", err))
 	}
 
-	record, err := srv.putEntity(ctx, keepScripts(entity, stored))
+	record, err := srv.putEntity(ctx, entity)
 	if err != nil {
 		return nil, err
 	}
@@ -673,13 +664,11 @@ func (srv *backendConfigServer) UpdateRoute(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("local routes cannot be updated"))
 	}
 
-	stored := proto.CloneOf(entity)
-	_, err := srv.getEntity(ctx, stored)
+	original := proto.CloneOf(entity)
+	_, err := srv.getEntity(ctx, original)
 	if err != nil {
 		return nil, err
 	}
-	original := proto.CloneOf(stored)
-	withoutScripts(original)
 
 	entity, err = applyUpdateMask(original, entity, req.Msg.UpdateMask)
 	if err != nil {
@@ -687,11 +676,11 @@ func (srv *backendConfigServer) UpdateRoute(
 	}
 	entity.CreatedAt = original.CreatedAt
 
-	if err := srv.validateRoute(ctx, entity, stored); err != nil {
+	if err := srv.validateRoute(ctx, entity); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid route: %w", err))
 	}
 
-	record, err := srv.putEntity(ctx, keepScripts(entity, stored))
+	record, err := srv.putEntity(ctx, entity)
 	if err != nil {
 		return nil, err
 	}
@@ -918,6 +907,7 @@ func (srv *backendConfigServer) getEntity(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, fmt.Errorf("error unmarshaling %s (id=%s): %w", recordTypeName, entity.GetId(), err))
 	}
+	withoutScripts(entity)
 
 	return record, nil
 }
@@ -1100,8 +1090,6 @@ func (srv *backendConfigServer) updateLocalRecords(cfg *config.Config) {
 	}
 
 	pbcfg := cfg.Options.ToProto()
-	srv.allowCEL.Store(cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagPolicyCEL))
-	srv.comparing.Store(cfg.Options.IsRuntimeFlagSet(config.RuntimeFlagPolicyCompareWithOPA))
 
 	srv.localMu.Lock()
 	defer srv.localMu.Unlock()
@@ -1156,7 +1144,7 @@ func (srv *backendConfigServer) updateLocalRecords(cfg *config.Config) {
 	}
 }
 
-func (srv *backendConfigServer) validatePolicy(ctx context.Context, entity, stored *configpb.Policy) error {
+func (srv *backendConfigServer) validatePolicy(ctx context.Context, entity *configpb.Policy) error {
 	compiler, err := srv.policyCompiler(ctx, nil)
 	if err != nil {
 		return err
@@ -1164,39 +1152,24 @@ func (srv *backendConfigServer) validatePolicy(ctx context.Context, entity, stor
 	if err := checkPolicySource(compiler, entity); err != nil {
 		return err
 	}
-	if err := srv.checkCEL(&config.Policy{SubPolicies: []config.SubPolicy{{SourcePPL: entity.GetSourcePpl()}}}); err != nil {
-		return err
-	}
 	withoutScripts(entity)
-	kept := keepScripts(entity, stored)
-	if err := srv.validateRoutesOf(ctx, compiler, kept); err != nil {
+	if err := srv.validateRoutesOf(ctx, compiler, entity); err != nil {
 		return err
-	}
-	if srv.comparing.Load() {
-		ppl, err := parser.ParseYAML(strings.NewReader(entity.GetSourcePpl()))
-		if err != nil || !config.OnlyEngine(ppl, kept.GetRego()) {
-			return nil // OPA still runs custom Rego
-		}
 	}
 	return config.CheckRego(entity.GetSourcePpl() != "", entity.GetRego())
 }
 
 // validateRoutesOf checks the routes that use a policy. A policy can be valid by
-// itself and not beside another that uses the other language or custom Rego.
+// itself and not beside another that uses the other language.
 func (srv *backendConfigServer) validateRoutesOf(ctx context.Context, compiler *engine.Compiler, changed *configpb.Policy) error {
 	if changed.GetId() == "" {
 		return nil
 	}
-	// ListRoutes leaves out the scripts, and OPA may still need them
-	records, _, err := srv.listRecords[configpb.Route](ctx, grpcutil.GetTypeURL(new(configpb.Route)), nil, nil, nil, nil)
+	routes, err := srv.ListRoutes(ctx, connect.NewRequest(new(configpb.ListRoutesRequest)))
 	if err != nil {
 		return err
 	}
-	for _, record := range records {
-		r := new(configpb.Route)
-		if err := record.GetData().UnmarshalTo(r); err != nil {
-			return err
-		}
+	for _, r := range routes.Msg.GetRoutes() {
 		if !slices.Contains(referencedPolicies(r), changed.GetId()) {
 			continue
 		}
@@ -1205,7 +1178,8 @@ func (srv *backendConfigServer) validateRoutesOf(ctx context.Context, compiler *
 			if err != nil {
 				return err
 			}
-			return srv.compileResolved(compiler, p)
+			_, err = p.Compile(compiler, false)
+			return err
 		}
 		if err := check(changed); err != nil && check(nil) == nil {
 			return fmt.Errorf("route %s (%s): %w", r.GetName(), r.GetId(), err)
@@ -1246,47 +1220,23 @@ func (srv *backendConfigServer) resolveRoute(ctx context.Context, r *configpb.Ro
 	return config.NewPolicyFromProto(bundle.snapshotRoute(r))
 }
 
-// compileResolved compiles every policy of a route.
-func (srv *backendConfigServer) compileResolved(compiler *engine.Compiler, p *config.Policy) error {
-	if srv.comparing.Load() && !p.OnlyEngine() {
-		// OPA still runs custom Rego, so check only the source
-		for i := range p.SubPolicies {
-			p.SubPolicies[i].Rego = nil
-		}
-		if p.UpstreamTunnel != nil {
-			p.UpstreamTunnel.SSHPolicyRego = nil
-		}
-	}
-	_, err := p.Compile(compiler, false)
-	return err
-}
-
-// withScripts returns the entity as it is stored. An older proxy reads the stored
-// record and only runs Rego, so a source it cannot use needs a script beside it.
-// If it can generate the script itself, there is none to go out of date.
+// withScripts returns the entity as it is stored. A proxy from before the policy
+// engine reads the stored record, only runs Rego, and must refuse the policy.
 func withScripts(entity proto.Message) proto.Message {
-	scripts := func(id, source string, rego []string) []string {
-		ppl, err := parser.ParseYAML(strings.NewReader(source))
-		if source == "" || len(rego) == 0 && err == nil && policy.CanGenerateRego(ppl) {
-			return rego
-		}
-		return snapshotRego(id, source, rego)
-	}
 	switch entity := entity.(type) {
 	case *configpb.Policy:
 		entity = proto.CloneOf(entity)
-		entity.Rego = scripts(entity.GetId(), entity.GetSourcePpl(), entity.GetRego())
+		entity.Rego = snapshotRego(entity.GetSourcePpl(), entity.GetRego())
 		return entity
 	case *configpb.Route:
 		entity = proto.CloneOf(entity)
 		for _, p := range entity.GetPolicies() {
-			// an older proxy ignores the source of a policy in a route
-			p.Rego = snapshotRego(p.GetId(), p.GetSourcePpl(), p.GetRego())
+			p.Rego = snapshotRego(p.GetSourcePpl(), p.GetRego())
 		}
 		if t := entity.GetUpstreamTunnel(); t != nil {
 			source := config.TunnelPolicySource(t)
 			config.SetTunnelPolicySource(t, source)
-			t.SshPolicyRego = scripts(entity.GetId(), source, t.GetSshPolicyRego())
+			t.SshPolicyRego = snapshotRego(source, t.GetSshPolicyRego())
 		}
 		return entity
 	default:
@@ -1320,46 +1270,6 @@ func withoutScripts(entity proto.Message) {
 			t.SshPolicySource = nil
 		}
 	}
-}
-
-// keepScripts returns the entity with the stored script beside each source that did
-// not change. Core has no script for some criteria, and an older proxy needs it.
-func keepScripts[T proto.Message](entity, stored T) T {
-	entity = proto.CloneOf(entity)
-	generated := func(source, storedSource string, rego []string) []string {
-		if source == "" || source != storedSource {
-			return nil
-		}
-		return slices.DeleteFunc(slices.Clone(rego), func(s string) bool { return !config.IsGeneratedRego(s) })
-	}
-	switch stored := any(stored).(type) {
-	case *configpb.Policy:
-		p := any(entity).(*configpb.Policy)
-		p.Rego = append(p.Rego, generated(p.GetSourcePpl(), stored.GetSourcePpl(), stored.GetRego())...)
-	case *configpb.Route:
-		r := any(entity).(*configpb.Route)
-		for _, p := range r.GetPolicies() {
-			i := slices.IndexFunc(stored.GetPolicies(), func(s *configpb.Policy) bool { return s.GetSourcePpl() == p.GetSourcePpl() })
-			if i >= 0 {
-				p.Rego = append(p.Rego, generated(p.GetSourcePpl(), p.GetSourcePpl(), stored.GetPolicies()[i].GetRego())...)
-			}
-		}
-		if t := r.GetUpstreamTunnel(); t != nil {
-			t.SshPolicyRego = append(t.SshPolicyRego, generated(
-				config.TunnelPolicySource(t), config.TunnelPolicySource(stored.GetUpstreamTunnel()), stored.GetUpstreamTunnel().GetSshPolicyRego())...)
-		}
-	}
-	return entity
-}
-
-// checkCEL refuses CEL until an administrator says that every proxy is ready.
-// The databroker cannot tell: it does not know every proxy that reads it.
-func (srv *backendConfigServer) checkCEL(p *config.Policy) error {
-	if p.HasCEL() && !srv.allowCEL.Load() {
-		return fmt.Errorf("this policy uses CEL, and a proxy that cannot evaluate CEL would refuse every request to its routes; "+
-			"upgrade every proxy, then set the runtime flag %s", config.RuntimeFlagPolicyCEL)
-	}
-	return nil
 }
 
 func checkPolicySource(compiler *engine.Compiler, entity *configpb.Policy) error {
@@ -1459,26 +1369,24 @@ func compileRoute(c *engine.Compiler, p *config.Policy, r *configpb.Route) error
 	return err
 }
 
-func (srv *backendConfigServer) validateRoute(ctx context.Context, entity, stored *configpb.Route) error {
+func (srv *backendConfigServer) validateRoute(ctx context.Context, entity *configpb.Route) error {
 	if entity.GetUpstreamTunnel().GetSshPolicySource() != "" {
 		return errors.New("ssh_policy_source is for stored configuration; set ssh_policy")
 	}
 	withoutScripts(entity)
-	p, err := srv.resolveRoute(ctx, keepScripts(entity, stored), nil)
+	p, err := srv.resolveRoute(ctx, entity, nil)
 	if err != nil {
 		return err
 	}
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	if err := srv.checkCEL(p); err != nil {
-		return err
-	}
 	compiler, err := srv.policyCompiler(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return srv.compileResolved(compiler, p)
+	_, err = p.Compile(compiler, false)
+	return err
 }
 
 func (srv *backendConfigServer) validateSettings(entity *configpb.Settings) error {

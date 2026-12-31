@@ -16,7 +16,6 @@ import (
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
-	"github.com/pomerium/pomerium/pkg/policy"
 	"github.com/pomerium/pomerium/pkg/policy/criteria"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 	"github.com/pomerium/pomerium/pkg/storage"
@@ -189,13 +188,11 @@ func TestPolicyEvaluator(t *testing.T) {
     and:
       - accept: 1
 `
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
-			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{generatedRego}},
 				},
 			}
 			output, err := eval(t,
@@ -220,13 +217,11 @@ func TestPolicyEvaluator(t *testing.T) {
     and:
       - accept: 1
 `
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
-			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{generatedRego}},
 				},
 			}
 			output, err := eval(t,
@@ -252,13 +247,11 @@ func TestPolicyEvaluator(t *testing.T) {
       - invalid_client_certificate: 1
       - accept: 1
 `
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
-			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{generatedRego}},
 				},
 			}
 			output, err := eval(t,
@@ -284,13 +277,11 @@ allow:
     - domain:
         is: example.com
 `
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
-			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{generatedRego}},
 				},
 			}
 			output, err := eval(t,
@@ -316,13 +307,11 @@ allow:
     - domain:
         is: example.test
 `
-			rego, err := policy.GenerateRegoFromReader(strings.NewReader(source))
-			require.NoError(t, err)
 			p := &config.Policy{
 				From: "https://from.example.com",
 				To:   config.WeightedURLs{{URL: *mustParseURL("https://to.example.com")}},
 				SubPolicies: []config.SubPolicy{
-					{ID: "p1", SourcePPL: source, Rego: []string{rego}},
+					{ID: "p1", SourcePPL: source, Rego: []string{generatedRego}},
 				},
 			}
 			output, err := eval(t,

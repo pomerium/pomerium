@@ -14,7 +14,6 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/open-policy-agent/opa/rego"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -85,7 +84,7 @@ func BenchmarkHeadersEvaluator(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		res, err := e.Evaluate(ctx, req, rego.EvalTime(iat))
+		res, err := e.Evaluate(ctx, req, iat)
 		require.NoError(b, err)
 		_ = res
 	}
@@ -108,7 +107,7 @@ func TestHeadersEvaluator(t *testing.T) {
 		store.UpdateJWTClaimHeaders(config.NewJWTClaimHeaders("name", "email", "groups", "user", "CUSTOM_KEY"))
 		store.UpdateSigningKey(privateJWK)
 		e := NewHeadersEvaluator(store)
-		return e.Evaluate(ctx, input, rego.EvalTime(iat))
+		return e.Evaluate(ctx, input, iat)
 	}
 
 	t.Run("jwt", func(t *testing.T) {
@@ -535,7 +534,7 @@ func TestHeadersEvaluator(t *testing.T) {
 			store.UpdateSigningKey(privateJWK)
 			store.UpdateMCPAccessTokenProvider(mockProvider)
 			e := NewHeadersEvaluator(store)
-			return e.Evaluate(ctx, input, rego.EvalTime(iat))
+			return e.Evaluate(ctx, input, iat)
 		}
 
 		t.Run("mcp client", func(t *testing.T) {
@@ -679,7 +678,7 @@ func TestHeadersEvaluator(t *testing.T) {
 					},
 				},
 				Session: RequestSession{ID: "s1"},
-			}, rego.EvalTime(iat))
+			}, iat)
 			require.NoError(t, err)
 			// Should not set Authorization header when no MCP provider
 			assert.Empty(t, output.Headers.Get("Authorization"))
@@ -707,7 +706,7 @@ func TestHeadersEvaluator(t *testing.T) {
 					},
 				},
 				Session: RequestSession{ID: "s1"},
-			}, rego.EvalTime(iat))
+			}, iat)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "error getting MCP access token")
 			assert.Contains(t, err.Error(), "failed to get session token")
@@ -726,7 +725,7 @@ func TestHeadersEvaluator_JWTIssuerFormat(t *testing.T) {
 	eval := func(_ *testing.T, input *Request) (*HeadersResponse, error) {
 		ctx := t.Context()
 		e := NewHeadersEvaluator(store)
-		return e.Evaluate(ctx, input)
+		return e.Evaluate(ctx, input, time.Now())
 	}
 
 	hostname := "route.example.com"
@@ -938,7 +937,7 @@ func TestHeadersEvaluator_CallerCredentials(t *testing.T) {
 					Headers: tc.headers,
 				},
 				Session: RequestSession{ID: "s1"},
-			})
+			}, time.Now())
 			require.NoError(t, err)
 
 			assert.ElementsMatch(t, tc.wantRemove, output.HeadersToRemove)
@@ -1063,7 +1062,7 @@ func TestHeadersEvaluator_JWTAssertionFor(t *testing.T) {
 					URL:     "https://from.example.com",
 					Headers: tc.src,
 				},
-			}, rego.EvalTime(now))
+			}, now)
 			require.NoError(t, err)
 			var want []string
 			if tc.jwtAssertionFor != "" {
@@ -1147,7 +1146,7 @@ func TestHeadersEvaluator_JWTGroupsFilter(t *testing.T) {
 				}
 			}
 			e := NewHeadersEvaluator(store)
-			resp, err := e.Evaluate(ctx, req)
+			resp, err := e.Evaluate(ctx, req, time.Now())
 			require.NoError(t, err)
 			decoded := decodeJWTAssertion(t, resp.Headers)
 			assert.Equal(t, c.expected, decoded["groups"])

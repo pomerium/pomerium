@@ -12,14 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/open-policy-agent/opa/ast"
-	"github.com/open-policy-agent/opa/rego"
-	"github.com/open-policy-agent/opa/types"
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 	"google.golang.org/api/idtoken"
-
-	"github.com/pomerium/pomerium/internal/log"
 )
 
 // GCP pre-defined values.
@@ -28,36 +23,6 @@ var (
 	GCPIdentityDocURL                = "http://metadata/computeMetadata/v1/instance/service-accounts/default/identity"
 	GCPIdentityNow                   = time.Now
 	GCPIdentityMaxBodySize     int64 = 1024 * 1024 * 10
-
-	getGoogleCloudServerlessHeadersRegoOption = rego.Function2(&rego.Function{
-		Name: "get_google_cloud_serverless_headers",
-		Decl: types.NewFunction(
-			types.Args(types.S, types.S),
-			types.NewObject(nil, types.NewDynamicProperty(types.S, types.S)),
-		),
-	}, func(_ rego.BuiltinContext, op1 *ast.Term, op2 *ast.Term) (*ast.Term, error) {
-		serviceAccount, ok := op1.Value.(ast.String)
-		if !ok {
-			return nil, fmt.Errorf("invalid service account type: %T", op1)
-		}
-
-		audience, ok := op2.Value.(ast.String)
-		if !ok {
-			return nil, fmt.Errorf("invalid audience type: %T", op2)
-		}
-
-		headers, err := getGoogleCloudServerlessHeaders(string(serviceAccount), string(audience))
-		if err != nil {
-			log.Error().Err(err).Msg("error retrieving google cloud serverless headers")
-			return nil, fmt.Errorf("failed to get google cloud serverless headers: %w", err)
-		}
-		var kvs [][2]*ast.Term
-		for k, v := range headers {
-			kvs = append(kvs, [2]*ast.Term{ast.StringTerm(k), ast.StringTerm(v)})
-		}
-
-		return ast.ObjectTerm(kvs...), nil
-	})
 )
 
 type gcpIdentityTokenSource struct {

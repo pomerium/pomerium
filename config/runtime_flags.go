@@ -39,16 +39,6 @@ var (
 	// method for upstream MCP servers
 	RuntimeFlagMCPDynamicClientRegistration = runtimeFlag("mcp_dynamic_client_registration", false)
 
-	// RuntimeFlagPolicyCEL allows policies with CEL to be saved in the databroker.
-	// Turn it on once every proxy that reads the databroker can evaluate CEL: an
-	// older proxy refuses every request to a route with such a policy.
-	RuntimeFlagPolicyCEL = runtimeFlag("policy_cel", false)
-
-	// RuntimeFlagPolicyCompareWithOPA lets OPA decide every route that has no CEL,
-	// and logs each request where the policy engine disagrees and each policy it
-	// cannot load.
-	RuntimeFlagPolicyCompareWithOPA = runtimeFlag("policy_compare_with_opa", false)
-
 	// RuntimeFlagPomeriumJWTEndpoint enables the /.pomerium/jwt endpoint, for retrieving
 	// signed user info claims from an upstream single-page web application. This endpoint
 	// is deprecated pending removal in a future release, but this flag allows a temporary

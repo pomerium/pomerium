@@ -101,7 +101,7 @@ func (a *Authorize) Check(ctx context.Context, in *envoy_service_auth_v3.CheckRe
 
 	res, err := state.evaluator.Evaluate(ctx, req)
 	if err != nil {
-		log.Ctx(ctx).Error().Err(err).Str("request-id", requestID).Msg("error during OPA evaluation")
+		log.Ctx(ctx).Error().Err(err).Str("request-id", requestID).Msg("error during policy evaluation")
 		return nil, err
 	}
 

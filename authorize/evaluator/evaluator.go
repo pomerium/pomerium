@@ -1,4 +1,4 @@
-// Package evaluator contains rego evaluators for evaluating authorize policy.
+// Package evaluator evaluates authorization policy and generates identity headers.
 package evaluator
 
 import (
@@ -15,7 +15,6 @@ import (
 	envoy_service_auth_v3 "github.com/envoyproxy/go-control-plane/envoy/service/auth/v3"
 	"github.com/go-jose/go-jose/v4"
 	"github.com/hashicorp/go-set/v3"
-	"github.com/open-policy-agent/opa/rego"
 	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/structpb"
@@ -231,9 +230,6 @@ func New(
 	create, err := NewPolicyEvaluatorFactory(cfg.DataSources, cfg.AddDefaultClientCertificateRule)
 	if err != nil {
 		return nil, fmt.Errorf("authorize: %w", err)
-	}
-	if cfg.CompareWithOPA {
-		create = compareWithOPA(ctx, create, cfg.AddDefaultClientCertificateRule)
 	}
 	e.policyEvaluators, err = getOrCreatePolicyEvaluators(ctx, cfg, store, create, cachedPolicyEvaluators)
 	if err != nil {
@@ -486,9 +482,6 @@ func updateStore(ctx context.Context, store *store.Store, cfg *evaluatorConfig) 
 	store.UpdateJWTClaimHeaders(cfg.JWTClaimsHeaders)
 	store.UpdateJWTGroupsFilter(cfg.JWTGroupsFilter)
 	store.UpdateDefaultJWTIssuerFormat(cfg.DefaultJWTIssuerFormat)
-	if cfg.CompareWithOPA { // only custom Rego can read them
-		store.UpdateRoutePolicies(cfg.Policies)
-	}
 	store.UpdateSigningKey(jwk)
 	store.UpdateJWTAssertionKeys(jwtAssertionKeys)
 	store.UpdateMCPAccessTokenProvider(cfg.MCPAccessTokenProvider)
@@ -518,16 +511,6 @@ func getJWK(cfg *evaluatorConfig) (*jose.JSONWebKey, error) {
 	}
 
 	return jwk, nil
-}
-
-func safeEval(ctx context.Context, q rego.PreparedEvalQuery, options ...rego.EvalOption) (resultSet rego.ResultSet, err error) {
-	defer func() {
-		if e := recover(); e != nil {
-			err = fmt.Errorf("%v", e)
-		}
-	}()
-	resultSet, err = q.Eval(ctx, options...)
-	return resultSet, err
 }
 
 // getJWTAssertionKeys returns the public keys used to verify JWT assertions

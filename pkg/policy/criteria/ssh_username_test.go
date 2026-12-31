@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -11,6 +11,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestSSHUsername(t *testing.T) {
@@ -24,7 +25,7 @@ allow:
         is: example-username
 `, []*databroker.Record{}, Input{SSH: InputSSH{Username: "example-username"}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("shorthand", func(t *testing.T) {
@@ -34,7 +35,7 @@ allow:
     - ssh_username: example-username
 `, []*databroker.Record{}, Input{SSH: InputSSH{Username: "example-username"}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple ok", func(t *testing.T) {
@@ -45,7 +46,7 @@ allow:
         in: [user1, user2, user3]
 `, []*databroker.Record{}, Input{SSH: InputSSH{Username: "user2"}})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("multiple unauthorized", func(t *testing.T) {
@@ -56,7 +57,7 @@ allow:
         in: [user1, user2, user3]
 `, []*databroker.Record{}, Input{SSH: InputSSH{Username: "user4"}})
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }
@@ -85,7 +86,7 @@ allow:
 				Session: InputSession{ID: "SESSION_ID"},
 			})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("matches email from directory", func(t *testing.T) {
@@ -104,7 +105,7 @@ allow:
 				Session: InputSession{ID: "SESSION_ID"},
 			})
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("does not match", func(t *testing.T) {
@@ -124,7 +125,7 @@ allow:
 			})
 
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }
@@ -160,7 +161,7 @@ allow:
 			},
 		)
 		require.NoError(t, err)
-		assert.Equal(t, A{true, A{ReasonSSHUsernameOK}, M{}}, res["allow"])
+		assert.Equal(t, A{true, A{criteria.ReasonSSHUsernameOK}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("session claim unauthorized", func(t *testing.T) {
@@ -191,7 +192,7 @@ allow:
 			},
 		)
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("claim missing", func(t *testing.T) {
@@ -216,7 +217,7 @@ allow:
 			},
 		)
 		require.NoError(t, err)
-		assert.Equal(t, A{false, A{ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
+		assert.Equal(t, A{false, A{criteria.ReasonSSHUsernameUnauthorized}, M{}}, res["allow"])
 		assert.Equal(t, A{false, A{}}, res["deny"])
 	})
 }

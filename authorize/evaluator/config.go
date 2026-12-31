@@ -15,7 +15,6 @@ type evaluatorConfig struct {
 	ClientCA                                          []byte
 	ClientCRL                                         []byte
 	AddDefaultClientCertificateRule                   bool
-	CompareWithOPA                                    bool
 	ClientCertConstraints                             ClientCertConstraints
 	SigningKey                                        []byte
 	AuthenticateURL                                   string
@@ -54,13 +53,6 @@ func WithDataSources(sources ...config.DataSource) Option {
 func WithExplanations(enabled bool) Option {
 	return func(cfg *evaluatorConfig) {
 		cfg.Explain = enabled
-	}
-}
-
-// WithCompareWithOPA lets OPA decide and logs where the policy engine differs.
-func WithCompareWithOPA(enabled bool) Option {
-	return func(cfg *evaluatorConfig) {
-		cfg.CompareWithOPA = enabled
 	}
 }
 

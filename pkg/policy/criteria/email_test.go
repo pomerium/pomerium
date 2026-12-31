@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"testing"
@@ -10,6 +10,7 @@ import (
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
 	"github.com/pomerium/pomerium/pkg/grpc/user"
+	"github.com/pomerium/pomerium/pkg/policy/criteria"
 )
 
 func TestEmails(t *testing.T) {
@@ -23,7 +24,7 @@ allow:
         is: test@example.com
 `, []*databroker.Record{}, Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonUserUnauthenticated}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonUserUnauthenticated}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by email", func(t *testing.T) {
@@ -45,7 +46,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonEmailOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonEmailOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by impersonate session id", func(t *testing.T) {
@@ -76,7 +77,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION1"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonEmailOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonEmailOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("by directory user", func(t *testing.T) {
@@ -97,7 +98,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonEmailOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonEmailOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("verified by session claim", func(t *testing.T) {
@@ -124,7 +125,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonEmailOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonEmailOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("verified by user claim", func(t *testing.T) {
@@ -151,7 +152,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{true, A{ReasonEmailOK}, M{}}, res["allow"])
+		require.Equal(t, A{true, A{criteria.ReasonEmailOK}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("unverified", func(t *testing.T) {
@@ -178,7 +179,7 @@ allow:
 			},
 			Input{Session: InputSession{ID: "SESSION_ID"}})
 		require.NoError(t, err)
-		require.Equal(t, A{false, A{ReasonEmailUnauthorized}, M{}}, res["allow"])
+		require.Equal(t, A{false, A{criteria.ReasonEmailUnauthorized}, M{}}, res["allow"])
 		require.Equal(t, A{false, A{}}, res["deny"])
 	})
 	t.Run("string email_verified", func(t *testing.T) {
@@ -187,8 +188,8 @@ allow:
 			value  string
 			expect A
 		}{
-			{"true", "true", A{true, A{ReasonEmailOK}, M{}}},
-			{"false", "false", A{false, A{ReasonEmailUnauthorized}, M{}}},
+			{"true", "true", A{true, A{criteria.ReasonEmailOK}, M{}}},
+			{"false", "false", A{false, A{criteria.ReasonEmailUnauthorized}, M{}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				claims := map[string]*structpb.ListValue{

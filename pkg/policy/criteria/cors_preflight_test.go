@@ -1,4 +1,4 @@
-package criteria
+package criteria_test
 
 import (
 	"net/http"

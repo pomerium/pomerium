@@ -89,10 +89,9 @@ func TestConfigServiceCELPolicies(t *testing.T) {
 	srv := databroker.NewBackendServer(noop.NewTracerProvider())
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), config.New(&config.Options{
-		DataBroker:   config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
-		SharedKey:    base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x01}, 32)),
-		RuntimeFlags: config.RuntimeFlags{config.RuntimeFlagPolicyCEL: true},
-		DataSources:  []config.DataSource{{Name: "hr", RecordType: "example.com/hr", ForeignKey: "user.id"}},
+		DataBroker:  config.DataBrokerOptions{StorageType: config.StorageInMemoryName},
+		SharedKey:   base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{0x01}, 32)),
+		DataSources: []config.DataSource{{Name: "hr", RecordType: "example.com/hr", ForeignKey: "user.id"}},
 	}))
 	for source, want := range map[string]connect.Code{
 		`allow: user.email == "a@example.com"`: 0,

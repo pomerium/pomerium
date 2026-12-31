@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/zeebo/xxh3"
 	"google.golang.org/protobuf/proto"
@@ -16,7 +15,6 @@ import (
 	"github.com/pomerium/pomerium/internal/log"
 	configpb "github.com/pomerium/pomerium/pkg/grpc/config"
 	"github.com/pomerium/pomerium/pkg/policy"
-	"github.com/pomerium/pomerium/pkg/policy/engine"
 	"github.com/pomerium/pomerium/pkg/policy/parser"
 )
 
@@ -109,7 +107,7 @@ func (bundle *ConfigBundle) snapshotPolicy(src *configpb.Policy) *configpb.Polic
 	dst.ModifiedAt = nil
 	dst.NamespaceName = nil
 
-	dst.Rego = snapshotRego(src.GetId(), dst.GetSourcePpl(), dst.Rego)
+	dst.Rego = snapshotRego(dst.GetSourcePpl(), dst.Rego)
 
 	return dst
 }
@@ -144,62 +142,19 @@ func (bundle *ConfigBundle) usesCEL(route *configpb.Route) bool {
 	})
 }
 
-// snapshotRego returns the scripts for older proxies, which run them and do not
-// read the source. A generated script is always replaced by the one for the
-// source, because it could be left over from an earlier source. Custom Rego is
-// kept, so that it is refused instead of dropped.
-func snapshotRego(policyID, source string, scripts []string) []string {
-	var generated, custom []string
-	for _, s := range scripts {
-		if strings.TrimSpace(s) == "" {
-			continue
-		} else if source != "" && config.IsGeneratedRego(s) {
-			generated = append(generated, s)
-		} else {
-			custom = append(custom, s)
-		}
-	}
+// snapshotRego returns the scripts for proxies from before the policy engine,
+// which run them and do not read the source: one that denies, instead of any
+// that a producer generated. Custom Rego is kept, so that it is refused instead
+// of dropped.
+func snapshotRego(source string, scripts []string) []string {
+	custom := slices.DeleteFunc(slices.Clone(scripts), func(s string) bool {
+		return strings.TrimSpace(s) == "" || source != "" && config.IsGeneratedRego(s)
+	})
 	if source == "" {
 		return custom
 	}
-	script, err := scriptFor(source, generated)
-	if err != nil {
-		log.Error().
-			Err(err).
-			Str("policy-id", policyID).
-			Msg("databroker/config-bundle-snapshot: invalid ppl in policy")
-		script = policy.DenyScript
-	}
-	return append(custom, script)
+	return append(custom, policy.DenyScript)
 }
-
-// scriptFor returns the script for the source, or one that denies if there is
-// none. Only the product that sent a script can generate it for some criteria.
-func scriptFor(source string, generated []string) (string, error) {
-	ppl, err := parser.ParseYAML(strings.NewReader(source))
-	if err != nil {
-		return "", err
-	}
-	if ppl.HasCEL() {
-		return policy.DenyScript, nil
-	}
-	if policy.CanGenerateRego(ppl) {
-		return policy.GenerateRegoFromPolicy(ppl)
-	}
-	compiler, err := pplCompiler()
-	if err != nil {
-		return "", err
-	}
-	if _, err := compiler.Compile(engine.Source{Name: "policy", Policy: ppl}); err != nil {
-		return "", err
-	}
-	if len(generated) == 1 {
-		return generated[0], nil
-	}
-	return policy.DenyScript, nil
-}
-
-var pplCompiler = sync.OnceValues(func() (*engine.Compiler, error) { return engine.NewCompiler() })
 
 func (bundle *ConfigBundle) snapshotRoute(src *configpb.Route) *configpb.Route {
 	dst := proto.CloneOf(src)
@@ -285,7 +240,7 @@ func (bundle *ConfigBundle) snapshotRoute(src *configpb.Route) *configpb.Route {
 	dst.PolicyIds = nil
 
 	if tunnel := dst.UpstreamTunnel; tunnel != nil {
-		tunnel.SshPolicyRego = snapshotRego(dst.GetId(), config.TunnelPolicySource(tunnel), tunnel.SshPolicyRego)
+		tunnel.SshPolicyRego = snapshotRego(config.TunnelPolicySource(tunnel), tunnel.SshPolicyRego)
 		if policyID := dst.UpstreamTunnel.GetSshPolicyId(); policyID != "" {
 			policy, ok := bundle.Policies[policyID]
 			if !ok {

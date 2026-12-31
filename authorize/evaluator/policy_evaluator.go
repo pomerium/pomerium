@@ -3,7 +3,6 @@ package evaluator
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"time"
 
@@ -68,46 +67,12 @@ func NewRuleResult(value bool, reasons ...criteria.Reason) RuleResult {
 	}
 }
 
-// MergeRuleResultsWithOr merges all the results using `or`.
-func MergeRuleResultsWithOr(results ...RuleResult) RuleResult {
-	merged := NewRuleResult(false)
-
-	var trueResults, falseResults []RuleResult
-	for _, result := range results {
-		if result.Value {
-			trueResults = append(trueResults, result)
-		} else {
-			falseResults = append(falseResults, result)
-		}
-	}
-
-	if len(trueResults) > 0 {
-		merged.Value = true
-		for _, result := range trueResults {
-			merged.Reasons = merged.Reasons.Union(result.Reasons)
-			maps.Copy(merged.AdditionalData, result.AdditionalData)
-		}
-	} else {
-		merged.Value = false
-		for _, result := range falseResults {
-			merged.Reasons = merged.Reasons.Union(result.Reasons)
-			maps.Copy(merged.AdditionalData, result.AdditionalData)
-		}
-	}
-
-	return merged
-}
-
 // A PolicyEvaluator evaluates the policies attached to a route.
 type PolicyEvaluator struct {
 	store          *store.Store
 	policy         *config.CompiledPolicy
 	policyChecksum uint64
 	explain        bool
-
-	// opa decides, if it is set, and policy is only compared with it.
-	opa   *OPAPolicyEvaluator
-	route string
 }
 
 // NewPolicyEvaluator creates a new PolicyEvaluator.
@@ -146,14 +111,7 @@ func (e *PolicyEvaluator) Evaluate(ctx context.Context, req *PolicyRequest) (*Po
 }
 
 // EvaluateAt evaluates the policies as of a time.
-func (e *PolicyEvaluator) EvaluateAt(ctx context.Context, req *PolicyRequest, now time.Time) (*PolicyResponse, error) {
-	if e.opa != nil {
-		return e.evaluateBoth(ctx, req, now)
-	}
-	return e.evaluate(ctx, req, now)
-}
-
-func (e *PolicyEvaluator) evaluate(ctx context.Context, req *PolicyRequest, now time.Time) (res *PolicyResponse, err error) {
+func (e *PolicyEvaluator) EvaluateAt(ctx context.Context, req *PolicyRequest, now time.Time) (res *PolicyResponse, err error) {
 	ctx, span := trace.Continue(ctx, "authorize.PolicyEvaluator.Evaluate")
 	defer span.End()
 	defer func() {
