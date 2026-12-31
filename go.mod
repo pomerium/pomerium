@@ -88,7 +88,7 @@ require (
 	github.com/peterbourgon/ff/v3 v3.4.0
 	github.com/pires/go-proxyproto v0.16.0
 	github.com/pomerium/datasource v0.18.2-0.20261208204717-2646d61976f2
-	github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261231203503-3ef985584ea2
+	github.com/pomerium/envoy-custom v1.37.0-rc3.0.20261231235352-34b5f5666a91
 	github.com/pomerium/pomerium/pkg/grpc/config v0.0.0-00010101000000-000000000000
 	github.com/pomerium/pomerium/pkg/grpc/databroker v0.0.0-00010101000000-000000000000
 	github.com/pomerium/protoutil v0.0.0-20261120034443-eb64080c8d9c
