@@ -77,7 +77,8 @@ func (s *logStore) DeleteRange(minIndex, maxIndex uint64) error {
 	s.mu.Lock()
 	s.logs.DrainOptions(&raft.Log{Index: minIndex}, &raft.Log{Index: maxIndex},
 		btree.DrainOptions{
-			NoReturn: true,
+			MaxInclusive: true,
+			NoReturn:     true,
 		})
 	s.mu.Unlock()
 	return nil
