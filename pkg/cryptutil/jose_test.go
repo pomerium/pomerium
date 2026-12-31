@@ -4,10 +4,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"testing"
 
@@ -139,6 +142,30 @@ func TestSignatureAlgorithmForKey(t *testing.T) {
 		alg, err = SignatureAlgorithmForKey(key.Public())
 		assert.NoError(t, err)
 		assert.Equal(t, jose.RS256, alg)
+	})
+	t.Run("mldsa", func(t *testing.T) {
+		for params, want := range map[mldsa.Parameters]jose.SignatureAlgorithm{
+			mldsa.MLDSA44(): jose.MLDSA44,
+			mldsa.MLDSA65(): jose.MLDSA65,
+			mldsa.MLDSA87(): jose.MLDSA87,
+		} {
+			key, err := mldsa.GenerateKey(params)
+			require.NoError(t, err)
+			der, err := x509.MarshalPKCS8PrivateKey(key)
+			require.NoError(t, err)
+			data := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
+
+			priv, err := PrivateJWKFromBytes(data)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), priv.Algorithm)
+
+			pub, err := PublicJWKFromBytes(data)
+			require.NoError(t, err)
+			assert.Equal(t, string(want), pub.Algorithm)
+			assert.Equal(t, priv.KeyID, pub.KeyID)
+			assert.True(t, pub.IsPublic())
+			assert.Contains(t, SigningKeyAlgorithms, want)
+		}
 	})
 	t.Run("ed25519", func(t *testing.T) {
 		pub, priv, err := ed25519.GenerateKey(rand.Reader)
