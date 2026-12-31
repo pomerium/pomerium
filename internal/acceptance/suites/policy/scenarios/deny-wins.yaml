@@ -1,0 +1,20 @@
+# A deny that matches beats an allow that matches.
+name: deny-wins
+apps:
+  reports:
+    ppl:
+      - allow: { or: [{ claim/groups: engineering }] }
+      - deny: { or: [{ claim/groups: contractors }] }
+    cel:
+      - allow: '"engineering" in user.claim("groups")'
+      - deny: '"contractors" in user.claim("groups")'
+  finance:
+    ppl: { allow: { or: [{ claim/groups: contractors }] } }
+    cel: { allow: '"contractors" in user.claim("groups")' }
+people:
+  both:
+    groups: [engineering, contractors]
+    before: { reports: refuse, finance: allow }
+  engineer:
+    groups: [engineering]
+    before: { reports: allow, finance: refuse }

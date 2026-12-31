@@ -1,0 +1,20 @@
+# Someone leaves a Keycloak group. They lose the application that required it
+# and keep the other one, in the same session.
+name: group-removal
+apps:
+  reports:
+    ppl: { allow: { or: [{ claim/groups: engineering }] } }
+    cel: { allow: '"engineering" in user.claim("groups")' }
+  finance:
+    ppl: { allow: { or: [{ claim/groups: contractors }] } }
+    cel: { allow: '"contractors" in user.claim("groups")' }
+people:
+  leaver:
+    groups: [engineering, contractors]
+    leaves: engineering
+    before: { reports: allow, finance: allow }
+    after: { reports: refuse, finance: allow }
+  bystander:
+    groups: [engineering, contractors]
+    before: { reports: allow, finance: allow }
+    after: { reports: allow, finance: allow }
