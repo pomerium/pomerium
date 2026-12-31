@@ -42,8 +42,7 @@ func TestRouteSigningKeyJWKS(t *testing.T) {
 		{"tcp+https://tcp.example.com:22", ""},
 		{"https://authenticate.example.com", exactKey},
 	} {
-		p := config.Policy{From: r.from, To: to}
-		p.SigningKey = nullable.From(r.key)
+		p := config.Policy{From: r.from, To: to, SigningKey: nullable.From(r.key)}
 		require.NoError(t, p.Validate())
 		options.Policies = append(options.Policies, p)
 	}

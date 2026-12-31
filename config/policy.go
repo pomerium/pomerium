@@ -794,11 +794,14 @@ func (p *Policy) Validate() error {
 		return fmt.Errorf("config: specified both `kubernetes_service_account_token_file` and `kubernetes_service_account_token`")
 	}
 
-	p.signingKeys, err = cryptutil.PrivateJWKsFromBytes(p.GetSigningKey())
-	if err != nil {
-		return fmt.Errorf("config: couldn't decode signing key: %w", err)
-	} else if p.SigningKey.Value != "" && len(p.signingKeys) == 0 {
-		return fmt.Errorf("config: signing key contains no PEM keys")
+	// Validate runs again on policies that are already in use, so only set this once
+	if p.SigningKey.Value != "" && p.signingKeys == nil {
+		p.signingKeys, err = cryptutil.PrivateJWKsFromBytes(p.GetSigningKey())
+		if err != nil {
+			return fmt.Errorf("config: couldn't decode signing key: %w", err)
+		} else if len(p.signingKeys) == 0 {
+			return fmt.Errorf("config: signing key contains no PEM keys")
+		}
 	}
 
 	if p.PrefixRewrite != "" && p.RegexRewritePattern != "" {
