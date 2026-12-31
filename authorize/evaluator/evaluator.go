@@ -24,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/errgrouputil"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/contextutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -189,7 +190,7 @@ type Evaluator struct {
 
 // New creates a new Evaluator.
 func New(
-	ctx context.Context, store *store.Store, previous *Evaluator, options ...Option,
+	ctx context.Context, telemetryProvider telemetry.Provider, store *store.Store, previous *Evaluator, options ...Option,
 ) (*Evaluator, error) {
 	cfg := getConfig(options...)
 
@@ -199,16 +200,16 @@ func New(
 	}
 
 	e := &Evaluator{
-		evaluationCount: metrics.Int64Counter("authorize.evaluator.evaluations",
+		evaluationCount: metrics.Int64Counter(telemetryProvider, "authorize.evaluator.evaluations",
 			metric.WithDescription("Number of evaluations."),
 			metric.WithUnit("{evaluation}")),
-		allowCount: metrics.Int64Counter("authorize.evaluator.allowals",
+		allowCount: metrics.Int64Counter(telemetryProvider, "authorize.evaluator.allowals",
 			metric.WithDescription("Number of allowals."),
 			metric.WithUnit("{allowal}")),
-		denyCount: metrics.Int64Counter("authorize.evaluator.denials",
+		denyCount: metrics.Int64Counter(telemetryProvider, "authorize.evaluator.denials",
 			metric.WithDescription("Number of denials."),
 			metric.WithUnit("{denial}")),
-		evaluationDuration: metrics.Int64Histogram("authorize.evaluator.evaluation.duration",
+		evaluationDuration: metrics.Int64Histogram(telemetryProvider, "authorize.evaluator.evaluation.duration",
 			metric.WithDescription("Duration of evaluation."),
 			metric.WithUnit("ms")),
 
@@ -227,7 +228,7 @@ func New(
 		e.headersEvaluators = previous.headersEvaluators
 		cachedPolicyEvaluators = previous.policyEvaluators
 	} else {
-		e.headersEvaluators = NewHeadersEvaluator(store)
+		e.headersEvaluators = NewHeadersEvaluator(telemetryProvider, store)
 	}
 	e.policyEvaluators, err = getOrCreatePolicyEvaluators(ctx, cfg, store, cachedPolicyEvaluators)
 	if err != nil {

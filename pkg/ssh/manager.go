@@ -29,6 +29,7 @@ import (
 	extensions_ssh "github.com/pomerium/envoy-custom/api/extensions/filters/network/ssh"
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -77,6 +78,7 @@ type activeStream struct {
 }
 
 type StreamManager struct {
+	telemetryProvider telemetry.Provider
 	endpointv3.UnimplementedEndpointDiscoveryServiceServer
 	ready                            chan struct{}
 	logger                           *zerolog.Logger
@@ -375,6 +377,7 @@ func (sm *StreamManager) OnStreamAuthenticated(ctx context.Context, streamID uin
 
 func NewStreamManager(
 	ctx context.Context,
+	telemetryProvider telemetry.Provider,
 	auth AuthInterface,
 	indexer PolicyIndexer,
 	accessRequestMgr *StreamAccessRequestManager,
@@ -382,6 +385,7 @@ func NewStreamManager(
 	cfg *config.Config,
 ) *StreamManager {
 	sm := &StreamManager{
+		telemetryProvider:                telemetryProvider,
 		logger:                           log.Ctx(ctx),
 		auth:                             auth,
 		ready:                            make(chan struct{}),
@@ -450,6 +454,7 @@ func (sm *StreamManager) Run(ctx context.Context) error {
 			"ssh-auth-session-sync",
 			sm.sessionSyncer,
 			databrokerutil.WithTypeURL(protoutil.GetTypeURLFor[session.Session]()),
+			databrokerutil.WithSyncerTelemetryProvider(sm.telemetryProvider),
 		)
 		return syncer.Run(eCtx)
 	})
@@ -460,6 +465,7 @@ func (sm *StreamManager) Run(ctx context.Context) error {
 			"ssh-auth-session-binding-sync",
 			sm.bindingSyncer,
 			databrokerutil.WithTypeURL(protoutil.GetTypeURLFor[session.SessionBinding]()),
+			databrokerutil.WithSyncerTelemetryProvider(sm.telemetryProvider),
 		)
 		return syncer.Run(eCtx)
 	})

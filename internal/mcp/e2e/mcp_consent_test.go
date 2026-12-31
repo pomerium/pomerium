@@ -18,10 +18,15 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
+	"github.com/pomerium/pomerium/internal/mcp/spec/rfc7591"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -183,6 +188,21 @@ func TestMCPAuthorizeConsent(t *testing.T) {
 	}
 
 	t.Run("unapproved client gets the consent page", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpauthsec.ProxyServersStaticObtainUser,
+			oauth21.ASNotProcessAuthorizationRequests,
+			oauth21.ASPreventClickjackingAttacks,
+			oauth21.ASContentSecurityPolicyLevel2,
+			mcpauthsec.ASClearlyDisplayRedirectURI,
+			oauth21.ASEmployMeansValidateClients,
+			oauth21.ASTakePrecautionsPreventThreats,
+			oauth21.ASOnlyAutomaticallyRedirectUser,
+			mcpsec.ProxyServersCheckRegistryBefore,
+			mcpsec.ConsentPageClearlyIdentify,
+			mcpsec.ConsentPageShowRegisteredRedirect,
+			mcpsec.ConsentPagePreventIframingViaFrame,
+			rfc7591.ASTakeStepsMitigateRiskLooking,
+		)
 		resp := authorize(t, clientA, redirectURIA)
 		page := requireConsentPage(t, resp)
 
@@ -200,15 +220,24 @@ func TestMCPAuthorizeConsent(t *testing.T) {
 	})
 
 	t.Run("approval is remembered for the client", func(t *testing.T) {
+		spectest.Covers(t, mcpsec.ProxyServersMaintainRegistry)
 		requireCode(t, authorize(t, clientA, redirectURIA), redirectURIA)
 	})
 
 	t.Run("approval does not carry over to another client", func(t *testing.T) {
+		spectest.Covers(t, mcpsec.ProxyServersMaintainRegistry, mcpsec.ProxyServersCheckRegistryBefore)
 		page := requireConsentPage(t, authorize(t, clientB, redirectURIB))
 		assert.Equal(t, redirectURIB, page.rows["Redirects to"])
 	})
 
 	t.Run("denial returns access_denied and is not remembered", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ResourceOwnerDeniesAccessRequest,
+			oauth21.ErrorSingleASCIIErrorCodeInAuthorizationResponse,
+			oauth21.ErrorNotCharactersOutsideSetInAuthorizationResponse,
+			oauth21.AccessDenied,
+			oauth21.StateStatePresentClientInErrorResponse,
+		)
 		resp := submitConsent(t, browser, authorize(t, clientB, redirectURIB), false)
 		require.Equal(t, http.StatusFound, resp.StatusCode)
 		location, err := url.Parse(resp.Header.Get("Location"))
@@ -222,6 +251,7 @@ func TestMCPAuthorizeConsent(t *testing.T) {
 	})
 
 	t.Run("consent form without a valid request id is rejected", func(t *testing.T) {
+		spectest.Covers(t, mcpsec.ConsentPageImplementCSRFProtection)
 		resp := authorize(t, clientB, redirectURIB)
 		requireConsentPage(t, resp)
 

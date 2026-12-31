@@ -9,9 +9,9 @@ import (
 	"net/url"
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/oauth2"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/identity/identity"
 	"github.com/pomerium/pomerium/pkg/identity/oauth"
@@ -75,14 +75,14 @@ func init() {
 }
 
 // NewAuthenticator returns a new identity provider based on its name.
-func NewAuthenticator(ctx context.Context, tracerProvider oteltrace.TracerProvider, o oauth.Options) (a Authenticator, err error) {
+func NewAuthenticator(ctx context.Context, telemetryProvider telemetry.Provider, o oauth.Options) (a Authenticator, err error) {
 	if o.ProviderName == "" {
 		return nil, fmt.Errorf("identity: provider is not defined")
 	}
 
 	ctx = context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
 		Transport: otelhttp.NewTransport(nil,
-			otelhttp.WithTracerProvider(tracerProvider),
+			otelhttp.WithTracerProvider(telemetryProvider), otelhttp.WithMeterProvider(telemetryProvider),
 			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 				return fmt.Sprintf("OAuth2 Client: %s %s", r.Method, r.URL.Path)
 			}),
@@ -99,7 +99,7 @@ func NewAuthenticator(ctx context.Context, tracerProvider oteltrace.TracerProvid
 
 func GetIdentityProvider(
 	ctx context.Context,
-	tracerProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	idp *identitypb.Provider,
 	redirectURL *url.URL,
 	overwriteIDTokenOnRefresh bool,
@@ -117,5 +117,5 @@ func GetIdentityProvider(
 	if v := idp.GetAccessTokenAllowedAudiences(); v != nil {
 		o.AccessTokenAllowedAudiences = &v.Values
 	}
-	return NewAuthenticator(ctx, tracerProvider, o)
+	return NewAuthenticator(ctx, telemetryProvider, o)
 }

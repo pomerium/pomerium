@@ -11,9 +11,9 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker/mock_databroker"
 )
@@ -144,18 +144,18 @@ func TestReconcilerRunnerOptionsSet(t *testing.T) {
 
 	attr := attribute.String("test", "value")
 	interval := 123 * time.Second
-	traceProvider := noop.NewTracerProvider()
+	telemetryProvider := telemetry.NewNoopProvider()
 
 	r := NewReconcilerRunner(nil, "lease-name", nil,
 		WithAttributes(attr),
 		WithInterval(interval),
 		WithReconcilerErrorHandler(func(error) {}),
-		WithReconcilerTracerProvider(traceProvider),
+		WithReconcilerTelemetryProvider(telemetryProvider),
 	).(*reconcilerRunner)
 	assert.Equal(t, []attribute.KeyValue{attr}, r.attributes)
 	assert.Equal(t, interval, r.interval)
 	assert.NotNil(t, r.errorHandler)
-	assert.Equal(t, traceProvider, r.tracerProvider)
+	assert.Equal(t, telemetryProvider, r.telemetryProvider)
 }
 
 // mockReconciler is a simple mock for the Reconciler interface.

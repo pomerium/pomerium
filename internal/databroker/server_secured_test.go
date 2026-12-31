@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -23,7 +23,7 @@ import (
 func TestSecuredServer(t *testing.T) {
 	t.Parallel()
 
-	underlying := databroker.NewBackendServer(noop.NewTracerProvider())
+	underlying := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	secured := databroker.NewSecuredServer(underlying)
 
 	sharedKey := cryptutil.NewKey()

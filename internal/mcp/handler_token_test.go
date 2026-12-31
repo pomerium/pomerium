@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"golang.org/x/oauth2"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -24,9 +23,12 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
 	"github.com/pomerium/pomerium/internal/opaquetoken"
 	rfc7591v1 "github.com/pomerium/pomerium/internal/rfc7591"
+	"github.com/pomerium/pomerium/internal/telemetry"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	databroker_grpc "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -131,6 +133,11 @@ func TestCreateTokenResponse(t *testing.T) {
 
 func TestWriteTokenResponse(t *testing.T) {
 	t.Run("writes valid JSON response", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ApplicationJSONMediaTypeHTTP200,
+			oauth21.ASHTTPCacheControlResponseHeader,
+			oauth21.ExpiresJSONNumberRepresents,
+		)
 		resp := &oauth21proto.TokenResponse{
 			AccessToken:  "test-access-token",
 			TokenType:    "Bearer",
@@ -159,6 +166,7 @@ func TestWriteTokenResponse(t *testing.T) {
 	})
 
 	t.Run("writes response without optional fields", func(t *testing.T) {
+		spectest.Covers(t, oauth21.OmittedNoOmittedObjectNot)
 		resp := &oauth21proto.TokenResponse{
 			AccessToken: "test-access-token",
 			TokenType:   "Bearer",
@@ -189,7 +197,7 @@ func setupTestDatabroker(ctx context.Context, t *testing.T) *Storage {
 		list.Close()
 	})
 
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 	grpcServer := grpc.NewServer()
 	databroker_grpc.RegisterDataBrokerServiceServer(grpcServer, srv)
@@ -215,6 +223,7 @@ func setupTestDatabroker(ctx context.Context, t *testing.T) *Storage {
 }
 
 func TestTokenHandler_StoresRefreshToken(t *testing.T) {
+	spectest.Covers(t, oauth21.RefreshTokensBoundScopeRSConsented)
 	ctx := context.Background()
 	storage := setupTestDatabroker(ctx, t)
 

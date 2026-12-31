@@ -26,6 +26,7 @@ import (
 	"github.com/pomerium/pomerium/internal/databroker"
 	"github.com/pomerium/pomerium/internal/events"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/version"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/envoy/files"
@@ -51,7 +52,7 @@ type DataBroker struct {
 	localGRPCServer     *grpc.Server
 	localGRPCConnection *grpc.ClientConn
 	sharedKey           atomic.Pointer[[]byte]
-	tracerProvider      oteltrace.TracerProvider
+	telemetryProvider   telemetry.Provider
 	tracer              oteltrace.Tracer
 }
 
@@ -75,8 +76,8 @@ func New(
 		),
 	)
 
-	tracerProvider := trace.NewTracerProvider(ctx, "Data Broker")
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
+	telemetryProvider := telemetry.NewProvider(ctx, "Data Broker")
+	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 	// No metrics handler because we have one in the control plane.  Add one
 	// if we no longer register with that grpc Server
 	localGRPCServer := grpc.NewServer(
@@ -93,12 +94,12 @@ func New(
 				PermitWithoutStream: true,
 			},
 		),
-		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(tracerProvider))),
+		grpc.StatsHandler(otelgrpc.NewServerHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 		grpc.ChainStreamInterceptor(log.StreamServerInterceptor(log.Ctx(ctx)), si),
 		grpc.ChainUnaryInterceptor(log.UnaryServerInterceptor(log.Ctx(ctx)), ui),
 	)
 
-	srv := NewServer(tracerProvider, cfg)
+	srv := NewServer(telemetryProvider, cfg)
 
 	d := &DataBroker{
 		cfg:               getConfig(options...),
@@ -107,7 +108,7 @@ func New(
 		localGRPCServer:   localGRPCServer,
 		eventsMgr:         eventsMgr,
 		analyticsReporter: analyticsReporter,
-		tracerProvider:    tracerProvider,
+		telemetryProvider: telemetryProvider,
 		tracer:            tracer,
 	}
 	d.RegisterGRPCServices(d.localGRPCServer)
@@ -126,7 +127,7 @@ func New(
 		grpc.WithChainStreamInterceptor(grpcutil.WithStreamSignedJWT(func() []byte {
 			return *d.sharedKey.Load()
 		})),
-		grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(tracerProvider))),
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler(otelgrpc.WithTracerProvider(telemetryProvider), otelgrpc.WithMeterProvider(telemetryProvider))),
 	}
 
 	ctx = log.WithContext(ctx, func(c zerolog.Context) zerolog.Context {
@@ -165,7 +166,7 @@ func (d *DataBroker) RegisterConnectServices(mux *http.ServeMux) {
 	var interceptors []connect.Interceptor
 
 	// tracing and metrics
-	otelInterceptor, err := otelconnect.NewInterceptor(otelconnect.WithTracerProvider(d.tracerProvider))
+	otelInterceptor, err := otelconnect.NewInterceptor(otelconnect.WithTracerProvider(d.telemetryProvider), otelconnect.WithMeterProvider(d.telemetryProvider))
 	if err != nil {
 		log.Error().Err(err).Send()
 	} else {
@@ -222,12 +223,12 @@ func (d *DataBroker) update(_ context.Context, cfg *config.Config) error {
 			if !cfg.Options.SupportsUserRefresh() {
 				return nil, fmt.Errorf("disabling refresh of user sessions")
 			}
-			return cfg.Options.GetAuthenticator(ctx, d.tracerProvider, idpID)
+			return cfg.Options.GetAuthenticator(ctx, d.telemetryProvider, idpID)
 		}),
 		manager.WithRefreshSessionAtIDTokenExpiration(manager.RefreshSessionAtIDTokenExpiration(
 			cfg.Options.RuntimeFlags[config.RuntimeFlagRefreshSessionAtIDTokenExpiration],
 		)),
-		manager.WithTracerProvider(d.tracerProvider),
+		manager.WithTelemetryProvider(d.telemetryProvider),
 	}, d.cfg.managerOptions...)
 
 	if d.identityMgr == nil {
@@ -253,9 +254,9 @@ func validate(o *config.Options) error {
 }
 
 // NewServer creates a new databroker server.
-func NewServer(tracerProvider oteltrace.TracerProvider, cfg *config.Config) databroker.Server {
-	srv := databroker.NewBackendServer(tracerProvider)
-	srv = databroker.NewClusteredServer(tracerProvider, srv, cfg)
+func NewServer(telemetryProvider telemetry.Provider, cfg *config.Config) databroker.Server {
+	srv := databroker.NewBackendServer(telemetryProvider)
+	srv = databroker.NewClusteredServer(telemetryProvider, srv, cfg)
 	srv = databroker.NewSecuredServer(srv)
 	return srv
 }

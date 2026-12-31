@@ -16,10 +16,12 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/rfc7591"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -243,6 +245,11 @@ func TestMCPCORSHeaders(t *testing.T) {
 	// Validates the OAuth handler CORS layer (handler.go).
 	// OAuth 2.1 §3.2: registration endpoint SHOULD support CORS.
 	t.Run("registration endpoint has CORS", func(t *testing.T) {
+		spectest.Covers(t,
+			rfc7591.ClientRegistrationEndpointAccept,
+			rfc7591.ClientRegistrationEndpointAllow,
+			rfc7591.ClientID,
+		)
 		clientMetadata := map[string]any{
 			"redirect_uris":              []string{"http://localhost:5173/callback"},
 			"client_name":                "CORS Test Client",

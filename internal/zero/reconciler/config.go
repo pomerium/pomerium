@@ -6,9 +6,10 @@ import (
 	"os"
 	"time"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/trace/noop"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	sdk "github.com/pomerium/pomerium/internal/zero/api"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
@@ -28,7 +29,7 @@ type reconcilerConfig struct {
 	checkForUpdateIntervalWhenConnected    time.Duration
 
 	syncBackoffMaxInterval time.Duration
-	tracerProvider         oteltrace.TracerProvider
+	telemetryProvider      telemetry.Provider
 }
 
 // Option configures the resource bundles reconciler
@@ -93,10 +94,10 @@ func WithSyncBackoffMaxInterval(interval time.Duration) Option {
 	}
 }
 
-// WithTracerProvider sets the tracer provider in the config.
-func WithTracerProvider(tracerProvider oteltrace.TracerProvider) Option {
+// WithTelemetryProvider sets the telemetry provider in the config.
+func WithTelemetryProvider(telemetryProvider telemetry.Provider) Option {
 	return func(cfg *reconcilerConfig) {
-		cfg.tracerProvider = tracerProvider
+		cfg.telemetryProvider = telemetryProvider
 	}
 }
 
@@ -109,7 +110,7 @@ func newConfig(opts ...Option) *reconcilerConfig {
 		WithCheckForUpdateIntervalWhenDisconnected(time.Minute * 5),
 		WithCheckForUpdateIntervalWhenConnected(time.Hour),
 		WithSyncBackoffMaxInterval(time.Minute),
-		WithTracerProvider(noop.NewTracerProvider()),
+		WithTelemetryProvider(telemetry.CombineProviders(noop.NewTracerProvider(), otel.GetMeterProvider())),
 	} {
 		opt(cfg)
 	}

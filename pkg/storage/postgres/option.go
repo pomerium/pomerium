@@ -3,7 +3,7 @@ package postgres
 import (
 	"time"
 
-	oteltrace "go.opentelemetry.io/otel/trace"
+	"github.com/pomerium/pomerium/internal/telemetry"
 )
 
 const (
@@ -11,8 +11,8 @@ const (
 )
 
 type config struct {
-	registryTTL    time.Duration
-	tracerProvider oteltrace.TracerProvider
+	registryTTL       time.Duration
+	telemetryProvider telemetry.Provider
 }
 
 // Option customizes a Backend.
@@ -25,9 +25,9 @@ func WithRegistryTTL(ttl time.Duration) Option {
 	}
 }
 
-func WithTracerProvider(tracerProvider oteltrace.TracerProvider) Option {
+func WithTelemetryProvider(telemetryProvider telemetry.Provider) Option {
 	return func(cfg *config) {
-		cfg.tracerProvider = tracerProvider
+		cfg.telemetryProvider = telemetryProvider
 	}
 }
 

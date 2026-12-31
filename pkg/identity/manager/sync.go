@@ -19,7 +19,7 @@ type sessionSyncerHandler struct {
 func newSessionSyncer(ctx context.Context, mgr *Manager) *databrokerutil.Syncer {
 	return databrokerutil.NewSyncer(ctx, "identity_manager/sessions", sessionSyncerHandler{baseCtx: ctx, mgr: mgr},
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(session.Session))),
-		databrokerutil.WithSyncerTracerProvider(mgr.cfg.Load().tracerProvider))
+		databrokerutil.WithSyncerTelemetryProvider(mgr.cfg.Load().telemetryProvider))
 }
 
 func (h sessionSyncerHandler) ClearRecords(ctx context.Context) {
@@ -54,7 +54,7 @@ type userSyncerHandler struct {
 func newUserSyncer(ctx context.Context, mgr *Manager) *databrokerutil.Syncer {
 	return databrokerutil.NewSyncer(ctx, "identity_manager/users", userSyncerHandler{baseCtx: ctx, mgr: mgr},
 		databrokerutil.WithTypeURL(grpcutil.GetTypeURL(new(user.User))),
-		databrokerutil.WithSyncerTracerProvider(mgr.cfg.Load().tracerProvider))
+		databrokerutil.WithSyncerTelemetryProvider(mgr.cfg.Load().telemetryProvider))
 }
 
 func (h userSyncerHandler) ClearRecords(ctx context.Context) {

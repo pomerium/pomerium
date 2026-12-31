@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"github.com/rs/zerolog"
-	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
@@ -34,9 +33,9 @@ type tsRouter struct {
 }
 
 // New creates a new TSRouter.
-func New(tracerProvider oteltrace.TracerProvider, options ...Option) TSRouter {
+func New(telemetryProvider telemetry.Provider, options ...Option) TSRouter {
 	return &tsRouter{
-		telemetry:      *telemetry.NewComponent(tracerProvider, zerolog.DebugLevel, "tsrouter"),
+		telemetry:      *telemetry.NewComponent(telemetryProvider, zerolog.DebugLevel, "tsrouter"),
 		databrokerConn: grpc.CachedOutboundGRPClientConn{Name: "tsrouter"},
 		tsRouterConfig: getTSRouterConfig(options...),
 		listeners:      make(map[string]*tsListener),
@@ -107,7 +106,7 @@ func (r *tsRouter) updateLocked() {
 
 	newListeners := map[string]*tsListener{}
 	for _, s := range r.cfg.Options.TailscaleListeners.Value {
-		newListeners[s.Hostname.Value] = newTSListener(r.telemetry.GetTracerProvider(), r.cfg, s, r.tsRouterConfig, cc, certificates)
+		newListeners[s.Hostname.Value] = newTSListener(r.telemetry.GetProvider(), r.cfg, s, r.tsRouterConfig, cc, certificates)
 	}
 
 	var wg sync.WaitGroup

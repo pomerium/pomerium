@@ -8,11 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/volatiletech/null/v9"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 )
 
@@ -51,7 +51,7 @@ func TestClusteredServer(t *testing.T) {
 				return &databrokerpb.ServerInfoResponse{}, nil
 			},
 		}
-		clustered := databroker.NewClusteredServer(noop.NewTracerProvider(), local, cfg)
+		clustered := databroker.NewClusteredServer(telemetry.NewNoopProvider(), local, cfg)
 		defer clustered.Stop()
 
 		go func() {

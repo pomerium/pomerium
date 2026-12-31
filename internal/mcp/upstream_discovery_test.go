@@ -11,6 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauthsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpdiscovery"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func loadTestdata(t *testing.T, name string) []byte {
@@ -292,6 +297,7 @@ func TestFetchAuthorizationServerMetadata_RequestOrder(t *testing.T) {
 
 	t.Run("no-path issuer tries correct endpoints in order", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpdiscovery.ClientsAttemptMultipleWellKnown, mcpdiscovery.ClientsTry)
 		var requestedPaths []string
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -310,6 +316,7 @@ func TestFetchAuthorizationServerMetadata_RequestOrder(t *testing.T) {
 
 	t.Run("path-based issuer tries correct endpoints in order", func(t *testing.T) {
 		t.Parallel()
+		spectest.Covers(t, mcpdiscovery.ClientsAttemptMultipleWellKnown, mcpdiscovery.ClientsTryEndpointsPriorityOrder)
 		var requestedPaths []string
 
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -588,6 +595,7 @@ func TestValidateAuthorizationServerMetadata(t *testing.T) {
 		name        string
 		meta        *AuthorizationServerMetadata
 		expectError string
+		covers      []spectest.Requirement
 	}{
 		{
 			name: "valid github AS metadata",
@@ -622,6 +630,11 @@ func TestValidateAuthorizationServerMetadata(t *testing.T) {
 				CodeChallengeMethodsSupported: []string{"plain"},
 			},
 			expectError: "S256",
+			covers: []spectest.Requirement{
+				mcpauthsec.ClientsRelyASMetadataVerify,
+				mcpauthsec.ClientsImplementPKCEAccordingOAuth,
+				oauth21.ClientsEnsureASSupportsCode,
+			},
 		},
 		{
 			name: "empty code_challenge_methods_supported",
@@ -633,6 +646,13 @@ func TestValidateAuthorizationServerMetadata(t *testing.T) {
 				GrantTypesSupported:    []string{"authorization_code"},
 			},
 			expectError: "S256",
+			covers: []spectest.Requirement{
+				mcpauthsec.ClientsRelyASMetadataVerify,
+				mcpauthsec.ClientsVerifyPresenceCodeChallenge,
+				mcpauthsec.ClientsRefuseProceed,
+				mcpauthsec.ASDoesNotRefuseProceed,
+				mcpauthsec.ClientsImplementPKCEAccordingOAuth,
+			},
 		},
 		{
 			name: "missing authorization_code grant type",
@@ -678,6 +698,7 @@ func TestValidateAuthorizationServerMetadata(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, tc.covers...)
 			err := ValidateAuthorizationServerMetadata(tc.meta)
 			if tc.expectError != "" {
 				require.Error(t, err)

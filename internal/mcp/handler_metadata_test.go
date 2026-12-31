@@ -11,6 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
+	"github.com/pomerium/pomerium/internal/mcp/spec/rfc8414"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestWWWAuthenticate(t *testing.T) {
@@ -51,6 +57,7 @@ func TestWWWAuthenticate(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			spectest.Covers(t, oauth21.ChallengesTokenTypeAuthScheme, oauth21.SchemeFollowedOneMoreAuthParam)
 			hdr := make(http.Header)
 			err := mcp.SetWWWAuthenticateHeader(hdr, tc.host, tc.requestPath)
 			require.NoError(t, err)
@@ -66,6 +73,20 @@ func TestAuthorizationServerMetadataHandler(t *testing.T) {
 	r.Host = "my-domain.internal"
 
 	t.Run("DCR disabled", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpregistration.ASAdvertiseSupportClientsClientID,
+			mcpauth.ASIssAdvertiseSettingAuthorization,
+			cimd.ASPublishASPropertySignalSupport,
+			cimd.ASRestrictSupportedAdvertise,
+			oauth21.ASProvideWayDetectSupportedCode,
+			oauth21.AuthorizationEndpointURLNot,
+			rfc8414.Issuer,
+			rfc8414.IssuerReturnedIdenticalASsIssuer,
+			rfc8414.ResponseTypesSupported,
+			rfc8414.UnlessNoGrantTypesSupported,
+			rfc8414.UnlessOnlyImplicitGrantType,
+			rfc8414.ClaimsZeroElementsOmittedResponse,
+		)
 		h := mcp.AuthorizationServerMetadataHandler("/prefix", false)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -90,6 +111,7 @@ func TestAuthorizationServerMetadataHandler(t *testing.T) {
 	})
 
 	t.Run("DCR enabled", func(t *testing.T) {
+		spectest.Covers(t, cimd.ASRestrictSupportedAdvertise)
 		h := mcp.AuthorizationServerMetadataHandler("/prefix", true)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

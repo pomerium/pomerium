@@ -13,7 +13,9 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/mcp/extproc"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
 	oauth21proto "github.com/pomerium/pomerium/internal/oauth21/gen"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 // TestHandleUpstreamResponse_ConfiguredUpstreamBasePath reproduces the production failure
@@ -38,6 +40,7 @@ import (
 // reactive path to the same correct behavior.
 func TestHandleUpstreamResponse_ConfiguredUpstreamBasePath(t *testing.T) {
 	t.Parallel()
+	spectest.Covers(t, mcpauth.ClientsOAuth20ProtectedResource, mcpauth.ResourceIdentifyServerClient)
 
 	var upstreamURL string
 	upstreamSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

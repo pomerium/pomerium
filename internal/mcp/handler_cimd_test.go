@@ -9,6 +9,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 )
 
 func TestGenerateClientIDMetadata(t *testing.T) {
@@ -45,6 +48,11 @@ func TestGenerateClientIDMetadata(t *testing.T) {
 	}
 
 	t.Run("generates CIMD for auto-discovery host", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpregistration.MetadataDocumentLeastProperties,
+			cimd.TokenEndpointAuthNotClientSecret,
+			cimd.UsageStableURLChangingURLAppearAS,
+		)
 		req := httptest.NewRequest(http.MethodGet, "https://auto.example.com/.pomerium/mcp/client/metadata.json", nil)
 		req.Host = "auto.example.com"
 
@@ -89,6 +97,7 @@ func TestGenerateClientIDMetadata(t *testing.T) {
 	})
 
 	t.Run("handles host with port", func(t *testing.T) {
+		spectest.Covers(t, mcpregistration.ClientsEnsureClientIDMetadata)
 		req := httptest.NewRequest(http.MethodGet, "https://auto.example.com:8443/.pomerium/mcp/client/metadata.json", nil)
 		req.Host = "auto.example.com:8443"
 
@@ -146,6 +155,10 @@ func TestClientIDMetadataHandler(t *testing.T) {
 	}
 
 	t.Run("returns 200 with valid CIMD for auto-discovery host", func(t *testing.T) {
+		spectest.Covers(t,
+			cimd.ClientIDMetadataServed200OKHTTPInClientIDMetadata,
+			cimd.ClientIDMetadataServed200OKHTTPInClientInformationDiscovery,
+		)
 		req := httptest.NewRequest(http.MethodGet, "https://auto.example.com/.pomerium/mcp/client/metadata.json", nil)
 		req.Host = "auto.example.com"
 		rr := httptest.NewRecorder()

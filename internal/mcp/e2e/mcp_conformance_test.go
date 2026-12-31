@@ -17,10 +17,14 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpdiscovery"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -227,6 +231,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 			})
 
 			t.Run("missing_basic_auth_fails", func(t *testing.T) {
+				spectest.Covers(t, oauth21.ASRequireClientAuthentication)
 				// Need a new auth code since the previous one was consumed
 				newCodeVerifier := cryptutil.NewRandomStringN(64)
 				newAuthCode := getAuthCode(t, clientID, newCodeVerifier)
@@ -244,6 +249,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 			})
 
 			t.Run("wrong_secret_fails", func(t *testing.T) {
+				spectest.Covers(t, oauth21.ASAuthenticateClientAuthentication, oauth21.ASRespondHTTP401StatusCodeWWW)
 				newCodeVerifier := cryptutil.NewRandomStringN(64)
 				newAuthCode := getAuthCode(t, clientID, newCodeVerifier)
 
@@ -274,6 +280,11 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 	// again. Anything else leaves the client retrying a dead client_id forever.
 	// ============================================================================
 	t.Run("unknown_client_id_fails_with_invalid_client", func(t *testing.T) {
+		spectest.Covers(t,
+			oauth21.ASRespondsHTTP400StatusCode,
+			oauth21.ErrorSingleASCIIErrorCodeInTokenEndpoint,
+			oauth21.InvalidClient,
+		)
 		params := url.Values{
 			"grant_type":    {"refresh_token"},
 			"refresh_token": {"stale-refresh-token"},
@@ -295,6 +306,11 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		clientID, _ := registerClient(t, "none")
 
 		t.Run("wrong_verifier_fails", func(t *testing.T) {
+			spectest.Covers(t,
+				oauth21.ASSupportCodeChallengeCodeVerifier,
+				oauth21.ASCodeVerifierPresentVerifyCode,
+				oauth21.InvalidGrant,
+			)
 			codeVerifier := cryptutil.NewRandomStringN(64)
 			authCode := getAuthCode(t, clientID, codeVerifier)
 
@@ -311,6 +327,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("missing_verifier_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASVerifyCodeVerifierPresentOnly)
 			codeVerifier := cryptutil.NewRandomStringN(64)
 			authCode := getAuthCode(t, clientID, codeVerifier)
 
@@ -327,6 +344,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("empty_verifier_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASVerifyCodeVerifierPresentOnly)
 			codeVerifier := cryptutil.NewRandomStringN(64)
 			authCode := getAuthCode(t, clientID, codeVerifier)
 
@@ -353,6 +371,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		clientID, _ := registerClient(t, "none")
 
 		t.Run("code_reuse_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASVerifyAuthorizationCodeValid, oauth21.ASReturnAccessTokenOnlyOnce)
 			codeVerifier := cryptutil.NewRandomStringN(64)
 			authCode := getAuthCode(t, clientID, codeVerifier)
 
@@ -376,6 +395,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("code_for_different_client_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASEnsureAuthorizationCodeIssued)
 			// Register two clients
 			client1ID, _ := registerClient(t, "none")
 			client2ID, _ := registerClient(t, "none")
@@ -425,6 +445,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		require.NotEmpty(t, refreshToken)
 
 		t.Run("valid_refresh_succeeds", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ReasonNotRecommendedASRequire)
 			params := url.Values{
 				"grant_type":    {"refresh_token"},
 				"refresh_token": {refreshToken},
@@ -439,6 +460,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("revoked_refresh_token_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASValidateGrantCorresponding, oauth21.ASIssuesNewRefreshTokenEveryAccess)
 			// Use the current refresh token to rotate it
 			params := url.Values{
 				"grant_type":    {"refresh_token"},
@@ -458,6 +480,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("refresh_token_for_different_client_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASMaintainBindingBetweenRefresh)
 			// Get a fresh refresh token for client1
 			client1ID, _ := registerClient(t, "none")
 			verifier := cryptutil.NewRandomStringN(64)
@@ -488,6 +511,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("malformed_refresh_token_fails", func(t *testing.T) {
+			spectest.Covers(t, oauth21.ASValidateRefreshToken)
 			params := url.Values{
 				"grant_type":    {"refresh_token"},
 				"refresh_token": {"not-a-valid-refresh-token-at-all"},
@@ -509,6 +533,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 	// ============================================================================
 	t.Run("access_token_validation", func(t *testing.T) {
 		t.Run("missing_token_returns_401_with_www_authenticate", func(t *testing.T) {
+			spectest.Covers(t, mcpdiscovery.ServersImplementOneDiscovery)
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, mcpServerURL, nil)
 			require.NoError(t, err)
 			resp, err := baseHTTPClient().Do(req)
@@ -522,6 +547,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("invalid_token_returns_401", func(t *testing.T) {
+			spectest.Covers(t, mcpauth.InvalidExpiredTokensReceiveHTTP401)
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, mcpServerURL, nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer invalid-garbage-token")
@@ -533,6 +559,7 @@ func runMCPConformance(t *testing.T, mode registrationMode) {
 		})
 
 		t.Run("valid_token_succeeds", func(t *testing.T) {
+			spectest.Covers(t, oauth21.RSSupportMethod)
 			// Get a valid token
 			clientID, _ := registerClient(t, "none")
 			codeVerifier := cryptutil.NewRandomStringN(64)

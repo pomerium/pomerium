@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -34,10 +33,10 @@ type ClientManager struct {
 }
 
 // NewClientManager creates a new ClientManager.
-func NewClientManager(tracerProvider oteltrace.TracerProvider) *ClientManager {
+func NewClientManager(telemetryProvider telemetry.Provider) *ClientManager {
 	return &ClientManager{
-		telemetry:     *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "databroker-grpc-client-manager"),
-		ClientManager: grpcutil.NewClientManager(tracerProvider),
+		telemetry:     *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "databroker-grpc-client-manager"),
+		ClientManager: grpcutil.NewClientManager(telemetryProvider),
 	}
 }
 

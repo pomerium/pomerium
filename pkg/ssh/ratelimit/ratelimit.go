@@ -6,6 +6,7 @@ import (
 	envoy_service_ratelimit_v3 "github.com/envoyproxy/go-control-plane/envoy/service/ratelimit/v3"
 	oteltrace "go.opentelemetry.io/otel/trace"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/telemetry/trace"
 )
 
@@ -25,11 +26,11 @@ type RateLimiter struct {
 }
 
 func NewRateLimiter(
-	traceProvider oteltrace.TracerProvider,
+	telemetryProvider telemetry.Provider,
 	impl envoy_service_ratelimit_v3.RateLimitServiceServer,
 ) *RateLimiter {
 	return &RateLimiter{
-		tracer:        traceProvider.Tracer(trace.PomeriumCoreTracer),
+		tracer:        telemetryProvider.Tracer(trace.PomeriumCoreTracer),
 		underlyingSrv: impl,
 	}
 }

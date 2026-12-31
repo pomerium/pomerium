@@ -12,7 +12,6 @@ import (
 	envoy_config_endpoint_v3 "github.com/envoyproxy/go-control-plane/envoy/config/endpoint/v3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"go.uber.org/mock/gomock"
 	gossh "golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
@@ -25,6 +24,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/config/envoyconfig"
 	"github.com/pomerium/pomerium/internal/databroker"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -37,7 +37,7 @@ import (
 func TestStreamManager(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	auth := mock_ssh.NewMockAuthInterface(ctrl)
-	srv := databroker.NewBackendServer(noop.NewTracerProvider())
+	srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 	t.Cleanup(srv.Stop)
 
 	cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
@@ -54,9 +54,10 @@ func TestStreamManager(t *testing.T) {
 	}
 	m := ssh.NewStreamManager(
 		t.Context(),
+		telemetry.NewNoopProvider(),
 		auth,
 		ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient)),
-		ssh.NewStreamAccessRequestManager(auth),
+		ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth),
 		ssh.NewDefaultCLIController(cfg, style.NewTheme(style.Ansi16Colors)),
 		cfg,
 	)
@@ -533,7 +534,7 @@ func TestReverseTunnelEDS(t *testing.T) {
 	}
 
 	t.Run("Single Endpoint", func(t *testing.T) {
-		srv := databroker.NewBackendServer(noop.NewTracerProvider())
+		srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		t.Cleanup(srv.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, srv)
@@ -543,9 +544,10 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth)
 		m := ssh.NewStreamManager(
 			t.Context(),
+			telemetry.NewNoopProvider(),
 			auth,
 			indexer,
 			accessRequestMgr,
@@ -714,7 +716,7 @@ func TestReverseTunnelEDS(t *testing.T) {
 	})
 
 	t.Run("Multi Endpoint", func(t *testing.T) {
-		srv := databroker.NewBackendServer(noop.NewTracerProvider())
+		srv := databroker.NewBackendServer(telemetry.NewNoopProvider())
 		t.Cleanup(srv.Stop)
 		cc := testutil.NewGRPCServer(t, func(s *grpc.Server) {
 			databrokerpb.RegisterDataBrokerServiceServer(s, srv)
@@ -724,9 +726,10 @@ func TestReverseTunnelEDS(t *testing.T) {
 		auth.EXPECT().GetDataBrokerServiceClient().Return(databrokerClient).AnyTimes()
 
 		indexer := ssh.NewInMemoryPolicyIndexer(staticFakePolicyEvaluator(evalResultAlwaysAllow, databrokerClient))
-		accessRequestMgr := ssh.NewStreamAccessRequestManager(auth)
+		accessRequestMgr := ssh.NewStreamAccessRequestManager(telemetry.NewNoopProvider(), auth)
 		m := ssh.NewStreamManager(
 			t.Context(),
+			telemetry.NewNoopProvider(),
 			auth,
 			indexer,
 			accessRequestMgr,

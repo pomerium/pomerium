@@ -17,22 +17,23 @@ import (
 
 // A Component represents a component of Pomerium and is used to trace and log operations
 type Component struct {
-	logLevel       zerolog.Level
-	component      string
-	attributes     []attribute.KeyValue
-	tracer         oteltrace.Tracer
-	tracerProvider oteltrace.TracerProvider
+	logLevel    zerolog.Level
+	component   string
+	attributes  []attribute.KeyValue
+	provider    Provider
+	tracer      oteltrace.Tracer
+	instruments *instruments
 }
 
-// NewComponent creates a new Component.
-func NewComponent(tracerProvider oteltrace.TracerProvider, logLevel zerolog.Level, component string, attributes ...attribute.KeyValue) *Component {
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
-
+// NewComponent creates a new Component. Traces and metrics are both recorded
+// using the given provider.
+func NewComponent(provider Provider, logLevel zerolog.Level, component string, attributes ...attribute.KeyValue) *Component {
 	c := &Component{
-		logLevel:       logLevel,
-		component:      component,
-		tracer:         tracer,
-		tracerProvider: tracerProvider,
+		logLevel:    logLevel,
+		component:   component,
+		provider:    provider,
+		tracer:      provider.Tracer(trace.PomeriumCoreTracer),
+		instruments: newInstruments(provider.Meter(component), component),
 		attributes: concatAndDedupe([]attribute.KeyValue{
 			attribute.String("component", component),
 		}, attributes),
@@ -71,8 +72,9 @@ func (c *Component) Start(ctx context.Context, operationName string, attributes 
 	return ctx, op
 }
 
-func (c *Component) GetTracerProvider() oteltrace.TracerProvider {
-	return c.tracerProvider
+// GetProvider returns the provider the component was created with.
+func (c *Component) GetProvider() Provider {
+	return c.provider
 }
 
 type ActiveGauge struct {
@@ -82,7 +84,7 @@ type ActiveGauge struct {
 }
 
 func newGauge(ctx context.Context, c *Component, name string, attributes ...attribute.KeyValue) *ActiveGauge {
-	g := getGauge(c.component, name)
+	g := c.instruments.int64Gauge(name)
 	attributes = concatAndDedupe(c.attributes, attributes)
 	g.Record(ctx, 1, metric.WithAttributes(attributes...))
 	return &ActiveGauge{
@@ -125,18 +127,18 @@ func (op *Operation) complete(err error, attributes ...attribute.KeyValue) {
 
 	attributes = concatAndDedupe(op.c.attributes, attributes)
 
-	getInt64Counter(op.c.component, op.name+".calls").Add(op.ctx, 1, metric.WithAttributes(attributes...))
-	getFloat64Histogram(op.c.component, op.name+".duration", metric.WithUnit("s")).Record(op.ctx, time.Since(op.start).Seconds(), metric.WithAttributes(attributes...))
+	op.c.instruments.int64Counter(op.name+".calls").Add(op.ctx, 1, metric.WithAttributes(attributes...))
+	op.c.instruments.float64Histogram(op.name+".duration", metric.WithUnit("s")).Record(op.ctx, time.Since(op.start).Seconds(), metric.WithAttributes(attributes...))
 
 	if err == nil {
-		getInt64Counter(op.c.component, op.name+".successes").Add(op.ctx, 1, metric.WithAttributes(attributes...))
+		op.c.instruments.int64Counter(op.name+".successes").Add(op.ctx, 1, metric.WithAttributes(attributes...))
 
 		l := logger(op.ctx, attributes...)
 		l.WithLevel(op.c.logLevel).Msgf("%s.%s succeeded", op.c.component, op.name)
 
 		op.span.SetStatus(codes.Ok, "ok")
 	} else {
-		getInt64Counter(op.c.component, op.name+".failures").Add(op.ctx, 1, metric.WithAttributes(attributes...))
+		op.c.instruments.int64Counter(op.name+".failures").Add(op.ctx, 1, metric.WithAttributes(attributes...))
 
 		l := logger(op.ctx, attributes...)
 		l.Error().Err(err).Msgf("%s.%s failed", op.c.component, op.name)

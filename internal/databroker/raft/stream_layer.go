@@ -13,7 +13,6 @@ import (
 	"github.com/hashicorp/raft"
 	"github.com/rs/zerolog"
 	"github.com/volatiletech/null/v9"
-	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
@@ -54,9 +53,9 @@ type streamLayer struct {
 }
 
 // NewStreamLayer creates a new StreamLayer.
-func NewStreamLayer(tracerProvider oteltrace.TracerProvider) StreamLayer {
+func NewStreamLayer(telemetryProvider telemetry.Provider) StreamLayer {
 	l := &streamLayer{
-		telemetry: *telemetry.NewComponent(tracerProvider, zerolog.TraceLevel, "raft-stream-layer"),
+		telemetry: *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "raft-stream-layer"),
 	}
 	l.closeCtx, l.close = context.WithCancel(context.Background())
 	return l

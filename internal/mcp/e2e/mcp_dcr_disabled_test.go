@@ -15,10 +15,12 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/rfc7591"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/endpoints"
 )
 
@@ -102,6 +104,7 @@ func TestMCPDynamicClientRegistrationDisabled(t *testing.T) {
 	})
 
 	t.Run("register endpoint returns 403", func(t *testing.T) {
+		spectest.Covers(t, rfc7591.Error)
 		registerURL := "https://" + parsedURL.Host + endpoints.PathPomeriumMCP + "/register"
 		clientMetadata := map[string]any{
 			"redirect_uris":              []string{"http://localhost:8080/callback"},

@@ -9,9 +9,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/protobuf/types/known/structpb"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/iterutil"
 	"github.com/pomerium/pomerium/pkg/protoutil"
@@ -23,37 +23,37 @@ import (
 func TestBackend(t *testing.T) {
 	t.Parallel()
 
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	storagetest.TestBackend(t, backend)
 }
 
 func TestIndexing(t *testing.T) {
 	t.Parallel()
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	storagetest.TestIndexing(t, backend)
 }
 
 func TestFilter(t *testing.T) {
 	t.Parallel()
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	storagetest.TestFilter(t, backend)
 }
 
 func TestSyncOldRecords(t *testing.T) {
 	t.Parallel()
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	storagetest.TestSyncOldRecords(t, backend)
 }
 
 func TestClear(t *testing.T) {
 	t.Parallel()
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	storagetest.TestClear(t, backend)
 }
 
 func BenchmarkGet(b *testing.B) {
 	dir := b.TempDir()
-	backend := file.New(noop.NewTracerProvider(), "file://"+dir)
+	backend := file.New(telemetry.NewNoopProvider(), "file://"+dir)
 	b.Cleanup(func() {
 		_ = backend.Close()
 		os.RemoveAll(dir)
@@ -78,7 +78,7 @@ func BenchmarkGet(b *testing.B) {
 
 func BenchmarkPut(b *testing.B) {
 	dir := b.TempDir()
-	backend := file.New(noop.NewTracerProvider(), "file://"+dir)
+	backend := file.New(telemetry.NewNoopProvider(), "file://"+dir)
 	b.Cleanup(func() {
 		_ = backend.Close()
 		os.RemoveAll(dir)
@@ -90,7 +90,7 @@ func BenchmarkPut(b *testing.B) {
 
 func BenchmarkPutMemory(b *testing.B) {
 	dir := b.TempDir()
-	backend := file.New(noop.NewTracerProvider(), "memory://")
+	backend := file.New(telemetry.NewNoopProvider(), "memory://")
 	b.Cleanup(func() {
 		_ = backend.Close()
 		os.RemoveAll(dir)
@@ -100,7 +100,7 @@ func BenchmarkPutMemory(b *testing.B) {
 
 func BenchmarkSyncLatestWithFilter(b *testing.B) {
 	dir := b.TempDir()
-	backend := file.New(noop.NewTracerProvider(), "file://"+dir)
+	backend := file.New(telemetry.NewNoopProvider(), "file://"+dir)
 	b.Cleanup(func() {
 		_ = backend.Close()
 		os.RemoveAll(dir)

@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"sync"
 
-	"github.com/google/btree"
-	oteltrace "go.opentelemetry.io/otel/trace"
+	"github.com/tidwall/btree/v2"
 
 	"github.com/pomerium/pomerium/config"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	identitypb "github.com/pomerium/pomerium/pkg/grpc/identity"
 	"github.com/pomerium/pomerium/pkg/identity"
 )
@@ -23,18 +23,20 @@ type cachedAuthenticator struct {
 
 var cachedAuthenticators = struct {
 	sync.RWMutex
-	*btree.BTreeG[cachedAuthenticator]
+	*btree.Table[cachedAuthenticator]
 }{
-	BTreeG: btree.NewG(2, func(a, b cachedAuthenticator) bool {
-		return cmp.Or(
-			compareURLs(a.redirectURL, b.redirectURL),
-			cmp.Compare(a.idp.Hash(), b.idp.Hash()),
-			compareBools(a.overwriteIDTokenOnRefresh, b.overwriteIDTokenOnRefresh),
-		) < 0
+	Table: btree.NewTableOptions(btree.TableOptions[cachedAuthenticator]{
+		Compare: func(a, b cachedAuthenticator) int {
+			return cmp.Or(
+				compareURLs(a.redirectURL, b.redirectURL),
+				cmp.Compare(a.idp.Hash(), b.idp.Hash()),
+				compareBools(a.overwriteIDTokenOnRefresh, b.overwriteIDTokenOnRefresh),
+			)
+		},
 	}),
 }
 
-func defaultGetIdentityProvider(ctx context.Context, tracerProvider oteltrace.TracerProvider, options *config.Options, idpID string) (identity.Authenticator, error) {
+func defaultGetIdentityProvider(ctx context.Context, telemetryProvider telemetry.Provider, options *config.Options, idpID string) (identity.Authenticator, error) {
 	var err error
 	key := cachedAuthenticator{}
 
@@ -51,7 +53,7 @@ func defaultGetIdentityProvider(ctx context.Context, tracerProvider oteltrace.Tr
 	key.overwriteIDTokenOnRefresh = options.RuntimeFlags[config.RuntimeFlagRefreshSessionAtIDTokenExpiration]
 
 	cachedAuthenticators.RLock()
-	value, ok := cachedAuthenticators.Get(key)
+	value, ok := cachedAuthenticators.Lookup(key)
 	cachedAuthenticators.RUnlock()
 	if ok {
 		return value.authenticator, nil
@@ -60,17 +62,17 @@ func defaultGetIdentityProvider(ctx context.Context, tracerProvider oteltrace.Tr
 	cachedAuthenticators.Lock()
 	defer cachedAuthenticators.Unlock()
 
-	value, ok = cachedAuthenticators.Get(key)
+	value, ok = cachedAuthenticators.Lookup(key)
 	if ok {
 		return value.authenticator, nil
 	}
 
-	key.authenticator, err = identity.GetIdentityProvider(ctx, tracerProvider, key.idp, key.redirectURL, key.overwriteIDTokenOnRefresh)
+	key.authenticator, err = identity.GetIdentityProvider(ctx, telemetryProvider, key.idp, key.redirectURL, key.overwriteIDTokenOnRefresh)
 	if err != nil {
 		return nil, err
 	}
 
-	cachedAuthenticators.ReplaceOrInsert(key)
+	cachedAuthenticators.Set(key)
 
 	return key.authenticator, nil
 }

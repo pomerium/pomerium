@@ -12,7 +12,6 @@ import (
 
 	"github.com/gorilla/mux"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
-	oteltrace "go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/pomerium/pomerium/config"
@@ -20,6 +19,7 @@ import (
 	"github.com/pomerium/pomerium/internal/httputil"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/internal/tsrouter"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
@@ -56,32 +56,32 @@ func ValidateOptions(o *config.Options) error {
 
 // Proxy stores all the information associated with proxying a request.
 type Proxy struct {
-	state            atomic.Pointer[proxyState]
-	currentConfig    atomic.Pointer[config.Config]
-	currentRouter    atomic.Pointer[mux.Router]
-	webauthn         *webauthn.Handler
-	tracerProvider   oteltrace.TracerProvider
-	logoProvider     portal.LogoProvider
-	mcp              atomic.Pointer[mcp.Handler]
-	outboundGrpcConn *grpc.CachedOutboundGRPClientConn
-	tsrouter         tsrouter.TSRouter
+	state             atomic.Pointer[proxyState]
+	currentConfig     atomic.Pointer[config.Config]
+	currentRouter     atomic.Pointer[mux.Router]
+	webauthn          *webauthn.Handler
+	telemetryProvider telemetry.Provider
+	logoProvider      portal.LogoProvider
+	mcp               atomic.Pointer[mcp.Handler]
+	outboundGrpcConn  *grpc.CachedOutboundGRPClientConn
+	tsrouter          tsrouter.TSRouter
 }
 
 // New takes a Proxy service from options and a validation function.
 // Function returns an error if options fail to validate.
 func New(ctx context.Context, cfg *config.Config) (*Proxy, error) {
-	tracerProvider := trace.NewTracerProvider(ctx, "Proxy")
+	telemetryProvider := telemetry.NewProvider(ctx, "Proxy")
 	outboundGrpcConn := &grpc.CachedOutboundGRPClientConn{Name: "proxy"}
-	state, err := newProxyStateFromConfig(ctx, nil, tracerProvider, cfg, outboundGrpcConn)
+	state, err := newProxyStateFromConfig(ctx, nil, telemetryProvider, cfg, outboundGrpcConn)
 	if err != nil {
 		return nil, err
 	}
 
 	p := &Proxy{
-		tracerProvider:   tracerProvider,
-		logoProvider:     portal.NewLogoProvider(),
-		outboundGrpcConn: outboundGrpcConn,
-		tsrouter:         tsrouter.New(tracerProvider),
+		telemetryProvider: telemetryProvider,
+		logoProvider:      portal.NewLogoProvider(),
+		outboundGrpcConn:  outboundGrpcConn,
+		tsrouter:          tsrouter.New(telemetryProvider),
 	}
 	p.state.Store(state)
 	p.currentConfig.Store(config.New(config.NewDefaultOptions()))
@@ -91,7 +91,7 @@ func New(ctx context.Context, cfg *config.Config) (*Proxy, error) {
 		mcpHandler, err := mcp.New(
 			ctx, mcp.DefaultPrefix, cfg, p, http.DefaultClient,
 			mcp.WithAuthenticatorGetter(func(ctx context.Context, idpID string) (identity.Authenticator, error) {
-				return cfg.Options.GetAuthenticator(ctx, tracerProvider, idpID)
+				return cfg.Options.GetAuthenticator(ctx, telemetryProvider, idpID)
 			}),
 		)
 		if err != nil {
@@ -129,7 +129,7 @@ func (p *Proxy) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	if err := p.setHandlers(ctx, cfg.Options); err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("proxy: failed to update proxy handlers from configuration settings")
 	}
-	state, err := newProxyStateFromConfig(ctx, p.state.Load(), p.tracerProvider, cfg, p.outboundGrpcConn)
+	state, err := newProxyStateFromConfig(ctx, p.state.Load(), p.telemetryProvider, cfg, p.outboundGrpcConn)
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("proxy: failed to update proxy state from configuration settings")
 		return
@@ -141,7 +141,7 @@ func (p *Proxy) OnConfigChange(ctx context.Context, cfg *config.Config) {
 		mcpHandler, err := mcp.New(
 			ctx, mcp.DefaultPrefix, cfg, p, http.DefaultClient,
 			mcp.WithAuthenticatorGetter(func(ctx context.Context, idpID string) (identity.Authenticator, error) {
-				return cfg.Options.GetAuthenticator(ctx, p.tracerProvider, idpID)
+				return cfg.Options.GetAuthenticator(ctx, p.telemetryProvider, idpID)
 			}),
 		)
 		if err != nil {
@@ -168,7 +168,7 @@ func (p *Proxy) setHandlers(ctx context.Context, opts *config.Options) error {
 	r = p.registerDashboardHandlers(r, opts)
 	// attach the querier to the context
 	r.Use(p.querierMiddleware)
-	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.tracerProvider)))
+	r.Use(trace.NewHTTPMiddleware(otelhttp.WithTracerProvider(p.telemetryProvider), otelhttp.WithMeterProvider(p.telemetryProvider)))
 
 	p.currentRouter.Store(r)
 	return nil

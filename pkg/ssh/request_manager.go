@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -250,8 +251,9 @@ func (l *localWaitingStreams) Range(cb func(id string, req *inflightAccessReques
 }
 
 type StreamAccessRequestManager struct {
-	client databroker.ClientGetter
-	done   chan struct{}
+	telemetryProvider telemetry.Provider
+	client            databroker.ClientGetter
+	done              chan struct{}
 
 	requestCache        *accessRequestCache
 	localWaitingStreams *localWaitingStreams
@@ -262,8 +264,9 @@ type StreamAccessRequestManager struct {
 
 var streamAccessRequestTypeURL = protoutil.GetTypeURL(&session.StreamAccessRequest{})
 
-func NewStreamAccessRequestManager(client databroker.ClientGetter) *StreamAccessRequestManager {
+func NewStreamAccessRequestManager(telemetryProvider telemetry.Provider, client databroker.ClientGetter) *StreamAccessRequestManager {
 	m := &StreamAccessRequestManager{
+		telemetryProvider:   telemetryProvider,
 		client:              client,
 		done:                make(chan struct{}),
 		startTime:           time.Now(),
@@ -283,6 +286,7 @@ func (m *StreamAccessRequestManager) Run(ctx context.Context) error {
 			"ssh-stream-access-request-syncer",
 			m,
 			databrokerutil.WithTypeURL(streamAccessRequestTypeURL),
+			databrokerutil.WithSyncerTelemetryProvider(m.telemetryProvider),
 		)
 		return syncer.Run(ctxca)
 	})

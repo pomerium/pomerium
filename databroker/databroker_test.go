@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -16,6 +15,7 @@ import (
 	"github.com/pomerium/pomerium/databroker"
 	"github.com/pomerium/pomerium/internal/analytics"
 	"github.com/pomerium/pomerium/internal/events"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/testutil"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -55,7 +55,7 @@ func TestServerSync(t *testing.T) {
 	cfg := config.New(&config.Options{
 		SharedKey: base64.StdEncoding.EncodeToString(sharedKey),
 	})
-	srv := databroker.NewServer(noop.NewTracerProvider(), cfg)
+	srv := databroker.NewServer(telemetry.NewNoopProvider(), cfg)
 	t.Cleanup(srv.Stop)
 	srv.OnConfigChange(t.Context(), cfg)
 
@@ -115,7 +115,7 @@ func BenchmarkSync(b *testing.B) {
 	cfg := config.New(&config.Options{
 		SharedKey: base64.StdEncoding.EncodeToString(sharedKey),
 	})
-	srv := databroker.NewServer(noop.NewTracerProvider(), cfg)
+	srv := databroker.NewServer(telemetry.NewNoopProvider(), cfg)
 	b.Cleanup(srv.Stop)
 	srv.OnConfigChange(b.Context(), cfg)
 

@@ -13,6 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/pkg/databrokerutil"
 	"github.com/pomerium/pomerium/pkg/grpc/databroker"
 	"github.com/pomerium/pomerium/pkg/grpc/session"
@@ -30,7 +31,7 @@ type issuer struct {
 	clientB databroker.ClientGetter
 }
 
-func NewIssuer(ctx context.Context, client databroker.ClientGetter) Issuer {
+func NewIssuer(ctx context.Context, telemetryProvider telemetry.Provider, client databroker.ClientGetter) Issuer {
 	doneC := make(chan struct{})
 	initVal := &atomic.Uint32{}
 	initVal.Store(0)
@@ -50,6 +51,7 @@ func NewIssuer(ctx context.Context, client databroker.ClientGetter) Issuer {
 			"session-biding-request-mgr",
 			i.mgr,
 			databrokerutil.WithTypeURL("type.googleapis.com/session.SessionBindingRequest"),
+			databrokerutil.WithSyncerTelemetryProvider(telemetryProvider),
 		)
 		return syncer.Run(ctxca)
 	})

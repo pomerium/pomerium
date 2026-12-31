@@ -17,10 +17,16 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	mcphandler "github.com/pomerium/pomerium/internal/mcp"
+	"github.com/pomerium/pomerium/internal/mcp/spec/cimd"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpauth"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpregistration"
+	"github.com/pomerium/pomerium/internal/mcp/spec/mcpsec"
+	"github.com/pomerium/pomerium/internal/mcp/spec/oauth21"
 	"github.com/pomerium/pomerium/internal/testenv"
 	"github.com/pomerium/pomerium/internal/testenv/scenarios"
 	"github.com/pomerium/pomerium/internal/testenv/snippets"
 	"github.com/pomerium/pomerium/internal/testenv/upstreams"
+	"github.com/pomerium/pomerium/internal/testutil/spectest"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 )
 
@@ -190,6 +196,11 @@ func TestMCPServer_AcceptsExternalClientCIMD(t *testing.T) {
 	})
 
 	t.Run("step 4: authorization request with URL-based client_id", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpregistration.ASFetchMetadataDocuments,
+			mcpauth.ASClientsSupportOAuthClientID,
+			cimd.ASAutomaticallyFetchClientID,
+		)
 		ts.codeVerifier = cryptutil.NewRandomStringN(64)
 		codeChallenge := generateS256Challenge(ts.codeVerifier)
 		ts.state = cryptutil.NewRandomStringN(32)
@@ -374,6 +385,11 @@ func TestMCPServer_ValidatesExternalClientCIMD(t *testing.T) {
 	require.NoError(t, err)
 
 	t.Run("reject authorization when redirect_uri not in metadata", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpregistration.ASValidateRedirectURIsPresented,
+			oauth21.ASRejectAuthorizationRequests,
+			mcpsec.ProxyServerValidateRedirectURI,
+		)
 		clientID := clientMetadataBaseURL + "/oauth/mismatch-client.json"
 
 		// Setup metadata with limited redirect URIs
@@ -564,6 +580,12 @@ func TestMCPClient_HostsCIMDForAutoDiscovery(t *testing.T) {
 	cimdPath := mcphandler.DefaultPrefix + "/client/metadata.json"
 
 	t.Run("CIMD available for auto-discovery route without authentication", func(t *testing.T) {
+		spectest.Covers(t,
+			mcpregistration.ClientsHostMetadataDocumentHTTPS,
+			mcpregistration.ClientsEnsureClientIDMetadata,
+			cimd.ClientIdentifierURLAssociatedSet,
+			cimd.ClientIDMetadataContainClientID,
+		)
 		autoDiscoveryURL := autoDiscoveryRoute.URL().Value()
 		parsedURL, err := url.Parse(autoDiscoveryURL)
 		require.NoError(t, err)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
+	"github.com/pomerium/pomerium/internal/telemetry"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
 	"github.com/pomerium/pomerium/pkg/cryptutil"
 	"github.com/pomerium/pomerium/pkg/grpc"
@@ -51,11 +52,11 @@ type Authenticate struct {
 	identityTokenInvalidVerificationCount metric.Int64Counter
 	identityTokenVerificationDuration     metric.Int64Histogram
 
-	cfg            *authenticateConfig
-	options        atomic.Pointer[config.Options]
-	state          atomic.Pointer[authenticateState]
-	tracerProvider oteltrace.TracerProvider
-	tracer         oteltrace.Tracer
+	cfg               *authenticateConfig
+	options           atomic.Pointer[config.Options]
+	state             atomic.Pointer[authenticateState]
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
 
 	outboundGrpcConn grpc.CachedOutboundGRPClientConn
 }
@@ -64,45 +65,45 @@ type Authenticate struct {
 func New(ctx context.Context, cfg *config.Config, options ...Option) (*Authenticate, error) {
 	authenticateConfig := getAuthenticateConfig(options...)
 
-	tracerProvider := trace.NewTracerProvider(ctx, "Authenticate")
-	tracer := tracerProvider.Tracer(trace.PomeriumCoreTracer)
+	telemetryProvider := telemetry.NewProvider(ctx, "Authenticate")
+	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 
 	a := &Authenticate{
 		backgroundCtx:    ctx,
 		outboundGrpcConn: grpc.CachedOutboundGRPClientConn{Name: "authenticate"},
 
-		accessTokenVerificationCount: metrics.Int64Counter("authenticate.idp_access_token.verifications",
+		accessTokenVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_access_token.verifications",
 			metric.WithDescription("Number of IDP access token verifications."),
 			metric.WithUnit("{verification}")),
-		accessTokenValidVerificationCount: metrics.Int64Counter("authenticate.idp_access_token.valid_verifications",
+		accessTokenValidVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_access_token.valid_verifications",
 			metric.WithDescription("Number of valid IDP access token verifications."),
 			metric.WithUnit("{verification}")),
-		accessTokenInvalidVerificationCount: metrics.Int64Counter("authenticate.idp_access_token.invalid_verifications",
+		accessTokenInvalidVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_access_token.invalid_verifications",
 			metric.WithDescription("Number of invalid IDP access token verifications."),
 			metric.WithUnit("{verification}")),
-		accessTokenVerificationDuration: metrics.Int64Histogram("authenticate.idp_access_token.verification.duration",
+		accessTokenVerificationDuration: metrics.Int64Histogram(telemetryProvider, "authenticate.idp_access_token.verification.duration",
 			metric.WithDescription("Duration of access token verification."),
 			metric.WithUnit("ms")),
-		identityTokenVerificationCount: metrics.Int64Counter("authenticate.idp_identity_token.verifications",
+		identityTokenVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_identity_token.verifications",
 			metric.WithDescription("Number of IDP identity token verifications."),
 			metric.WithUnit("{verification}")),
-		identityTokenValidVerificationCount: metrics.Int64Counter("authenticate.idp_identity_token.valid_verifications",
+		identityTokenValidVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_identity_token.valid_verifications",
 			metric.WithDescription("Number of valid IDP identity token verifications."),
 			metric.WithUnit("{verification}")),
-		identityTokenInvalidVerificationCount: metrics.Int64Counter("authenticate.idp_identity_token.invalid_verifications",
+		identityTokenInvalidVerificationCount: metrics.Int64Counter(telemetryProvider, "authenticate.idp_identity_token.invalid_verifications",
 			metric.WithDescription("Number of invalid IDP identity token verifications."),
 			metric.WithUnit("{verification}")),
-		identityTokenVerificationDuration: metrics.Int64Histogram("authenticate.idp_identity_token.verification.duration",
+		identityTokenVerificationDuration: metrics.Int64Histogram(telemetryProvider, "authenticate.idp_identity_token.verification.duration",
 			metric.WithDescription("Duration of identity token verification."),
 			metric.WithUnit("ms")),
 
-		cfg:            authenticateConfig,
-		tracerProvider: tracerProvider,
-		tracer:         tracer,
+		cfg:               authenticateConfig,
+		telemetryProvider: telemetryProvider,
+		tracer:            tracer,
 	}
 	a.options.Store(cfg.Options)
 
-	state, err := newAuthenticateStateFromConfig(ctx, tracerProvider, cfg, authenticateConfig, &a.outboundGrpcConn)
+	state, err := newAuthenticateStateFromConfig(ctx, telemetryProvider, cfg, authenticateConfig, &a.outboundGrpcConn)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +119,7 @@ func (a *Authenticate) OnConfigChange(ctx context.Context, cfg *config.Config) {
 	}
 
 	a.options.Store(cfg.Options)
-	if state, err := newAuthenticateStateFromConfig(ctx, a.tracerProvider, cfg, a.cfg, &a.outboundGrpcConn); err != nil {
+	if state, err := newAuthenticateStateFromConfig(ctx, a.telemetryProvider, cfg, a.cfg, &a.outboundGrpcConn); err != nil {
 		log.Ctx(ctx).Error().Err(err).Msg("authenticate: failed to update state")
 	} else {
 		a.state.Store(state)
