@@ -6,7 +6,6 @@ import (
 	"iter"
 	"time"
 
-	"github.com/cockroachdb/pebble/v2"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -519,47 +518,35 @@ func (ks recordChangeKeySpaceType) get(r reader, version uint64) (*databrokerpb.
 }
 
 func (ks recordChangeKeySpaceType) getFirstVersion(r reader) (uint64, error) {
-	opts := new(pebble.IterOptions)
-	opts.LowerBound, opts.UpperBound = ks.bounds(0)
+	for kv, err := range pebbleReader(r).Iterate(ks.bounds(0)) {
+		if err != nil {
+			return 0, err
+		}
 
-	it, err := r.NewIter(opts)
-	if err != nil {
-		return 0, err
+		record, err := ks.decodeValue(kv[1])
+		if err != nil {
+			return 0, err
+		}
+
+		return record.GetVersion(), nil
 	}
-
-	if !it.First() {
-		return 0, it.Close()
-	}
-
-	record, err := ks.decodeValue(it.Value())
-	if err != nil {
-		_ = it.Close()
-		return 0, err
-	}
-
-	return record.GetVersion(), it.Close()
+	return 0, nil
 }
 
 func (ks recordChangeKeySpaceType) getLastVersion(r reader) (uint64, error) {
-	opts := new(pebble.IterOptions)
-	opts.LowerBound, opts.UpperBound = ks.bounds(0)
+	for kv, err := range pebbleReader(r).IterateReversed(ks.bounds(0)) {
+		if err != nil {
+			return 0, err
+		}
 
-	it, err := r.NewIter(opts)
-	if err != nil {
-		return 0, err
+		record, err := ks.decodeValue(kv[1])
+		if err != nil {
+			return 0, err
+		}
+
+		return record.GetVersion(), nil
 	}
-
-	if !it.Last() {
-		return 0, it.Close()
-	}
-
-	record, err := ks.decodeValue(it.Value())
-	if err != nil {
-		_ = it.Close()
-		return 0, err
-	}
-
-	return record.GetVersion(), it.Close()
+	return 0, nil
 }
 
 func (ks recordChangeKeySpaceType) iterate(r reader, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
