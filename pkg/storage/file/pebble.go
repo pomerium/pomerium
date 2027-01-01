@@ -254,7 +254,7 @@ func (db *pebbleDatabase) init(telemetryProvider telemetry.Provider) error {
 	}
 
 	db.metricRegistration, err = m.RegisterCallback(
-		func(ctx context.Context, o metric.Observer) error {
+		func(_ context.Context, o metric.Observer) error {
 			db.mu.Lock()
 			pm := db.db.Metrics()
 			db.mu.Unlock()
@@ -337,7 +337,11 @@ func (i pebbleImpl) Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[
 		LowerBound: minKeyInclusive,
 		UpperBound: maxKeyExclusive,
 	}, func(it *pebble.Iterator) ([2][]byte, error) {
-		return [2][]byte{it.Key(), it.Value()}, nil
+		value, err := it.ValueAndErr()
+		if err != nil {
+			return [2][]byte{}, err
+		}
+		return [2][]byte{it.Key(), value}, nil
 	})
 }
 
@@ -346,7 +350,11 @@ func (i pebbleImpl) IterateReversed(minKeyInclusive, maxKeyExclusive []byte) ite
 		LowerBound: minKeyInclusive,
 		UpperBound: maxKeyExclusive,
 	}, func(it *pebble.Iterator) ([2][]byte, error) {
-		return [2][]byte{it.Key(), it.Value()}, nil
+		value, err := it.ValueAndErr()
+		if err != nil {
+			return [2][]byte{}, err
+		}
+		return [2][]byte{it.Key(), value}, nil
 	})
 }
 
