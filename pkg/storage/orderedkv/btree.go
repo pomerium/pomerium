@@ -28,25 +28,29 @@ func (db *BTreeDatabase) Close() error {
 }
 
 func (db *BTreeDatabase) Delete(key []byte) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
 	db.table.Delete([2][]byte{key, nil})
 	return nil
 }
 
 func (db *BTreeDatabase) DeleteRange(minKeyInclusive, maxKeyExclusive []byte) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	db.table.Drain([2][]byte{minKeyInclusive}, [2][]byte{maxKeyExclusive})
+	if maxKeyExclusive == nil {
+		last, ok := db.table.Back()
+		if !ok {
+			return nil
+		}
+		db.table.DrainOptions([2][]byte{minKeyInclusive, nil}, last, btree.DrainOptions{
+			NoReturn:     true,
+			MaxInclusive: true,
+		})
+	} else {
+		db.table.DrainOptions([2][]byte{minKeyInclusive, nil}, [2][]byte{maxKeyExclusive, nil}, btree.DrainOptions{
+			NoReturn: true,
+		})
+	}
 	return nil
 }
 
 func (db *BTreeDatabase) Get(key []byte, fn func(value []byte) error) error {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
 	kv, ok := db.table.Lookup([2][]byte{key, nil})
 	if !ok {
 		return ErrNotFound
@@ -60,7 +64,7 @@ func (db *BTreeDatabase) Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.S
 		defer db.mu.RUnlock()
 
 		for kv := range db.table.Ascend([2][]byte{minKeyInclusive, nil}) {
-			if bytes.Compare(kv[0], maxKeyExclusive) >= 0 {
+			if maxKeyExclusive != nil && bytes.Compare(kv[0], maxKeyExclusive) >= 0 {
 				break
 			}
 			if !yield(kv, nil) {
@@ -72,12 +76,9 @@ func (db *BTreeDatabase) Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.S
 
 func (db *BTreeDatabase) IterateReversed(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error] {
 	return func(yield func([2][]byte, error) bool) {
-		db.mu.RLock()
-		defer db.mu.RUnlock()
-
 		for kv := range db.table.Descend([2][]byte{maxKeyExclusive, nil}) {
 			// descend is <=, but we want exclusive, so we might skip the first element
-			if bytes.Equal(kv[0], maxKeyExclusive) {
+			if maxKeyExclusive != nil && bytes.Equal(kv[0], maxKeyExclusive) {
 				continue
 			}
 			if bytes.Compare(kv[0], minKeyInclusive) < 0 {
@@ -91,17 +92,24 @@ func (db *BTreeDatabase) IterateReversed(minKeyInclusive, maxKeyExclusive []byte
 }
 
 func (db *BTreeDatabase) Set(key, value []byte) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
 	db.table.Set([2][]byte{key, value})
 	return nil
 }
 
 func (db *BTreeDatabase) Update(fn func(ReaderWriter) error) error {
-	return fn(db)
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	prev := db.table.Clone()
+	err := fn(db)
+	if err != nil {
+		db.table = prev
+		return err
+	}
+	return nil
 }
 
 func (db *BTreeDatabase) View(fn func(Reader) error) error {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	return fn(db)
 }

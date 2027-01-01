@@ -11,7 +11,8 @@ type Reader interface {
 	Get(key []byte, fn func(value []byte) error) error
 	// Iterate iterates over all the key-value pairs in lexicographical order.
 	// The range is defined from the minimum key to the maximum key. The minimum
-	// key is inclusive. The maximum key is exclusive.
+	// key is inclusive. The maximum key is exclusive. A nil maximum key is treated
+	// as the last key in the collection (inclusive).
 	Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]
 	// IterateReversed is like Iterate but in reverse order.
 	IterateReversed(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]

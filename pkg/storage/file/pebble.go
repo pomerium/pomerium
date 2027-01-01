@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/cockroachdb/pebble/v2"
 	"go.opentelemetry.io/otel/metric"
@@ -21,7 +20,6 @@ import (
 )
 
 type pebbleDatabase struct {
-	mu                 sync.RWMutex
 	db                 *pebble.DB
 	metricRegistration metric.Registration
 }
@@ -77,11 +75,6 @@ func (db *pebbleDatabase) Close() error {
 }
 
 func (db *pebbleDatabase) Update(fn func(orderedkv.ReaderWriter) error) error {
-	db.mu.Lock()
-	defer db.mu.Unlock()
-
-	db.db.Metrics()
-
 	batch := db.db.NewIndexedBatch()
 	err := fn(pebbleImpl{r: batch, w: batch})
 	if err != nil {
@@ -98,9 +91,6 @@ func (db *pebbleDatabase) Update(fn func(orderedkv.ReaderWriter) error) error {
 }
 
 func (db *pebbleDatabase) View(fn func(orderedkv.Reader) error) error {
-	db.mu.RLock()
-	defer db.mu.RUnlock()
-
 	return fn(pebbleImpl{r: db.db})
 }
 
@@ -255,9 +245,7 @@ func (db *pebbleDatabase) init(telemetryProvider telemetry.Provider) error {
 
 	db.metricRegistration, err = m.RegisterCallback(
 		func(_ context.Context, o metric.Observer) error {
-			db.mu.Lock()
 			pm := db.db.Metrics()
-			db.mu.Unlock()
 			o.ObserveInt64(blockCacheSize, pm.BlockCache.Size)
 			o.ObserveInt64(blockCacheCount, pm.BlockCache.Count)
 			o.ObserveInt64(blockCacheHits, pm.BlockCache.Hits)
