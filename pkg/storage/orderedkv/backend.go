@@ -29,7 +29,7 @@ import (
 
 const batchSize = 64
 
-// Backend implements a storage Backend backed by a pebble on-disk store.
+// Backend implements a storage Backend backed by an ordered key value store.
 type Backend struct {
 	telemetry        telemetry.Component
 	openDatabase     func() (Database, error)
@@ -58,7 +58,7 @@ type Backend struct {
 // New creates a new Backend.
 func New(telemetryProvider telemetry.Provider, openDatabase func() (Database, error)) *Backend {
 	backend := &Backend{
-		telemetry:        *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "storage.pebble"),
+		telemetry:        *telemetry.NewComponent(telemetryProvider, zerolog.TraceLevel, "storage.orderedkv"),
 		openDatabase:     openDatabase,
 		onRecordChange:   signal.New(),
 		onServiceChange:  signal.New(),
@@ -72,7 +72,7 @@ func New(telemetryProvider telemetry.Provider, openDatabase func() (Database, er
 func (backend *Backend) Close() error {
 	err := backend.init()
 	if err != nil {
-		return fmt.Errorf("pebble: error initializing: %w", err)
+		return fmt.Errorf("orderedkv: error initializing: %w", err)
 	}
 
 	backend.mu.Lock()
@@ -83,7 +83,7 @@ func (backend *Backend) Close() error {
 
 		err := backend.db.Close()
 		if err != nil {
-			backend.closeErr = errors.Join(backend.closeErr, fmt.Errorf("pebble: error closing: %w", err))
+			backend.closeErr = errors.Join(backend.closeErr, fmt.Errorf("orderedkv: error closing: %w", err))
 		}
 	})
 	return backend.closeErr
@@ -388,7 +388,7 @@ func (backend *Backend) cleanLocked(
 	// always keep at least one record at the end so that we can track version numbers
 	for record, err := range iterutil.SkipLastWithError(recordChangeKeySpace.iterate(rw, 0), 1) {
 		if err != nil {
-			return false, fmt.Errorf("pebble: error iterating over record changes: %w", err)
+			return false, fmt.Errorf("orderedkv: error iterating over record changes: %w", err)
 		}
 
 		if !record.GetModifiedAt().AsTime().Before(options.RemoveRecordChangesBefore) {
@@ -397,11 +397,11 @@ func (backend *Backend) cleanLocked(
 
 		err = recordChangeKeySpace.delete(rw, record.GetVersion())
 		if err != nil {
-			return false, fmt.Errorf("pebble: error deleting record change: %w", err)
+			return false, fmt.Errorf("orderedkv: error deleting record change: %w", err)
 		}
 		err = recordChangeIndexByTypeKeySpace.delete(rw, record.GetType(), record.GetVersion())
 		if err != nil {
-			return false, fmt.Errorf("pebble: error deleting record change index by type: %w", err)
+			return false, fmt.Errorf("orderedkv: error deleting record change index by type: %w", err)
 		}
 
 		// this record was deleted, so only allow queries for records with larger version numbers
@@ -423,7 +423,7 @@ func (backend *Backend) cleanExpiredRecordsLocked(
 		var expiredIDs []string
 		for record, err := range recordKeySpace.iterate(rw, recordType) {
 			if err != nil {
-				return anyDeleted, fmt.Errorf("pebble: error iterating records for TTL cleanup (type=%s): %w", recordType, err)
+				return anyDeleted, fmt.Errorf("orderedkv: error iterating records for TTL cleanup (type=%s): %w", recordType, err)
 			}
 			if record.GetModifiedAt().AsTime().Before(cutoff) {
 				expiredIDs = append(expiredIDs, record.GetId())
@@ -432,7 +432,7 @@ func (backend *Backend) cleanExpiredRecordsLocked(
 
 		for _, id := range expiredIDs {
 			if err := backend.deleteRecordLocked(rw, recordType, id); err != nil {
-				return anyDeleted, fmt.Errorf("pebble: error deleting expired record (type=%s id=%s): %w", recordType, id, err)
+				return anyDeleted, fmt.Errorf("orderedkv: error deleting expired record (type=%s id=%s): %w", recordType, id, err)
 			}
 		}
 		if len(expiredIDs) > 0 {
@@ -458,7 +458,7 @@ func (backend *Backend) clearLocked(
 		metadataKeySpace.setCheckpointRecordVersion(rw, 0),
 	)
 	if err != nil {
-		return fmt.Errorf("pebble: error clearing data: %w", err)
+		return fmt.Errorf("orderedkv: error clearing data: %w", err)
 	}
 
 	backend.serverVersion = newServerVersion
@@ -480,18 +480,18 @@ func (backend *Backend) deleteRecordLocked(
 		// doesn't exist, so ignore
 		return nil
 	} else if err != nil {
-		return fmt.Errorf("pebble: error getting record: %w", err)
+		return fmt.Errorf("orderedkv: error getting record: %w", err)
 	}
 
 	// remove the record
 	err = recordKeySpace.delete(rw, recordType, recordID)
 	if err != nil {
-		return fmt.Errorf("pebble: error deleting record: %w", err)
+		return fmt.Errorf("orderedkv: error deleting record: %w", err)
 	}
 
 	err = recordIndexByTypeVersionKeySpace.delete(rw, recordType, record.GetVersion())
 	if err != nil {
-		return fmt.Errorf("pebble: error deleting record index by type version: %w", err)
+		return fmt.Errorf("orderedkv: error deleting record index by type version: %w", err)
 	}
 
 	if prefix := storage.GetRecordIndexCIDR(record.GetData()); prefix != nil {
@@ -510,12 +510,12 @@ func (backend *Backend) deleteRecordLocked(
 	// add the record change
 	err = recordChangeKeySpace.set(rw, record)
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record change: %w", err)
+		return fmt.Errorf("orderedkv: error setting record change: %w", err)
 	}
 
 	err = recordChangeIndexByTypeKeySpace.set(rw, record.GetType(), record.GetVersion())
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record change index by type: %w", err)
+		return fmt.Errorf("orderedkv: error setting record change index by type: %w", err)
 	}
 
 	return nil
@@ -539,13 +539,13 @@ func (backend *Backend) enforceOptionsLocked(
 	var cnt uint64
 	for recordID, err := range recordIndexByTypeVersionKeySpace.iterateIDsReversed(rw, recordType) {
 		if err != nil {
-			return fmt.Errorf("pebble: error iterating over record index by type version: %w", err)
+			return fmt.Errorf("orderedkv: error iterating over record index by type version: %w", err)
 		}
 		cnt++
 		if cnt > options.GetCapacity() {
 			err = backend.deleteRecordLocked(rw, recordType, recordID)
 			if err != nil {
-				return fmt.Errorf("pebble: error enforcing options: %w", err)
+				return fmt.Errorf("orderedkv: error enforcing options: %w", err)
 			}
 		}
 	}
@@ -581,7 +581,7 @@ func (backend *Backend) getRecordLocked(
 	if errors.Is(err, ErrNotFound) {
 		err = storage.ErrNotFound
 	} else if err != nil {
-		err = fmt.Errorf("pebble: error getting record: %w", err)
+		err = fmt.Errorf("orderedkv: error getting record: %w", err)
 	}
 	if err != nil {
 		return nil, err
@@ -600,7 +600,7 @@ func (backend *Backend) leaseLocked(
 	if errors.Is(err, ErrNotFound) {
 		// lease doesn't exist yet, so acquire the lease
 	} else if err != nil {
-		return false, fmt.Errorf("pebble: error getting lease: %w", err)
+		return false, fmt.Errorf("orderedkv: error getting lease: %w", err)
 	} else if currentLease.Id == leaseID || currentLease.ExpiresAt.AsTime().Before(time.Now()) {
 		// lease is either for this id, or has expired, so acquire the lease
 	} else {
@@ -614,7 +614,7 @@ func (backend *Backend) leaseLocked(
 
 	err = leaseKeySpace.set(rw, leaseName, leaseID, time.Now().Add(ttl), metadata)
 	if err != nil {
-		return false, fmt.Errorf("pebble: error setting lease: %w", err)
+		return false, fmt.Errorf("orderedkv: error setting lease: %w", err)
 	}
 
 	return true, err
@@ -640,7 +640,7 @@ func (backend *Backend) listTypesLocked(
 	var recordTypes []string
 	for recordType, err := range recordKeySpace.iterateTypes(r) {
 		if err != nil {
-			return nil, fmt.Errorf("error iterating record types from pebble: %w", err)
+			return nil, fmt.Errorf("error iterating record types from orderedkv: %w", err)
 		}
 		recordTypes = append(recordTypes, recordType)
 	}
@@ -654,12 +654,12 @@ func (backend *Backend) patchRecordLocked(
 ) error {
 	existing, err := recordKeySpace.get(rw, record.GetType(), record.GetId())
 	if err != nil {
-		return fmt.Errorf("pebble: error getting existing record: %w", err)
+		return fmt.Errorf("orderedkv: error getting existing record: %w", err)
 	}
 
 	err = storage.PatchRecord(existing, record, fields)
 	if err != nil {
-		return fmt.Errorf("pebble: error patching record: %w", err)
+		return fmt.Errorf("orderedkv: error patching record: %w", err)
 	}
 
 	return backend.updateRecordLocked(rw, record)
@@ -681,7 +681,7 @@ func (backend *Backend) patchRecordsLocked(
 		if errors.Is(err, ErrNotFound) {
 			continue
 		} else if err != nil {
-			return nil, fmt.Errorf("pebble: error patching record (type=%s id=%s): %w",
+			return nil, fmt.Errorf("orderedkv: error patching record (type=%s id=%s): %w",
 				record.GetType(), record.GetId(), err)
 		}
 		patchedRecords = append(patchedRecords, record)
@@ -691,7 +691,7 @@ func (backend *Backend) patchRecordsLocked(
 	for recordType := range recordTypes.Items() {
 		err = backend.enforceOptionsLocked(rw, recordType)
 		if err != nil {
-			return nil, fmt.Errorf("pebble: error enforcing options (type=%s): %w",
+			return nil, fmt.Errorf("orderedkv: error enforcing options (type=%s): %w",
 				recordType, err)
 		}
 	}
@@ -705,10 +705,10 @@ func (backend *Backend) putRecordsLocked(
 	options storage.PutOptions,
 ) (err error) {
 	// The version check runs over the whole batch before any record is touched:
-	// the pebble batch is discarded on error, but the in-memory indexes are not.
+	// the batch is discarded on error, but the in-memory indexes are not.
 	if options.IfMatchVersion {
 		if err := storage.CheckDistinctRecords(records); err != nil {
-			return fmt.Errorf("pebble: %w", err)
+			return fmt.Errorf("orderedkv: %w", err)
 		}
 		if err := backend.checkRecordVersionsLocked(rw, records); err != nil {
 			return err
@@ -723,7 +723,7 @@ func (backend *Backend) putRecordsLocked(
 		records[i] = proto.CloneOf(records[i])
 		err = backend.updateRecordLocked(rw, records[i])
 		if err != nil {
-			return fmt.Errorf("pebble: error updating record (type=%s id=%s): %w",
+			return fmt.Errorf("orderedkv: error updating record (type=%s id=%s): %w",
 				records[i].GetType(), records[i].GetId(), err)
 		}
 	}
@@ -732,7 +732,7 @@ func (backend *Backend) putRecordsLocked(
 	for recordType := range recordTypes.Items() {
 		err = backend.enforceOptionsLocked(rw, recordType)
 		if err != nil {
-			return fmt.Errorf("pebble: error enforcing options (type=%s): %w",
+			return fmt.Errorf("orderedkv: error enforcing options (type=%s): %w",
 				recordType, err)
 		}
 	}
@@ -752,12 +752,12 @@ func (backend *Backend) checkRecordVersionsLocked(
 		if errors.Is(err, ErrNotFound) {
 			current = 0
 		} else if err != nil {
-			return fmt.Errorf("pebble: error getting existing record: %w", err)
+			return fmt.Errorf("orderedkv: error getting existing record: %w", err)
 		} else {
 			current = existing.GetVersion()
 		}
 		if err := storage.CheckRecordVersion(record, current); err != nil {
-			return fmt.Errorf("pebble: %w", err)
+			return fmt.Errorf("orderedkv: %w", err)
 		}
 	}
 	return nil
@@ -798,7 +798,7 @@ func (backend *Backend) setOptionsLocked(
 		backend.options[recordType] = proto.CloneOf(options)
 	}
 	if err != nil {
-		return fmt.Errorf("pebble: error updating options: %w", err)
+		return fmt.Errorf("orderedkv: error updating options: %w", err)
 	}
 
 	for record, err := range backend.iterateRecordsLocked(rw, recordType) {
@@ -888,11 +888,11 @@ func (backend *Backend) updateRecordLocked(
 	if errors.Is(err, ErrNotFound) {
 		// nothing to do
 	} else if err != nil {
-		return fmt.Errorf("pebble: error getting existing record: %w", err)
+		return fmt.Errorf("orderedkv: error getting existing record: %w", err)
 	} else {
 		err = recordIndexByTypeVersionKeySpace.delete(rw, existing.GetType(), existing.GetVersion())
 		if err != nil {
-			return fmt.Errorf("pebble: error updating record index by type version: %w", err)
+			return fmt.Errorf("orderedkv: error updating record index by type version: %w", err)
 		}
 
 		if prefix := storage.GetRecordIndexCIDR(existing.GetData()); prefix != nil {
@@ -910,22 +910,22 @@ func (backend *Backend) updateRecordLocked(
 
 	err = recordChangeKeySpace.set(rw, record)
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record change: %w", err)
+		return fmt.Errorf("orderedkv: error setting record change: %w", err)
 	}
 
 	err = recordChangeIndexByTypeKeySpace.set(rw, record.GetType(), record.GetVersion())
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record change by type: %w", err)
+		return fmt.Errorf("orderedkv: error setting record change by type: %w", err)
 	}
 
 	err = recordKeySpace.set(rw, record)
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record: %w", err)
+		return fmt.Errorf("orderedkv: error setting record: %w", err)
 	}
 
 	err = recordIndexByTypeVersionKeySpace.set(rw, record.GetType(), record.GetId(), record.GetVersion())
 	if err != nil {
-		return fmt.Errorf("pebble: error setting record index by type version: %w", err)
+		return fmt.Errorf("orderedkv: error setting record index by type version: %w", err)
 	}
 
 	if prefix := storage.GetRecordIndexCIDR(record.GetData()); prefix != nil {

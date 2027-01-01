@@ -1,9 +1,7 @@
 package orderedkv
 
 import (
-	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	databrokerpb "github.com/pomerium/pomerium/pkg/grpc/databroker"
@@ -22,22 +20,22 @@ func (backend *Backend) init() error {
 		err := backend.db.Update(func(rw ReaderWriter) error {
 			err := migrate(rw)
 			if err != nil {
-				return fmt.Errorf("pebble: error migrating database: %w", err)
+				return fmt.Errorf("orderedkv: error migrating database: %w", err)
 			}
 
 			backend.serverVersion, err = metadataKeySpace.getServerVersion(rw)
 			if err != nil {
-				return fmt.Errorf("pebble: error getting server version: %w", err)
+				return fmt.Errorf("orderedkv: error getting server version: %w", err)
 			}
 
 			backend.earliestRecordVersion, err = recordChangeKeySpace.getFirstVersion(rw)
 			if err != nil {
-				return fmt.Errorf("pebble: error getting earliest record version: %w", err)
+				return fmt.Errorf("orderedkv: error getting earliest record version: %w", err)
 			}
 
 			backend.latestRecordVersion, err = recordChangeKeySpace.getLastVersion(rw)
 			if err != nil {
-				return fmt.Errorf("pebble: error getting earliest record version: %w", err)
+				return fmt.Errorf("orderedkv: error getting earliest record version: %w", err)
 			}
 
 			return nil
@@ -49,7 +47,7 @@ func (backend *Backend) init() error {
 
 		err = backend.initIndices()
 		if err != nil {
-			backend.initErr = fmt.Errorf("pebble: error initializing indices: %w", err)
+			backend.initErr = fmt.Errorf("orderedkv: error initializing indices: %w", err)
 			return
 		}
 	})
@@ -75,7 +73,7 @@ func (backend *Backend) initIndices() error {
 		backend.options = make(map[string]*databrokerpb.Options)
 		for node, err := range optionsKeySpace.iterate(rw) {
 			if err != nil {
-				return fmt.Errorf("pebble: error iterating over options: %w", err)
+				return fmt.Errorf("orderedkv: error iterating over options: %w", err)
 			}
 			backend.options[node.recordType] = node.options
 		}
@@ -83,7 +81,7 @@ func (backend *Backend) initIndices() error {
 		backend.recordCIDRIndex = newRecordCIDRIndex()
 		for record, err := range recordKeySpace.iterateAll(rw) {
 			if err != nil {
-				return fmt.Errorf("pebble: error iterating over records: %w", err)
+				return fmt.Errorf("orderedkv: error iterating over records: %w", err)
 			}
 
 			if prefix := storage.GetRecordIndexCIDR(record.GetData()); prefix != nil {
@@ -94,12 +92,12 @@ func (backend *Backend) initIndices() error {
 		backend.registryServiceIndex = newRegistryServiceIndex()
 		for node, err := range registryServiceKeySpace.iterate(rw) {
 			if err != nil {
-				return fmt.Errorf("pebble: error iterating over registry services: %w", err)
+				return fmt.Errorf("orderedkv: error iterating over registry services: %w", err)
 			}
 			if node.expiresAt.Before(now) {
 				err = registryServiceKeySpace.delete(rw, node.kind, node.endpoint)
 				if err != nil {
-					return fmt.Errorf("pebble: error deleting expired registry service: %w", err)
+					return fmt.Errorf("orderedkv: error deleting expired registry service: %w", err)
 				}
 			} else {
 				backend.registryServiceIndex.add(&registry.Service{Kind: node.kind, Endpoint: node.endpoint}, now, node.expiresAt.Sub(now))
@@ -108,71 +106,4 @@ func (backend *Backend) initIndices() error {
 
 		return nil
 	})
-}
-
-type readOnlyTransaction struct {
-	Reader
-}
-
-func (backend *Backend) withReadOnlyTransaction(fn func(tx readOnlyTransaction) error) error {
-	err := backend.init()
-	if err != nil {
-		return fmt.Errorf("pebble: error initializing: %w", err)
-	}
-
-	backend.mu.RLock()
-	defer backend.mu.RUnlock()
-
-	select {
-	case <-backend.closeCtx.Done():
-		return context.Cause(backend.closeCtx)
-	default:
-	}
-
-	err = backend.db.View(func(r Reader) error {
-		return fn(readOnlyTransaction{r})
-	})
-
-	return err
-}
-
-type readWriteTransaction struct {
-	ReaderWriter
-
-	onCommitCallbacks []func()
-}
-
-func (tx *readWriteTransaction) onCommit(callback func()) {
-	tx.onCommitCallbacks = append(tx.onCommitCallbacks, callback)
-}
-
-func (backend *Backend) withReadWriteTransaction(fn func(tx *readWriteTransaction) error) error {
-	err := backend.init()
-	if err != nil {
-		return fmt.Errorf("pebble: error initializing: %w", err)
-	}
-
-	backend.mu.Lock()
-	defer backend.mu.Unlock()
-
-	select {
-	case <-backend.closeCtx.Done():
-		return context.Cause(backend.closeCtx)
-	default:
-	}
-
-	var tx readWriteTransaction
-	err = backend.db.Update(func(rw ReaderWriter) error {
-		tx.ReaderWriter = rw
-		return fn(&tx)
-	})
-	if err != nil {
-		return err
-	}
-
-	for _, f := range slices.Backward(tx.onCommitCallbacks) {
-		f()
-	}
-
-	return err
 }

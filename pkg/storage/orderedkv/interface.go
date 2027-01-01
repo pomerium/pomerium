@@ -3,15 +3,17 @@ package orderedkv
 import (
 	"errors"
 	"iter"
-
-	"github.com/pomerium/pomerium/pkg/pebbleutil"
 )
 
 var ErrNotFound = errors.New("not found")
 
 type Reader interface {
 	Get(key []byte, fn func(value []byte) error) error
+	// Iterate iterates over all the key-value pairs in lexicographical order.
+	// The range is defined from the minimum key to the maximum key. The minimum
+	// key is inclusive. The maximum key is exclusive.
 	Iterate(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]
+	// IterateReversed is like Iterate but in reverse order.
 	IterateReversed(minKeyInclusive, maxKeyExclusive []byte) iter.Seq2[[2][]byte, error]
 }
 
@@ -33,7 +35,7 @@ type Database interface {
 }
 
 func deletePrefix(w Writer, prefix []byte) error {
-	return w.DeleteRange(prefix, pebbleutil.PrefixToUpperBound(prefix))
+	return w.DeleteRange(prefix, prefixToUpperBound(prefix))
 }
 
 func convert[From any, To any](seq iter.Seq2[From, error], fn func(From) (To, error)) iter.Seq2[To, error] {

@@ -26,18 +26,18 @@ func migrate(rw ReaderWriter) error {
 	if errors.Is(err, ErrNotFound) {
 		current = 0
 	} else if err != nil {
-		return fmt.Errorf("pebble: error getting migration version: %w", err)
+		return fmt.Errorf("orderedkv: error getting migration version: %w", err)
 	}
 
 	for i := current; i < uint64(len(migrations)); i++ {
 		err = migrations[i]()
 		if err != nil {
-			return fmt.Errorf("pebble: error migrating to version %d: %w", i+1, err)
+			return fmt.Errorf("orderedkv: error migrating to version %d: %w", i+1, err)
 		}
 
 		err = metadataKeySpace.setMigration(rw, i+1)
 		if err != nil {
-			return fmt.Errorf("pebble: error setting migration version %d: %w", i+1, err)
+			return fmt.Errorf("orderedkv: error setting migration version %d: %w", i+1, err)
 		}
 	}
 

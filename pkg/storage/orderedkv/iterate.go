@@ -311,7 +311,7 @@ func listChangedRecordsAfter(
 	}
 	for record, err := range seq {
 		if err != nil {
-			return nil, fmt.Errorf("pebble: error iterating over record changes by type: %w", err)
+			return nil, fmt.Errorf("orderedkv: error iterating over record changes by type: %w", err)
 		}
 		records = append(records, record)
 		if len(records) > batchSize {

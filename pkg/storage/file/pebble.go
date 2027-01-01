@@ -20,8 +20,14 @@ import (
 	"github.com/pomerium/pomerium/pkg/telemetry"
 )
 
+type pebbleDatabase struct {
+	mu                 sync.RWMutex
+	db                 *pebble.DB
+	metricRegistration metric.Registration
+}
+
 // openPebbleDatabase opens a pebble db for the given dsn string.
-func openPebbleDatabase(dsn string) (*pebbleDatabase, error) {
+func openPebbleDatabase(telemetryProvider telemetry.Provider, dsn string) (*pebbleDatabase, error) {
 	// pick a default location
 	if dsn == "" || dsn == "file:" || dsn == "file://" {
 		dsn = "file://" + filepath.Join(fileutil.DataDir(), "databroker")
@@ -37,29 +43,27 @@ func openPebbleDatabase(dsn string) (*pebbleDatabase, error) {
 		return nil, fmt.Errorf("pebble: invalid dsn, expected url: %w", err)
 	}
 
+	var underlying *pebble.DB
 	switch u.Scheme {
 	case "memory":
-		return newPebbleDatabase(pebbleutil.MustOpenMemory(nil)), nil
+		underlying = pebbleutil.MustOpenMemory(nil)
 	case "file":
 		log.Info().Str("path", u.Path).Msg("pebble: opening database")
-		db, err := pebbleutil.Open(u.Path, nil)
+		underlying, err = pebbleutil.Open(u.Path, nil)
 		if err != nil {
 			return nil, fmt.Errorf("pebble: error opening database at %s: %w", u.Path, err)
 		}
-		return newPebbleDatabase(db), nil
 	default:
 		return nil, fmt.Errorf("pebble: unknown dsn scheme: %s", u.Scheme)
 	}
-}
 
-type pebbleDatabase struct {
-	mu                 sync.RWMutex
-	db                 *pebble.DB
-	metricRegistration metric.Registration
-}
-
-func newPebbleDatabase(db *pebble.DB) *pebbleDatabase {
-	return &pebbleDatabase{db: db}
+	db := &pebbleDatabase{db: underlying}
+	err = db.init(telemetryProvider)
+	if err != nil {
+		underlying.Close()
+		return nil, fmt.Errorf("pebble: error initializing database: %w", err)
+	}
+	return db, nil
 }
 
 func (db *pebbleDatabase) Close() error {
@@ -100,156 +104,156 @@ func (db *pebbleDatabase) View(fn func(orderedkv.Reader) error) error {
 	return fn(pebbleImpl{r: db.db})
 }
 
-func (db *pebbleDatabase) registerMetrics(telemetryProvider telemetry.Provider) (metric.Registration, error) {
+func (db *pebbleDatabase) init(telemetryProvider telemetry.Provider) error {
 	m := telemetryProvider.Meter("")
 
 	blockCacheSize, err := m.Int64ObservableGauge("storage.pebble.block_cache.size",
 		metric.WithDescription("The number of bytes inuse by the cache."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	blockCacheCount, err := m.Int64ObservableGauge("storage.pebble.block_cache.count",
 		metric.WithDescription("The count of objects (blocks or tables) in the cache."),
 		metric.WithUnit("{object}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	blockCacheHits, err := m.Int64ObservableGauge("storage.pebble.block_cache.hits",
 		metric.WithDescription("The number of cache hits."),
 		metric.WithUnit("{hit}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	blockCacheMisses, err := m.Int64ObservableGauge("storage.pebble.block_cache.misses",
 		metric.WithDescription("The number of cache misses."),
 		metric.WithUnit("{miss}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	compactionCount, err := m.Int64ObservableGauge("storage.pebble.compactions",
 		metric.WithDescription("The total number of compactions, and per-compaction type counts."),
 		metric.WithUnit("{compaction}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	ingestionCount, err := m.Int64ObservableGauge("storage.pebble.ingestions",
 		metric.WithDescription("The total number of ingestions"),
 		metric.WithUnit("{ingestion}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	flushCount, err := m.Int64ObservableGauge("storage.pebble.flushes",
 		metric.WithDescription("The total number of flushes"),
 		metric.WithUnit("{flush}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	filterHits, err := m.Int64ObservableGauge("storage.pebble.filter.hits",
 		metric.WithDescription("The number of hits for the filter policy. This is the number of times the filter policy was successfully used to avoid access of a data block."),
 		metric.WithUnit("{hit}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	filterMisses, err := m.Int64ObservableGauge("storage.pebble.filter.misses",
 		metric.WithDescription("The number of misses for the filter policy. This is the number of times the filter policy was checked but was unable to filter an access of a data block."),
 		metric.WithUnit("{miss}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	memTableSize, err := m.Int64ObservableGauge("storage.pebble.mem_table.size",
 		metric.WithDescription("The number of bytes allocated by memtables and large (flushable) batches."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	memTableCount, err := m.Int64ObservableGauge("storage.pebble.mem_table.count",
 		metric.WithDescription("The count of memtables."),
 		metric.WithUnit("{mem_table}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	snapshotCount, err := m.Int64ObservableGauge("storage.pebble.snapshot.count",
 		metric.WithDescription("The number of currently open snapshots."),
 		metric.WithUnit("{snapshot}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	walFiles, err := m.Int64ObservableGauge("storage.pebble.wal.files",
 		metric.WithDescription("Number of live WAL files."),
 		metric.WithUnit("{file}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	walSize, err := m.Int64ObservableGauge("storage.pebble.wal.size",
 		metric.WithDescription("Size of the live data in the WAL files. Note that with WAL file recycling this is less than the actual on-disk size of the WAL files."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	diskSpaceUsage, err := m.Int64ObservableGauge("storage.pebble.disk_space_usage",
 		metric.WithDescription("DiskSpaceUsage returns the total disk space used by the database in bytes, including live and obsolete files. This only includes local files, i.e., remote files (as known to objstorage.Provider) are not included."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	virtualSSTables, err := m.Int64ObservableGauge("storage.pebble.virtual_sstables",
 		metric.WithDescription("NumVirtual is the number of virtual sstables in the latest version summed over every level in the lsm."),
 		metric.WithUnit("{sstable}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	virtualSize, err := m.Int64ObservableGauge("storage.pebble.virtual_size",
 		metric.WithDescription("VirtualSize is the sum of the sizes of the virtual sstables in the latest version. BackingTableSize - VirtualSize gives an estimate for the space amplification caused by not compacting virtual sstables."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	readAmplification, err := m.Int64ObservableGauge("storage.pebble.read_amplification",
 		metric.WithDescription("ReadAmp returns the current read amplification of the database. It's computed as the number of sublevels in L0 + the number of non-empty levels below L0."))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	totalSubLevels, err := m.Int64ObservableGauge("storage.pebble.sublevels",
 		metric.WithDescription("The number of sublevels. The sublevel count corresponds to the read amplification for the level. An empty level will have a sublevel count of 0, implying no read amplification. Only L0 will have a sublevel count other than 0 or 1."),
 		metric.WithUnit("{sublevel}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	totalTableCount, err := m.Int64ObservableGauge("storage.pebble.tables",
 		metric.WithDescription("The total count of sstables."),
 		metric.WithUnit("{table}"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	totalTableSize, err := m.Int64ObservableGauge("storage.pebble.table_size",
 		metric.WithDescription("The total size in bytes of the sstables in the level. Note that if tables contain references to blob files, this quantity does not include the the size of the blob files or the referenced values."),
 		metric.WithUnit("By"))
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	return m.RegisterCallback(
+	db.metricRegistration, err = m.RegisterCallback(
 		func(ctx context.Context, o metric.Observer) error {
 			db.mu.Lock()
 			pm := db.db.Metrics()
@@ -300,6 +304,7 @@ func (db *pebbleDatabase) registerMetrics(telemetryProvider telemetry.Provider) 
 		totalTableCount,
 		totalTableSize,
 	)
+	return err
 }
 
 type pebbleImpl struct {

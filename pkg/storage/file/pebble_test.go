@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/pomerium/pomerium/pkg/telemetry"
 )
 
 func TestOpenPebbleDB(t *testing.T) {
@@ -18,7 +20,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("empty", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := openPebbleDatabase("")
+		db, err := openPebbleDatabase(telemetry.NewNoopProvider(), "")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -27,7 +29,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("bare", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := openPebbleDatabase("file:")
+		db, err := openPebbleDatabase(telemetry.NewNoopProvider(), "file:")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -36,7 +38,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("empty path", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := openPebbleDatabase("file://")
+		db, err := openPebbleDatabase(telemetry.NewNoopProvider(), "file://")
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "pomerium", "databroker", "MANIFEST-000001"))
@@ -45,7 +47,7 @@ func TestOpenPebbleDB(t *testing.T) {
 	t.Run("absolute path", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "test")
 		t.Setenv("XDG_DATA_HOME", dir)
-		db, err := openPebbleDatabase(dir)
+		db, err := openPebbleDatabase(telemetry.NewNoopProvider(), dir)
 		require.NoError(t, err)
 		assert.NoError(t, db.Close())
 		_, err = os.Stat(filepath.Join(dir, "MANIFEST-000001"))

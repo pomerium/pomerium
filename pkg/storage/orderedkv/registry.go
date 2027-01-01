@@ -101,7 +101,7 @@ func (backend registryServer) Watch(
 
 func (backend *Backend) putRegistryServicesLocked(tx *readWriteTransaction, svcs []*registrypb.Service, ttl time.Duration) error {
 	now := time.Now()
-	// update the services in pebble
+	// update the services
 	for _, svc := range svcs {
 		err := registryServiceKeySpace.set(tx, registryServiceNode{
 			kind:      svc.GetKind(),
@@ -109,7 +109,7 @@ func (backend *Backend) putRegistryServicesLocked(tx *readWriteTransaction, svcs
 			expiresAt: now.Add(ttl),
 		})
 		if err != nil {
-			return fmt.Errorf("pebble: error setting registry service: %w", err)
+			return fmt.Errorf("orderedkv: error setting registry service: %w", err)
 		}
 	}
 	// if the registry services are successfully written, update the index

@@ -546,7 +546,7 @@ func (ks recordChangeKeySpaceType) set(w Writer, record *databrokerpb.Record) er
 
 // record-change-index-by-type:
 //	keys: prefix-record-change-index-by-type | {recordType as bytes} | 0x00 | {version as uint64}
-//	values: empty
+//	values: 0x00
 
 type recordChangeIndexByTypeKeySpaceType struct{}
 
@@ -604,7 +604,7 @@ func (ks recordChangeIndexByTypeKeySpaceType) iterate(r Reader, recordType strin
 }
 
 func (ks recordChangeIndexByTypeKeySpaceType) set(w Writer, recordType string, version uint64) error {
-	return w.Set(ks.encodeKey(recordType, version), nil)
+	return w.Set(ks.encodeKey(recordType, version), []byte{0x00})
 }
 
 // registry-service:
