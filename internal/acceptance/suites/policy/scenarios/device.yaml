@@ -1,0 +1,10 @@
+# A person registers a security key, and an administrator approves it.
+name: device
+apps:
+  registered:
+    ppl: { allow: { or: [{ device: { type: any } }] } }
+    cel: { allow: device.registered }
+  approved:
+    ppl: { allow: { or: [{ device: { type: any, approved: true } }] } }
+    cel: { allow: device.approved }
+people: {}

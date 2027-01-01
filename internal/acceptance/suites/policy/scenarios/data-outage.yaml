@@ -1,0 +1,19 @@
+# A rule that reads an outside record, and nothing else, while the databroker
+# that holds the record is gone. A list that cannot be read is not an empty one.
+name: data-outage
+data_sources:
+  - name: blocked
+    record_type: example.com/blocked
+    foreign_key: request.hostname
+    schema: { reason: string }
+apps:
+  blocked:
+    cel: [{ allow: "true" }, { deny: has(data.blocked) }]
+  listed:
+    cel: { allow: has(data.blocked) }
+  open:
+    cel: [{ allow: "true" }, { deny: has(data.blocked) }]
+people:
+  stranger:
+    signed_out: true
+    before: { blocked: refuse, listed: refuse, open: allow }

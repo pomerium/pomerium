@@ -1,0 +1,30 @@
+# Rules on the names of groups. A name comes from the group's own record, so it
+# can be missing while the ID is known.
+name: group-names
+apps:
+  by-name:
+    cel: { allow: '"engineering" in user.groups.names' }
+  not-by-name:
+    cel: [{ allow: user.authenticated }, { deny: '"contractors" in user.groups.names' }]
+  not-by-id:
+    cel: [{ allow: user.authenticated }, { deny: '"g-contractors" in user.groups.ids' }]
+  wiki:
+    cel: { allow: user.authenticated }
+people:
+  engineer:
+    directory: [g-engineering]
+    before: { by-name: allow, not-by-name: allow, not-by-id: allow, wiki: allow }
+  contractor:
+    directory: [g-contractors]
+    before: { by-name: refuse, not-by-name: refuse, not-by-id: refuse, wiki: allow }
+  # one group has no record
+  half-known:
+    directory: [g-engineering, g-nameless]
+    before: { by-name: refuse, not-by-name: refuse, not-by-id: allow, wiki: allow }
+  # in no group, which is known
+  loner:
+    directory: []
+    before: { by-name: refuse, not-by-name: allow, not-by-id: allow, wiki: allow }
+  # the directory has never heard of them
+  unknown:
+    before: { by-name: refuse, not-by-name: refuse, not-by-id: refuse, wiki: allow }

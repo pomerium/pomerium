@@ -1,0 +1,176 @@
+name: pomerium-policy
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 50m, max-file: "3" }
+
+x-pomerium: &pomerium
+  pull_policy: never
+  logging: *logging
+  healthcheck:
+    test: ["CMD", "/bin/pomerium", "health"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
+    start_period: 60s
+
+x-authorize: &authorize
+  <<: *pomerium
+  depends_on:
+    databroker: { condition: service_healthy }
+
+x-proxy: &proxy
+  <<: *pomerium
+  depends_on:
+    authorize-a: { condition: service_healthy }
+    authorize-b: { condition: service_healthy }
+    authenticate: { condition: service_healthy }
+
+# Each group has its own image and configuration, so that they can be upgraded
+# one at a time.
+x-core: &core
+  image: ${IMAGE_CORE:-${POMERIUM_IMAGE:-pomerium-acceptance:local}}
+  volumes:
+    - ${GEN:-./.gen}/certs:/certs:ro
+    - ${GEN:-./.gen}/${CONFIG_CORE:-config}.yaml:/pomerium/config.yaml:ro
+
+x-a: &a
+  image: ${IMAGE_A:-${POMERIUM_IMAGE:-pomerium-acceptance:local}}
+  volumes:
+    - ${GEN:-./.gen}/certs:/certs:ro
+    - ${GEN:-./.gen}/${CONFIG_A:-config}.yaml:/pomerium/config.yaml:ro
+
+x-b: &b
+  image: ${IMAGE_B:-${POMERIUM_IMAGE:-pomerium-acceptance:local}}
+  volumes:
+    - ${GEN:-./.gen}/certs:/certs:ro
+    - ${GEN:-./.gen}/${CONFIG_B:-config}.yaml:/pomerium/config.yaml:ro
+
+services:
+  certs-init:
+    image: alpine:3.21
+    volumes:
+      - ${GEN:-./.gen}/certs:/certs
+      - ../../scripts:/scripts:ro
+    command: ["/bin/sh", "/scripts/gen-certs.sh"]
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: pomerium
+      POSTGRES_PASSWORD: pomerium-test-password
+      POSTGRES_DB: pomerium
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pomerium -d pomerium"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.5.2
+    command: [start-dev, --import-realm, --health-enabled=true, --http-port=8080]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: keycloak.localhost.pomerium.io
+      KC_HOSTNAME_STRICT: "false"
+      KC_PROXY_HEADERS: xforwarded
+    volumes:
+      - ../../keycloak:/opt/keycloak/data/import:ro
+    ports: ["127.0.0.1:${PORT_KEYCLOAK:-8080}:8080"]
+    networks:
+      default:
+        aliases: [keycloak.localhost.pomerium.io]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000; echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; cat <&3 | grep -q '\"status\": \"UP\"'"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+
+  databroker:
+    <<: [*pomerium, *core]
+    depends_on:
+      certs-init: { condition: service_completed_successfully }
+      postgres: { condition: service_healthy }
+    environment:
+      SERVICES: databroker
+      DATABROKER_STORAGE_TYPE: postgres
+      DATABROKER_STORAGE_CONNECTION_STRING: postgres://pomerium:pomerium-test-password@postgres:5432/pomerium?sslmode=disable
+    ports: ["127.0.0.1:${PORT_DATABROKER:-5443}:5443"]
+    networks:
+      default:
+        ipv4_address: ${SUBNET:-10.213.10}.2
+
+  authenticate:
+    <<: [*pomerium, *core]
+    depends_on:
+      authorize-a: { condition: service_healthy }
+      databroker: { condition: service_healthy }
+      keycloak: { condition: service_healthy }
+    environment:
+      SERVICES: authenticate
+
+  authorize-a:
+    <<: [*authorize, *a]
+    environment: { SERVICES: authorize }
+
+  authorize-b:
+    <<: [*authorize, *b]
+    environment: { SERVICES: authorize }
+
+  proxy-a:
+    <<: [*proxy, *a]
+    environment:
+      SERVICES: proxy
+      AUTHORIZE_SERVICE_URL: https://authorize-a:5443
+    ports: ["127.0.0.1:${PORT_A:-8443}:8443"]
+    networks:
+      default:
+        aliases: [app.localhost.pomerium.io]
+
+  proxy-b:
+    <<: [*proxy, *b]
+    environment:
+      SERVICES: proxy
+      AUTHORIZE_SERVICE_URL: https://authorize-b:5443
+    ports: ["127.0.0.1:${PORT_B:-8444}:8443"]
+
+  recorder:
+    image: alpine:3.21
+    command: ["/recorder"]
+    environment:
+      GEN: /
+      DROP_EVERY: ${RECORDER_DROP_EVERY:-0}
+    volumes:
+      - ${GEN:-./.gen}/recorder:/recorder:ro
+      - ${GEN:-./.gen}/certs:/certs:ro
+    ports: ["127.0.0.1:${PORT_RECORDER:-9100}:9100"]
+    depends_on:
+      certs-init: { condition: service_completed_successfully }
+
+  # Load comes from inside the network. Docker's port forwarding runs out of
+  # connections and adds its own delay.
+  load:
+    profiles: [load]
+    image: alpine:3.21
+    entrypoint: ["/traffic", "load"]
+    environment:
+      GEN: /gen
+      COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME}
+      PORT_A: proxy-a:8443
+      PORT_B: proxy-b:8443
+      PORT_RECORDER: recorder:9100
+    volumes:
+      - ${GEN:-./.gen}/traffic-linux:/traffic:ro
+      - ${GEN:-./.gen}:/gen
+      - /var/run/docker.sock:/var/run/docker.sock
+
+# Docker gives a stopped container's address to the next one that starts. The
+# databroker keeps its own, or its clients would find another service there.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${SUBNET:-10.213.10}.0/24
+          ip_range: ${SUBNET:-10.213.10}.128/25

@@ -1,0 +1,37 @@
+# Rules that need facts from other systems. They are written with
+# configuration alone, and only CEL can express them.
+name: outside-facts
+data_sources:
+  - name: staff
+    record_type: example.com/staff
+    foreign_key: user.id
+    schema: { department: string }
+  - name: apps
+    record_type: example.com/apps
+    foreign_key: request.hostname
+    schema: { departments: strings }
+  - name: risk
+    record_type: example.com/risk
+    foreign_key: user.id
+    schema: { score: int }
+apps:
+  # the person's department against what the application allows
+  ledger:
+    cel: { allow: "data.staff.department in data.apps.departments" }
+  # the same rule, but its record holds a word where the list belongs
+  archive:
+    cel: { allow: "data.staff.department in data.apps.departments" }
+  # a risk score, for people who are otherwise allowed
+  vault:
+    cel:
+      - allow: data.staff.department == "finance"
+      - deny: data.risk.score > 70
+  # no outside facts: the control
+  wiki:
+    cel: { allow: user.authenticated }
+  # office hours
+  always:
+    cel: { allow: 'user.authenticated && now.getHours("America/New_York") >= 0' }
+  never:
+    cel: { allow: 'user.authenticated && now.getHours("America/New_York") > 23' }
+people: {}

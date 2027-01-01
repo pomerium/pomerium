@@ -1,0 +1,20 @@
+# The same change, seen through directory records instead of a claim. The IDs
+# are the realm's engineering group.
+name: directory-removal
+apps:
+  reports:
+    ppl: { allow: { or: [{ groups: { has: 365f905a-7e8b-4855-b883-69addce89b1e } }] } }
+    cel: { allow: '"365f905a-7e8b-4855-b883-69addce89b1e" in user.groups.ids' }
+  finance:
+    ppl: { allow: { or: [{ authenticated_user: true }] } }
+    cel: { allow: user.authenticated }
+people:
+  leaver:
+    groups: [engineering, contractors]
+    leaves: engineering
+    before: { reports: allow, finance: allow }
+    after: { reports: refuse, finance: allow }
+  bystander:
+    groups: [engineering]
+    before: { reports: allow, finance: allow }
+    after: { reports: allow, finance: allow }

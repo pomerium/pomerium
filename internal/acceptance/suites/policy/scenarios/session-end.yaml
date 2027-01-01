@@ -1,0 +1,29 @@
+# A session ends. Whoever still holds its cookie gets nothing, on either replica.
+name: session-end
+apps:
+  reports:
+    ppl: { allow: { or: [{ claim/groups: engineering }] } }
+    cel: { allow: '"engineering" in user.claim("groups")' }
+  finance:
+    ppl: { allow: { or: [{ authenticated_user: true }] } }
+    cel: { allow: user.authenticated }
+people:
+  signs-out:
+    groups: [engineering]
+    does: sign-out
+    within: 2s
+    before: { reports: allow, finance: allow }
+    after: { reports: sign-in, finance: sign-in }
+  disabled:
+    groups: [engineering]
+    does: disable
+    before: { reports: allow, finance: allow }
+    after: { reports: sign-in, finance: sign-in }
+  deleted:
+    groups: [engineering]
+    does: delete
+    before: { reports: allow, finance: allow }
+    after: { reports: sign-in, finance: sign-in }
+  bystander:
+    groups: [engineering]
+    before: { reports: allow, finance: allow }

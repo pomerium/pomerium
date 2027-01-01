@@ -1,0 +1,34 @@
+# Nobody gets in because a lookup failed. "guarded" would let everyone in if
+# its deny could not be checked and was ignored.
+name: outage
+apps:
+  reports:
+    ppl: { allow: { or: [{ claim/groups: engineering }] } }
+    cel: { allow: '"engineering" in user.claim("groups")' }
+  guarded:
+    ppl:
+      - allow: { or: [{ authenticated_user: true }] }
+      - deny: { or: [{ claim/groups: contractors }] }
+    cel:
+      - allow: user.authenticated
+      - deny: '"contractors" in user.claim("groups")'
+  open-guarded:
+    ppl:
+      - allow: { or: [{ accept: true }] }
+      - deny: { or: [{ claim/groups: contractors }] }
+    cel:
+      - allow: "true"
+      - deny: '"contractors" in user.claim("groups")'
+  public:
+    ppl: { allow: { or: [{ accept: true }] } }
+    cel: { allow: "true" }
+people:
+  contractor:
+    groups: [contractors]
+    before: { reports: refuse, guarded: refuse, open-guarded: refuse, public: allow }
+  engineer:
+    groups: [engineering]
+    before: { reports: allow, guarded: allow, open-guarded: allow, public: allow }
+  stranger:
+    signed_out: true
+    before: { reports: sign-in, guarded: sign-in, open-guarded: sign-in, public: allow }
