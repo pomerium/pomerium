@@ -35,6 +35,7 @@ var (
 
 type clusteredFollowerServer struct {
 	telemetry telemetry.Component
+	metrics   clusteredFollowerServerMetrics
 	leaderCC  grpc.ClientConnInterface
 	leader    Server
 	local     Server
@@ -80,6 +81,9 @@ func NewClusteredFollowerServer(telemetryProvider telemetry.Provider, local Serv
 		extraHealthAttrs: options.extraHealthAttrs,
 	}
 	srv.cancelCtx, srv.cancel = context.WithCancelCause(context.Background())
+	if err := srv.metrics.register(telemetryProvider); err != nil {
+		log.Ctx(srv.cancelCtx).Error().Err(err).Msg("databroker-clustered-follower-server: error registering metrics")
+	}
 	go srv.run(srv.cancelCtx)
 	return srv
 }
@@ -476,6 +480,9 @@ func (srv *clusteredFollowerServer) UpdateSettings(ctx context.Context, req *con
 func (srv *clusteredFollowerServer) Stop() {
 	srv.cancel(errClusteredFollowerServerStopped)
 	<-srv.done
+	if err := srv.metrics.unregister(); err != nil {
+		log.Ctx(srv.cancelCtx).Error().Err(err).Msg("databroker-clustered-follower-server: error unregistering metrics")
+	}
 }
 
 func (srv *clusteredFollowerServer) OnConfigChange(_ context.Context, _ *config.Config) {}
@@ -624,7 +631,9 @@ func (srv *clusteredFollowerServer) syncStep(
 	checkpointResponse, err := srv.local.GetCheckpoint(ctx, new(databrokerpb.GetCheckpointRequest))
 	if err != nil {
 		return fmt.Errorf("error retrieving checkpoint: %w", err)
-	} else if checkpointResponse.Checkpoint.ServerVersion == 0 {
+	}
+	srv.metrics.checkpoint.Store(checkpointResponse.Checkpoint)
+	if checkpointResponse.Checkpoint.ServerVersion == 0 {
 		// there is no current checkpoint so we need to reset and call sync
 		// latest
 		return errClusteredFollowerNeedsReset
@@ -696,6 +705,8 @@ func (srv *clusteredFollowerServer) syncLatestStep(
 	if err != nil {
 		return op.Failure(fmt.Errorf("error clearing existing records: %w", err))
 	}
+	// clearing the local store also resets its checkpoint
+	srv.metrics.checkpoint.Store(new(databrokerpb.Checkpoint))
 
 	// cancel the stream if we return
 	ctx, cancel := context.WithCancel(ctx)
@@ -866,6 +877,7 @@ func (srv *clusteredFollowerServer) putStep(
 				if err != nil {
 					return fmt.Errorf("error setting local checkpoint: %w", err)
 				}
+				srv.metrics.checkpoint.Store(payload.checkpoint)
 			}
 		}
 	}

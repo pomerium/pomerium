@@ -63,7 +63,13 @@ func newPebbleDatabase(db *pebble.DB) *pebbleDatabase {
 }
 
 func (db *pebbleDatabase) Close() error {
-	return db.db.Close()
+	var err error
+	// unregister without holding the lock, because it waits for any in-progress
+	// metrics collection, which needs the lock
+	if db.metricRegistration != nil {
+		err = db.metricRegistration.Unregister()
+	}
+	return errors.Join(err, db.db.Close())
 }
 
 func (db *pebbleDatabase) Update(fn func(orderedkv.ReaderWriter) error) error {

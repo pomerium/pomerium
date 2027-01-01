@@ -10,7 +10,6 @@ import (
 	"github.com/gaissmai/bart"
 	"github.com/hashicorp/go-set/v3"
 	"github.com/rs/zerolog"
-	"go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -46,7 +45,6 @@ type Backend struct {
 	options               map[string]*databrokerpb.Options
 	recordCIDRIndex       *recordCIDRIndex
 	registryServiceIndex  *registryServiceIndex
-	metricRegistration    metric.Registration
 
 	initOnce sync.Once
 	initErr  error
@@ -82,13 +80,6 @@ func (backend *Backend) Close() error {
 
 	backend.closeOnce.Do(func() {
 		backend.close()
-
-		if backend.metricRegistration != nil {
-			err := backend.metricRegistration.Unregister()
-			if err != nil {
-				backend.closeErr = errors.Join(backend.closeErr, fmt.Errorf("pebble: error unregistering: %w", err))
-			}
-		}
 
 		err := backend.db.Close()
 		if err != nil {

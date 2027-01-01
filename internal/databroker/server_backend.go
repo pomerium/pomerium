@@ -8,11 +8,9 @@ import (
 	"iter"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel/attribute"
 	oteltrace "go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -32,9 +30,8 @@ import (
 )
 
 type backendServer struct {
-	telemetryProvider       telemetry.Provider
-	tracer                  oteltrace.Tracer
-	storageMetricAttributes atomic.Pointer[attribute.Set]
+	telemetryProvider telemetry.Provider
+	tracer            oteltrace.Tracer
 
 	mu                      sync.RWMutex
 	backend                 storage.Backend
@@ -54,10 +51,10 @@ type backendServer struct {
 func NewBackendServer(telemetryProvider telemetry.Provider) Server {
 	tracer := telemetryProvider.Tracer(trace.PomeriumCoreTracer)
 	srv := &backendServer{
-		tracer:      tracer,
-		storageType: config.StorageInMemoryName,
+		telemetryProvider: telemetryProvider,
+		tracer:            tracer,
+		storageType:       config.StorageInMemoryName,
 	}
-	srv.telemetryProvider = telemetry.WithMetricAttributes(telemetryProvider, srv.getStorageMetricAttributes)
 	srv.backendConfigServer = &backendConfigServer{
 		backendServer: srv,
 	}
@@ -68,19 +65,6 @@ func NewBackendServer(telemetryProvider telemetry.Provider) Server {
 		srv.periodicallyClean()
 	})
 	return srv
-}
-
-func (srv *backendServer) SetStorageMetricAttributes(attrs ...attribute.KeyValue) {
-	srv.storageMetricAttributes.Store(new(attribute.NewSet(attrs...)))
-}
-
-// getStorageMetricAttributes is called whenever a storage metric is recorded,
-// which may happen while srv.mu is held, so it must not lock srv.mu.
-func (srv *backendServer) getStorageMetricAttributes() attribute.Set {
-	if attrs := srv.storageMetricAttributes.Load(); attrs != nil {
-		return *attrs
-	}
-	return *attribute.EmptySet()
 }
 
 // AcquireLease acquires a lease.
