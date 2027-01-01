@@ -514,7 +514,7 @@ func TestRequestManager_RecordExpires(t *testing.T) {
 		defer close(errC)
 		streamCtx, streamCa := context.WithCancel(t.Context())
 		defer streamCa()
-		_, err := mgr.DoRequest(streamCtx, 200*time.Millisecond, newRequestParams(1))
+		_, err := mgr.DoRequest(streamCtx, 2*time.Second, newRequestParams(1))
 		require.Error(t, err)
 		errC <- err
 	}()
