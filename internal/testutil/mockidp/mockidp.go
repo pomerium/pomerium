@@ -33,8 +33,10 @@ type IDP struct {
 	publicJWK  jose.JSONWebKey
 	signingKey jose.SigningKey
 
-	stateEncoder encoding.MarshalUnmarshaler
-	userLookup   map[string]*User
+	stateEncoder        encoding.MarshalUnmarshaler
+	usersMu             sync.RWMutex
+	userLookup          map[string]*User
+	accessTokenLifetime time.Duration
 
 	enableDeviceAuth bool
 	enablePKCE       bool
@@ -53,9 +55,10 @@ type refreshTokenData struct {
 }
 
 type Config struct {
-	Users            []*User `json:"users"`
-	EnableDeviceAuth bool    `json:"enable_device_auth"`
-	EnablePKCE       bool    `json:"enable_pkce"`
+	Users               []*User       `json:"users"`
+	EnableDeviceAuth    bool          `json:"enable_device_auth"`
+	EnablePKCE          bool          `json:"enable_pkce"`
+	AccessTokenLifetime time.Duration `json:"access_token_lifetime,omitempty"`
 }
 
 func New(cfg Config) *IDP {
@@ -86,13 +89,35 @@ func New(cfg Config) *IDP {
 		userLookup[user.ID] = user
 	}
 	return &IDP{
-		publicJWK:        publicJWK,
-		signingKey:       signingKey,
-		userLookup:       userLookup,
-		enableDeviceAuth: cfg.EnableDeviceAuth,
-		enablePKCE:       cfg.EnablePKCE,
-		refreshTokens:    make(map[string]*refreshTokenData),
+		publicJWK:           publicJWK,
+		signingKey:          signingKey,
+		userLookup:          userLookup,
+		accessTokenLifetime: cfg.AccessTokenLifetime,
+		enableDeviceAuth:    cfg.EnableDeviceAuth,
+		enablePKCE:          cfg.EnablePKCE,
+		refreshTokens:       make(map[string]*refreshTokenData),
 	}
+}
+
+// SetUser adds or updates a user matched by email, preserving the existing
+// subject ID when updating an existing user.
+func (idp *IDP) SetUser(u *User) {
+	idp.usersMu.Lock()
+	defer idp.usersMu.Unlock()
+
+	cp := *u
+	cp.Claims = maps.Clone(u.Claims)
+	for id, existing := range idp.userLookup {
+		if existing.Email == u.Email {
+			cp.ID = id
+			idp.userLookup[id] = &cp
+			return
+		}
+	}
+	if cp.ID == "" {
+		cp.ID = uuid.NewString()
+	}
+	idp.userLookup[cp.ID] = &cp
 }
 
 func (idp *IDP) Start(t *testing.T) string {
@@ -304,13 +329,21 @@ const refreshTokenLifetime = 30 * 24 * time.Hour // 30 days
 func (idp *IDP) serveToken(w http.ResponseWriter, r *http.Request, state *state) {
 	// Generate a new refresh token
 	refreshToken := idp.createRefreshToken(state.Email, state.ClientID)
+	expiresIn := accessTokenExpiresIn
+	if idp.accessTokenLifetime > 0 {
+		expiresIn = max(int(idp.accessTokenLifetime.Seconds()), 1)
+	}
+
+	idp.usersMu.RLock()
+	idToken := state.GetIDToken(r, idp.userLookup).Encode(idp.signingKey)
+	idp.usersMu.RUnlock()
 
 	serveJSON(w, map[string]any{
 		"access_token":  state.Encode(),
 		"refresh_token": refreshToken,
 		"token_type":    "Bearer",
-		"expires_in":    accessTokenExpiresIn,
-		"id_token":      state.GetIDToken(r, idp.userLookup).Encode(idp.signingKey),
+		"expires_in":    expiresIn,
+		"id_token":      idToken,
 	})
 }
 
@@ -375,7 +408,10 @@ func (idp *IDP) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	serveJSON(w, state.GetUserInfo(idp.userLookup))
+	idp.usersMu.RLock()
+	ui := state.GetUserInfo(idp.userLookup)
+	idp.usersMu.RUnlock()
+	serveJSON(w, ui)
 }
 
 // handleDeviceCode initiates a device auth code flow.
@@ -483,7 +519,7 @@ func (state state) GetUserInfo(users map[string]*User) *userInfo {
 			userInfo.Name = strings.TrimSpace(u.FirstName + " " + u.LastName)
 			userInfo.FamilyName = u.LastName
 			userInfo.GivenName = u.FirstName
-			userInfo.extra = u.Claims
+			userInfo.extra = maps.Clone(u.Claims)
 		}
 	}
 
