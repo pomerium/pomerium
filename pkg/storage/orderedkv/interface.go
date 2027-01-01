@@ -38,19 +38,21 @@ func deletePrefix(w Writer, prefix []byte) error {
 	return w.DeleteRange(prefix, prefixToUpperBound(prefix))
 }
 
-func convert[From any, To any](seq iter.Seq2[From, error], fn func(From) (To, error)) iter.Seq2[To, error] {
+func convert[From any, To any](seq iter.Seq2[From, error], fn func(From) (To, bool, error)) iter.Seq2[To, error] {
 	return func(yield func(To, error) bool) {
 		for from, err := range seq {
 			var zero To
 			if err != nil {
-				yield(zero, nil)
+				yield(zero, err)
 				return
 			}
 
-			to, err := fn(from)
+			to, ok, err := fn(from)
 			if err != nil {
-				yield(zero, nil)
+				yield(zero, err)
 				return
+			} else if !ok {
+				continue
 			}
 
 			if !yield(to, nil) {

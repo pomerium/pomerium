@@ -112,12 +112,12 @@ func (ks indexableFieldsKeySpaceType) fieldBounds(recordType string, field strin
 
 func (ks indexableFieldsKeySpaceType) iterateIDs(r Reader, idx getByIndex) iter.Seq2[string, error] {
 	return convert(r.Iterate(ks.bounds(idx)),
-		func(kv [2][]byte) (string, error) {
+		func(kv [2][]byte) (string, bool, error) {
 			v, err := ks.decodeKey(kv[0])
 			if err != nil {
-				return "", err
+				return "", false, err
 			}
-			return v.recordID, nil
+			return v.recordID, true, nil
 		})
 }
 
@@ -170,23 +170,23 @@ func (ks leaseKeySpaceType) get(r Reader, leaseName string) (lease *databrokerpb
 
 func (ks leaseKeySpaceType) iterate(r Reader) iter.Seq2[*databrokerpb.Lease, error] {
 	return convert(r.Iterate(ks.bounds()),
-		func(kv [2][]byte) (lease *databrokerpb.Lease, err error) {
+		func(kv [2][]byte) (lease *databrokerpb.Lease, ok bool, err error) {
 			lease = new(databrokerpb.Lease)
 
 			lease.Name, err = ks.decodeKey(kv[0])
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 
 			value, err := decodeLeaseValue(kv[1])
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			lease.ExpiresAt = timestamppb.New(value.expiresAt)
 			lease.Id = value.id
 			lease.Metadata = value.metadata
 
-			return lease, nil
+			return lease, true, nil
 		})
 }
 
@@ -304,16 +304,16 @@ func (ks optionsKeySpaceType) encodeValue(options *databrokerpb.Options) []byte 
 
 func (ks optionsKeySpaceType) iterate(r Reader) iter.Seq2[optionsNode, error] {
 	return convert(r.Iterate(ks.bounds()),
-		func(kv [2][]byte) (node optionsNode, err error) {
+		func(kv [2][]byte) (node optionsNode, ok bool, err error) {
 			node.recordType, err = ks.decodeKey(kv[0])
 			if err != nil {
-				return node, err
+				return node, false, err
 			}
 			node.options, err = ks.decodeValue(kv[1])
 			if err != nil {
-				return node, err
+				return node, false, err
 			}
-			return node, nil
+			return node, true, nil
 		})
 }
 
@@ -374,15 +374,25 @@ func (ks recordKeySpaceType) get(r Reader, recordType, recordID string) (*databr
 
 func (ks recordKeySpaceType) iterate(r Reader, recordType string) iter.Seq2[*databrokerpb.Record, error] {
 	return convert(r.Iterate(ks.boundsForRecordType(recordType)),
-		func(kv [2][]byte) (*databrokerpb.Record, error) {
-			return ks.decodeValue(kv[1])
+		func(kv [2][]byte) (*databrokerpb.Record, bool, error) {
+			record, err := ks.decodeValue(kv[1])
+			if err != nil {
+				// ignore invalid records
+				return nil, false, nil
+			}
+			return record, true, nil
 		})
 }
 
 func (ks recordKeySpaceType) iterateAll(r Reader) iter.Seq2[*databrokerpb.Record, error] {
 	return convert(r.Iterate(ks.bounds()),
-		func(kv [2][]byte) (*databrokerpb.Record, error) {
-			return ks.decodeValue(kv[1])
+		func(kv [2][]byte) (*databrokerpb.Record, bool, error) {
+			record, err := ks.decodeValue(kv[1])
+			if err != nil {
+				// ignore invalid records
+				return nil, false, nil
+			}
+			return record, true, nil
 		})
 }
 
@@ -455,8 +465,8 @@ func (recordIndexByTypeVersionKeySpaceType) deleteAll(w Writer) error {
 
 func (ks recordIndexByTypeVersionKeySpaceType) iterateIDsReversed(r Reader, recordType string) iter.Seq2[string, error] {
 	return convert(r.IterateReversed(ks.bounds(recordType)),
-		func(kv [2][]byte) (string, error) {
-			return ks.decodeValue(kv[1]), nil
+		func(kv [2][]byte) (string, bool, error) {
+			return ks.decodeValue(kv[1]), true, nil
 		})
 }
 
@@ -535,8 +545,13 @@ func (ks recordChangeKeySpaceType) getLastVersion(r Reader) (uint64, error) {
 
 func (ks recordChangeKeySpaceType) iterate(r Reader, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
 	return convert(r.Iterate(ks.bounds(afterRecordVersion)),
-		func(kv [2][]byte) (*databrokerpb.Record, error) {
-			return ks.decodeValue(kv[1])
+		func(kv [2][]byte) (*databrokerpb.Record, bool, error) {
+			record, err := ks.decodeValue(kv[1])
+			if err != nil {
+				// ignore invalid records
+				return nil, false, nil
+			}
+			return record, true, nil
 		})
 }
 
@@ -588,18 +603,20 @@ func (recordChangeIndexByTypeKeySpaceType) deleteAll(w Writer) error {
 
 func (ks recordChangeIndexByTypeKeySpaceType) iterate(r Reader, recordType string, afterRecordVersion uint64) iter.Seq2[*databrokerpb.Record, error] {
 	return convert(r.Iterate(ks.bounds(recordType, afterRecordVersion)),
-		func(kv [2][]byte) (*databrokerpb.Record, error) {
+		func(kv [2][]byte) (*databrokerpb.Record, bool, error) {
 			_, version, err := ks.decodeKey(kv[0])
 			if err != nil {
-				return nil, err
+				// ignore invalid
+				return nil, false, nil
 			}
 
 			record, err := recordChangeKeySpace.get(r, version)
 			if err != nil {
-				return nil, err
+				// ignore invalid
+				return nil, false, nil
 			}
 
-			return record, nil
+			return record, true, nil
 		})
 }
 
@@ -653,16 +670,16 @@ func (ks registryServiceKeySpaceType) delete(w Writer, kind registrypb.ServiceKi
 
 func (ks registryServiceKeySpaceType) iterate(r Reader) iter.Seq2[registryServiceNode, error] {
 	return convert(r.Iterate(ks.bounds()),
-		func(kv [2][]byte) (node registryServiceNode, err error) {
+		func(kv [2][]byte) (node registryServiceNode, ok bool, err error) {
 			node.kind, node.endpoint, err = ks.decodeKey(kv[0])
 			if err != nil {
-				return node, err
+				return node, false, err
 			}
 			node.expiresAt, err = ks.decodeValue(kv[1])
 			if err != nil {
-				return node, err
+				return node, false, err
 			}
-			return node, nil
+			return node, true, nil
 		})
 }
 

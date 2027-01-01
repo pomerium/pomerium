@@ -225,20 +225,6 @@ func (backend *Backend) iterateRecordsForIndexableFieldsLocked(r Reader, idx get
 				continue
 			}
 			record, err := backend.getRecordLocked(r, idx.recordType, recordID)
-			// this state should not occur. However, due to an indexing bug
-			// present since v0.32.0, we keep this check to handle it
-			if errors.Is(err, storage.ErrNotFound) {
-				// clean up orphaned index
-				_ = backend.db.Update(func(rw ReaderWriter) error {
-					return indexableFieldsKeySpace.delete(rw, index{
-						recordType: idx.recordType,
-						field:      idx.field,
-						fieldValue: idx.fieldValue,
-						recordID:   recordID,
-					})
-				})
-				continue
-			}
 			if !yield(record, err) {
 				return
 			}
