@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Print the Go packages one CI test job runs.
+
+unit-1 and unit-2 split everything except the slow suites. A slow suite prints
+nothing when a pull request doesn't touch its feature. "all" is every package,
+and runs on main.
+
+Go already skips a test whose inputs did not change, but the slow suites start
+all of Pomerium and import most of the repository, so that alone would run them
+on two of every three pull requests. They follow the feature's paths instead,
+and main catches a break from further away.
+"""
+
+import re
+import subprocess
+import sys
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+# Pull requests run these from the matrix in .github/workflows/test.yaml. Add a new
+# suite there too, or it runs only on main.
+SUITES = {
+    "ssh": {
+        "packages": ("pkg/ssh",),
+        "paths": r"ssh|^config/([^/]+$|envoyconfig/)|^internal/databroker/|^pkg/envoy/",
+    },
+    "mcp": {
+        "packages": ("internal/mcp/e2e",),
+        "paths": r"mcp|^config/([^/]+$|envoyconfig/)|^internal/oidcbridge/",
+    },
+    "storage": {
+        "packages": ("pkg/storage/postgres", "pkg/storage/blob"),
+        "paths": r"^pkg/storage/|^internal/databroker/",
+    },
+}
+# These can change what any suite does.
+SHARED = (
+    r"(^|/)go\.(mod|sum|work|work\.sum)$|^\.tool-versions$|^Makefile$|^internal/testenv/"
+    r"|^scripts/(ci-packages|stable-mtimes)$|^\.github/actions/|^\.github/workflows/test\.yaml$"
+)
+MAIN_ONLY = {"internal/benchmarks"}
+# Keep the longest packages apart. Hash the rest so adding a package doesn't
+# move unrelated packages between shards.
+SHARDS = {
+    "config": 1,
+    "authorize": 1,
+    "config/envoyconfig": 1,
+    "internal/testenv/selftests": 1,
+    "internal/controlplane": 2,
+    "pkg/mcp/configapi": 2,
+    "internal/oidcbridge": 2,
+    "internal/databroker": 2,
+    "internal/authenticateflow": 2,
+}
+
+
+def command(*args):
+    return subprocess.check_output(args, cwd=ROOT).decode(errors="surrogateescape")
+
+
+def workspace_packages(suite):
+    patterns = command("go", "list", "-m", "-f", "{{.Dir}}/...").splitlines()
+    dirs = command("go", "list", "-mod=readonly", "-f", "{{.Dir}}", *patterns)
+    slow = {p for s in SUITES.values() for p in s["packages"]}
+    # Go can report a symlinked path, such as /var on macOS.
+    packages = {str(Path(d).resolve().relative_to(ROOT)) for d in dirs.splitlines()}
+    missing = (slow | MAIN_ONLY | SHARDS.keys()) - packages
+    if missing:
+        sys.exit(f"scripts/ci-packages names packages that do not exist: {sorted(missing)}")
+    for package in sorted(packages):
+        shard = SHARDS.get(package, 1 + zlib.crc32(package.encode()) % 2)
+        if suite == "all" or (package not in slow | MAIN_ONLY and suite == f"unit-{shard}"):
+            yield package
+
+
+def affected(suite, changed):
+    for path in changed:
+        if re.search(SHARED, path):
+            return True
+        # The browser suites under internal/acceptance have their own workflow.
+        if path.startswith("internal/acceptance/"):
+            continue
+        # Another package's tests can't change this suite's result.
+        if path.endswith("_test.go") and str(Path(path).parent) not in suite["packages"]:
+            continue
+        if re.search(suite["paths"], path):
+            return True
+    return False
+
+
+def main(name):
+    if name in SUITES:
+        changed = command("git", "diff", "--name-only", "--no-renames", "-z", "HEAD^1", "HEAD")
+        suite = SUITES[name]
+        packages = suite["packages"] if affected(suite, filter(None, changed.split("\0"))) else ()
+    elif name in ("all", "unit-1", "unit-2"):
+        packages = workspace_packages(name)
+    else:
+        sys.exit(f"Unknown suite: {name}")
+    print(" ".join("." if p == "." else "./" + p for p in packages))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

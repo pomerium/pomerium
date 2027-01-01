@@ -5,7 +5,12 @@ on:
   push:
     branches:
       - main
+      - "[0-9]+-[0-9]+-*"
   pull_request: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -13,25 +18,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false # restored below, saved by the build job in test.yaml
+          profile: lint
+          writer: "true"
 
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-${{ runner.os }}-
-
-      - run: make deps-build
+      - name: Check go fix
+        run: make go-fix FIXFLAGS=-diff
 
       - uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
         with:
           version-file: .tool-versions
           args: --timeout=10m
+          skip-cache: true

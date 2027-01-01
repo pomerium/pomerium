@@ -55,7 +55,7 @@ deps:
 
 # Start the test stack
 up:
-	$(COMPOSE) up -d --build --wait
+	$(COMPOSE) up -d $(if $(POMERIUM_IMAGE),--no-build,--build) --wait
 
 # Stop the test stack
 down:

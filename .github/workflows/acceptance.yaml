@@ -3,40 +3,53 @@ name: Acceptance Tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "[0-9]+-[0-9]+-*"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a branch cancels an in-flight acceptance run for that branch.
+# A new push to a pull request cancels its in-flight run. Every push to main
+# finishes, because only those run all suites.
 concurrency:
-  group: acceptance-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# ---------------------------------------------------------------------------
-# Each e2e harness runs as an INDEPENDENT job (own runner, own stack, own
-# timeout) so they run in parallel and can't break each other. Every harness
-# uploads an `e2e-results-<name>` artifact containing its Playwright
-# results.json. The `summary` job fans in: it downloads every results artifact,
-# merges each harness's committed feature-map.json fragment, and renders ONE
-# Feature Coverage table (Authentication / Authorization / Headers / MCP / ...)
-# written to the workflow run summary.
-#
-# To add a harness: add a job below that uploads an `e2e-results-<name>`
-# artifact, drop a feature-map.json fragment in its directory, and add the new
-# job to the `summary` job's `needs:` list. That `needs:` entry is the ONLY
-# required edit — the aggregator auto-discovers the new results + fragment, and
-# the failure check reads `needs.*.result` generically, so neither needs
-# touching.
-#
-# The mcp and downstream-mtls harnesses live under internal/acceptance/suites/
-# as an npm workspace, so both install from the single suites/package-lock.json
-# (npm ci at the workspace root) and run their own suite Makefile.
-# ---------------------------------------------------------------------------
+# Build the Dockerfile once. Each suite runs its own stack and uploads an
+# e2e-results-<name> artifact for the summary. PRs omit both TLS suites.
+env:
+  POMERIUM_IMAGE: pomerium-acceptance:ci
 
 jobs:
+  build-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the acceptance image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          tags: ${{ env.POMERIUM_IMAGE }}
+          cache-from: type=gha
+          build-args: |
+            POMERIUM_OFFICIAL_BUILD=1
+          outputs: type=docker,dest=${{ runner.temp }}/acceptance-image.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: acceptance-image
+          path: ${{ runner.temp }}/acceptance-image.tar
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
   browser:
+    needs: build-image
     name: E2E — browser
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -45,26 +58,10 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/acceptance
         with:
-          node-version-file: .tool-versions
-          cache: 'npm'
-          cache-dependency-path: internal/acceptance/browser/package-lock.json
-
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: .tool-versions
-          # This job builds pomerium inside docker, so the host Go caches would
-          # go unused.
-          cache: false
-
-      - name: Install Playwright dependencies
-        working-directory: internal/acceptance/browser
-        run: |
-          npm ci
-          npx playwright install chromium --with-deps
+          workspace: browser
+          writer: "true"
 
       - name: Run acceptance tests
         working-directory: internal/acceptance
@@ -116,8 +113,13 @@ jobs:
         working-directory: internal/acceptance
         run: docker compose down -v
 
-  mcp:
-    name: E2E — mcp
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["mcp"]' || '["mcp","downstream-mtls","upstream-tls"]') }}
+    needs: build-image
+    name: E2E — ${{ matrix.suite }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -125,14 +127,13 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/acceptance
         with:
-          node-version-file: .tool-versions
-          cache: 'npm'
-          cache-dependency-path: internal/acceptance/suites/package-lock.json
+          workspace: suites
+          writer: ${{ matrix.suite == 'mcp' }}
 
       - name: Install mkcert
+        if: matrix.suite == 'mcp'
         # Pinned + checksum-verified (upstream is frozen at v1.4.4, 2022). We do
         # NOT run `mkcert -install`: generating the leaf auto-creates the local
         # CA + rootCA.pem, which is all the MCP client needs via
@@ -146,14 +147,8 @@ jobs:
           chmod +x mkcert
           sudo mv mkcert /usr/local/bin/mkcert
 
-      - name: Install Playwright dependencies
-        working-directory: internal/acceptance/suites
-        run: |
-          npm ci
-          npx playwright install chromium --with-deps
-
-      - name: Run MCP e2e suite
-        working-directory: internal/acceptance/suites/mcp
+      - name: Run ${{ matrix.suite }} suite
+        working-directory: internal/acceptance/suites/${{ matrix.suite }}
         run: make test
         env:
           CI: true
@@ -162,122 +157,21 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-results-mcp
-          path: internal/acceptance/suites/mcp/results.json
+          name: e2e-results-${{ matrix.suite }}
+          path: internal/acceptance/suites/${{ matrix.suite }}/results.json
           if-no-files-found: error
 
       - name: Upload Playwright report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-mcp
-          path: internal/acceptance/suites/mcp/playwright-report/
-          retention-days: 30
-
-  downstream-mtls:
-    name: E2E — downstream-mtls
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    # Non-blocking while a CI flake is stabilized: the suite restarts the
-    # Pomerium container per spec group, which churns the runner's Docker network
-    # and aborts browser navigations with ERR_NETWORK_CHANGED. helpers/nav.ts
-    # (gotoStable) retries the navigation itself; continue-on-error keeps a
-    # residual flake from red-walling the PR. The job still runs and reports into
-    # the coverage summary. Remove once it's proven stable over several runs.
-    continue-on-error: false
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          cache: 'npm'
-          cache-dependency-path: internal/acceptance/suites/package-lock.json
-
-      # No mkcert step: this suite builds its full client-certificate PKI with
-      # OpenSSL inside an alpine container (see suites/downstream-mtls/setup/certs.ts).
-
-      - name: Install Playwright dependencies
-        working-directory: internal/acceptance/suites
-        run: |
-          npm ci
-          npx playwright install chromium --with-deps
-
-      - name: Run downstream mTLS e2e suite
-        working-directory: internal/acceptance/suites/downstream-mtls
-        run: make test
-        env:
-          CI: true
-
-      - name: Upload results (for summary)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results-downstream-mtls
-          path: internal/acceptance/suites/downstream-mtls/results.json
-          if-no-files-found: error
-
-      - name: Upload Playwright report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report-downstream-mtls
-          path: internal/acceptance/suites/downstream-mtls/playwright-report/
-          retention-days: 30
-
-  upstream-tls:
-    name: E2E — upstream-tls
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .tool-versions
-          cache: 'npm'
-          cache-dependency-path: internal/acceptance/suites/package-lock.json
-
-      # No mkcert step: this suite builds its upstream TLS/mTLS PKI with OpenSSL
-      # inside an alpine container (see suites/upstream-tls/setup/certs.ts).
-
-      - name: Install Playwright dependencies
-        working-directory: internal/acceptance/suites
-        run: |
-          npm ci
-          npx playwright install chromium --with-deps
-
-      - name: Run upstream TLS e2e suite
-        working-directory: internal/acceptance/suites/upstream-tls
-        run: make test
-        env:
-          CI: true
-
-      - name: Upload results (for summary)
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results-upstream-tls
-          path: internal/acceptance/suites/upstream-tls/results.json
-          if-no-files-found: error
-
-      - name: Upload Playwright report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: playwright-report-upstream-tls
-          path: internal/acceptance/suites/upstream-tls/playwright-report/
+          name: playwright-report-${{ matrix.suite }}
+          path: internal/acceptance/suites/${{ matrix.suite }}/playwright-report/
           retention-days: 30
 
   summary:
     name: E2E — summary
-    needs: [browser, mcp, downstream-mtls, upstream-tls]
+    needs: [browser, suites]
     if: always()
     runs-on: ubuntu-latest
 
@@ -290,12 +184,10 @@ jobs:
         with:
           node-version-file: .tool-versions
 
-      - name: Test summary generator
-        run: node --test internal/acceptance/scripts/generate-summary.test.mjs
-
-      - name: Test suite Makefiles and helpers
+      - name: Test summary and suite helpers
         run: |
           node --test \
+            internal/acceptance/scripts/generate-summary.test.mjs \
             internal/acceptance/suites/suites.test.mjs \
             internal/acceptance/suites/mcp/mcp-client/consent.test.mjs
 
@@ -308,14 +200,14 @@ jobs:
       - name: Generate combined summary
         if: always()
         id: summary
+        # Keep in sync with `browser` (1) + the `suites` matrix count above.
         env:
-          HARNESS_RESULTS: ${{ toJSON(needs) }}
+          EXPECTED_RESULTS: ${{ github.event_name == 'pull_request' && '2' || '4' }}
         run: |
-          expected_results=$(node -e 'console.log(Object.keys(JSON.parse(process.env.HARNESS_RESULTS)).length)')
           node internal/acceptance/scripts/generate-summary.mjs \
             --results-dir e2e-results \
             --feature-maps-dir internal/acceptance \
-            --expected-results "$expected_results" \
+            --expected-results "$EXPECTED_RESULTS" \
             --output summary.md
 
       - name: Show combined summary

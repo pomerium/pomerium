@@ -1,0 +1,25 @@
+name: Publish Go test results
+description: Annotate failures and retain JUnit output for flake analysis.
+inputs:
+  suite:
+    description: Unique name within the workflow
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+      with:
+        report_paths: junit.xml
+        check_name: JUnit ${{ inputs.suite }}
+        annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
+        include_passed: false
+        # gotestsum records the failed attempt and the rerun separately.
+        check_retries: true
+        flaky_summary: true
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: ${{ !cancelled() }}
+      with:
+        path: junit.xml
+        name: junit ${{ inputs.suite }}
+        retention-days: 7
+        if-no-files-found: ignore

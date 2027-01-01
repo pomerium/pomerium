@@ -5,10 +5,20 @@ on:
   push:
     branches:
       - main
+      - "[0-9]+-[0-9]+-*"
   pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  GOTESTSUM_FORMAT: github-actions
+  GOTESTSUM_JUNITFILE: junit.xml
 
 jobs:
   integration:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       checks: write
@@ -25,24 +35,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-${{ runner.os }}-
-
-      - name: set env vars
-        run: echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+          profile: build
 
       - name: build dev docker image
         run: |
@@ -55,37 +50,17 @@ jobs:
           docker compose up -d
 
       - name: integration tests
-        env:
-          GOTESTSUM_FORMAT: github-actions
-          GOTESTSUM_JUNITFILE: junit.xml
         run: |
           (cd ./integration/clusters/${{matrix.deployment}}-${{matrix.authenticate-flow}} && docker compose logs -f &)
           go tool gotestsum --packages="./integration/..." -- -tags integration -v
 
-      - name: publish junit report
-        if: ${{ !cancelled() }}
-        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+      - uses: ./.github/actions/report
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
         with:
-          report_paths: junit.xml
-          check_name: JUnit integration (${{ matrix.deployment }}-${{ matrix.authenticate-flow }})
-          # fork PRs get a read-only token and cannot create check runs
-          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
-          include_passed: false
-          # gotestsum --rerun-fails records the failed attempt and the passing
-          # rerun as separate testcases; merge them so flakes don't fail the check
-          check_retries: true
-          flaky_summary: true
-
-      - name: upload junit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: junit.xml
-          name: junit integration ${{ matrix.deployment }}-${{ matrix.authenticate-flow }}
-          retention-days: 7
-          if-no-files-found: ignore
+          suite: integration ${{ matrix.deployment }}-${{ matrix.authenticate-flow }}
 
   e2e:
+    if: github.event_name == 'push'
     permissions:
       contents: read
       checks: write
@@ -93,137 +68,120 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-${{ runner.os }}-
-
-      - name: set env vars
-        run: echo "$(go env GOPATH)/bin" >> $GITHUB_PATH
+          profile: build
 
       # Heavyweight e2e tests (Docker via testcontainers), each isolated in its
       # own process by make test-e2e. Non-blocking for now: not added to
       # branch-protection required checks until proven stable on main.
       - name: e2e tests
-        env:
-          GOTESTSUM_FORMAT: github-actions
-          GOTESTSUM_JUNITFILE: junit.xml
         run: make test-e2e
 
-      - name: publish junit report
-        if: ${{ !cancelled() }}
-        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+      - uses: ./.github/actions/report
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
         with:
-          report_paths: junit.xml
-          check_name: JUnit e2e
-          # fork PRs get a read-only token and cannot create check runs
-          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
-          include_passed: false
-          # gotestsum --rerun-fails records the failed attempt and the passing
-          # rerun as separate testcases; merge them so flakes don't fail the check
-          check_retries: true
-          flaky_summary: true
+          suite: e2e
 
-      - name: upload junit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
         with:
-          path: junit.xml
-          name: junit e2e
-          retention-days: 7
-          if-no-files-found: ignore
+          profile: build
+          writer: "true"
+      - run: make build
 
-  build:
+  macos:
+    name: build (macos-latest)
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      checks: write
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go
+        with:
+          profile: build
+          writer: "true"
+          save-deps: "true"
+      - run: make build
+      - name: Test
+        timeout-minutes: 30
+        run: make test-ci GO_TESTFLAGS=-count=1
+      - uses: ./.github/actions/report
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
+        with:
+          suite: macOS
+
+  # Only one main runner saves test results. It includes every slow package.
+  tests:
     permissions:
       contents: read
       checks: write
     strategy:
       fail-fast: false
       matrix:
-        platform: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.platform }}
+        suite: ${{ fromJSON(github.event_name == 'pull_request' && '["unit-1","unit-2","ssh","mcp","storage"]' || '["all"]') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      # A slow suite the pull request can't affect stops here, before any download.
+      - name: Select suite
+        id: select
+        if: contains(fromJSON('["ssh","mcp","storage"]'), matrix.suite)
+        run: |
+          packages="$(scripts/ci-packages ${{ matrix.suite }})"
+          [[ -n "$packages" ]] || echo "skip=true" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/setup-go
+        if: ${{ !steps.select.outputs.skip }}
+        with:
+          profile: race
+          writer: "true"
+          save-deps: "true"
+      - run: scripts/stable-mtimes
+        if: ${{ !steps.select.outputs.skip }}
+      # Main runs every test again and saves the results for pull requests.
+      - run: go clean -testcache
+        if: github.event_name == 'push'
+      - name: Test
+        if: ${{ !steps.select.outputs.skip }}
+        timeout-minutes: 30
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: make test-ci
+      - uses: ./.github/actions/report
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
+        with:
+          suite: ${{ matrix.suite }}
+
+  coverage:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      checks: write
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ${{ runner.os == 'macOS' && '~/Library/Caches/go-build' || '~/.cache/go-build' }}
-          key: go-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-${{ runner.os }}-
-
-      - name: build
-        run: make build
-
-      - name: save binary
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: bin/pomerium*
-          name: pomerium ${{ github.run_id }} ${{ matrix.platform }}
-          retention-days: 1
+          profile: race
 
       - name: test
         timeout-minutes: 30
-        env:
-          GOTESTSUM_FORMAT: github-actions
-          GOTESTSUM_JUNITFILE: junit.xml
         run: make cover
 
-      # Only main writes these caches; every other run restores the latest one.
-      - name: Save Go cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - uses: ./.github/actions/report
+        if: ${{ !cancelled() && hashFiles('junit.xml') != '' }}
         with:
-          path: |
-            ~/go/pkg/mod
-            ${{ runner.os == 'macOS' && '~/Library/Caches/go-build' || '~/.cache/go-build' }}
-          key: ${{ steps.go-cache.outputs.cache-primary-key }}
-
-      - name: publish junit report
-        if: ${{ !cancelled() }}
-        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
-        with:
-          report_paths: junit.xml
-          check_name: JUnit test (${{ matrix.platform }})
-          # fork PRs get a read-only token and cannot create check runs
-          annotate_only: ${{ github.event.pull_request.head.repo.fork == true }}
-          include_passed: false
-          # gotestsum --rerun-fails records the failed attempt and the passing
-          # rerun as separate testcases; merge them so flakes don't fail the check
-          check_retries: true
-          flaky_summary: true
-
-      - name: upload junit report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: junit.xml
-          name: junit test ${{ matrix.platform }}
-          retention-days: 7
-          if-no-files-found: ignore
+          suite: coverage
 
       - uses: jandelgado/gcov2lcov-action@e4612787670fc5b5f49026b8c29c5569921de1db # v1.2.0
-        if: matrix.platform == 'ubuntu-latest'
         name: convert coverage to lcov
         with:
           infile: coverage.txt
@@ -231,7 +189,6 @@ jobs:
 
       - name: upload to coveralls
         uses: coverallsapp/github-action@8d6379e14d29928660c4ba802d8e85393440b329 # v2.3.8
-        if: matrix.platform == 'ubuntu-latest'
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path-to-lcov: coverage.lcov
@@ -240,48 +197,60 @@ jobs:
   build-windows:
     # pomerium/cli ships Windows binaries built from these packages, so
     # everything except the unix-only server packages must cross-compile.
+    if: github.event_name == 'push'
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
         goarch: [amd64, arm64]
-    env:
-      GOOS: windows
-      GOARCH: ${{ matrix.goarch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false
+          profile: modules
 
       - name: build
+        env:
+          GOOS: windows
+          GOARCH: ${{ matrix.goarch }}
+        shell: bash
         run: |
-          # Build every package in every workspace module, except unix-only
-          # server packages and anything importing them. Only add entries here
-          # for code that is genuinely server-only; otherwise fix the build.
-          # (integration is a test-only package that never builds standalone.)
+          # Exclude unix-only packages and anything importing them.
           unix_only='pomerium/(integration|pkg/(ipc|envoy/files))( |$)'
-          go list -f '{{if .GoFiles}}{{.ImportPath}} {{join .Deps " "}}{{end}}' $(go list -m -f '{{.Dir}}/...') \
+          modules="$(go list -m -f '{{.Dir}}/...')"
+          mapfile -t patterns <<<"$modules"
+          go list -f '{{if .GoFiles}}{{.ImportPath}} {{join .Deps " "}}{{end}}' "${patterns[@]}" \
             | grep -vE "$unix_only" | cut -d' ' -f1 | xargs go build
 
   build-docker:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Select image builds
+        id: select
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]] ||
+            ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+              Dockerfile .dockerignore LICENSE licenses Makefile go.mod go.sum go.work .tool-versions .github/workflows/test.yaml; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Docker Buildx
+        if: steps.select.outputs.build
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Docker Build
+        if: steps.select.outputs.build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: ./Dockerfile
           push: false
           cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-to: ${{ github.ref == 'refs/heads/main' && 'type=gha,mode=max' || '' }}
           build-args: |
             POMERIUM_OFFICIAL_BUILD=1
 
@@ -292,34 +261,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go
         with:
-          go-version-file: .tool-versions
-          cache: false # restored below, saved by the build job in test.yaml
-
-      - name: Restore Go cache
-        id: go-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/go/pkg/mod
-            ~/.cache/go-build
-          key: go-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            go-${{ runner.os }}-
+          profile: modules
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
 
-      - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
-        with:
-          extra_args: --show-diff-on-failure --from-ref ${{
-            github.event.pull_request.base.sha }} --to-ref ${{
-            github.event.pull_request.head.sha }}
+      - name: Run hooks on changed files
         env:
-          SKIP: lint
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SKIP: lint,go-fix # covered by dedicated checks
+        run: |
+          python -m pip install pre-commit==4.7.0
+          pre-commit run --show-diff-on-failure --color=always --from-ref "$BASE" --to-ref "$HEAD"
 
   check-docker-images:
     runs-on: ubuntu-22.04
@@ -327,3 +284,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: ./scripts/check-docker-images
+
+  # Branch protection requires this name.
+  ci-gate:
+    name: build (ubuntu-latest)
+    if: always() && github.event_name == 'pull_request'
+    needs: [compile, tests, build-docker, precommit, check-docker-images]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all checks to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<<"$RESULTS"
