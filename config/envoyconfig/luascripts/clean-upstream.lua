@@ -1,30 +1,32 @@
-function remove_pomerium_cookie(cookie_name, cookie)
-    local result = ""
-    for c in cookie:gmatch("([^;]+)") do
-        c = c:gsub("^ +","")
-        local name = c:match("^([^=]+)")
-        if name ~= cookie_name then
-            if string.len(result) > 0 then
-                result = result .. "; " .. c
-            else
-                result = result .. c
+function envoy_on_request(request_handle)
+    local cookie_name = request_handle:metadata():get("remove_pomerium_cookie")
+    if not cookie_name then
+        return
+    end
+
+    -- headers:get joins repeated fields with commas, which are not cookie separators.
+    local headers = request_handle:headers()
+    local count = headers:getNumValues("cookie")
+    if count == 0 then
+        return
+    end
+
+    local kept = {}
+    for i = 0, count - 1 do
+        local field = headers:getAtIndex("cookie", i)
+        -- Accept HTTP token names with space or tab padding. Leave values untouched.
+        for pair in field:gmatch("[^;]+") do
+            pair = pair:gsub("^[ \t]+", "")
+            local name = pair:match("^([A-Za-z0-9!#$%%&'*+%.%^_`|~%-]+)[ \t]*=")
+            if name and name ~= cookie_name then
+                kept[#kept + 1] = pair
             end
         end
     end
-    return result
-end
-
-function envoy_on_request(request_handle)
-    local headers = request_handle:headers()
-    local metadata = request_handle:metadata()
-
-    local remove_cookie_name = metadata:get("remove_pomerium_cookie")
-    if remove_cookie_name then
-        local cookie = headers:get("cookie")
-        if cookie ~= nil then
-            local newcookie = remove_pomerium_cookie(remove_cookie_name, cookie)
-            headers:replace("cookie", newcookie)
-        end
+    if #kept == 0 then
+        headers:remove("cookie")
+    else
+        headers:replace("cookie", table.concat(kept, "; "))
     end
 end
 
