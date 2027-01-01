@@ -96,7 +96,7 @@ build-local: # Builds pomerium core with a local envoy build
 .PHONY: go-fix
 go-fix: deps-build
 	@echo "==> $@"
-	$(GO) fix ./...
+	$(GO) fix $(FIXFLAGS) $(WORKSPACE_PACKAGES)
 
 .PHONY: docker
 docker: ## Builds the local root image through the release Dockerfile.
@@ -134,10 +134,19 @@ govulncheck: ## Scan for known Go vulnerabilities (all workspace modules)
 		( cd "$$dir" && $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.5.0 ./... ) || exit 1; \
 	done
 
+WORKSPACE_PACKAGES := ./... ./pkg/grpc/config/... ./pkg/grpc/databroker/...
+
 .PHONY: test
 test: get-envoy ## Runs the go tests.
 	@echo "==> $@"
-	$(GO) tool gotestsum --rerun-fails --packages="./..." -- $(GO_TESTFLAGS) -tags "$(BUILDTAGS)"
+	$(GO) tool gotestsum --rerun-fails --packages="$(WORKSPACE_PACKAGES)" -- $(GO_TESTFLAGS) -tags "$(BUILDTAGS)"
+
+.PHONY: test-ci
+test-ci: get-envoy ## Runs the packages of one CI job (SUITE=unit-1, unit-2, ssh, mcp, storage or all).
+	@packages="$$(scripts/ci-packages "$${SUITE:-all}")" || exit 1; \
+		if [ -n "$$packages" ]; then \
+			$(GO) tool gotestsum --rerun-fails --rerun-fails-abort-on-data-race --packages="$$packages" -- $(GO_TESTFLAGS) -tags "$(BUILDTAGS)"; \
+		else echo "No changes affect $$SUITE"; fi
 
 .PHONY: mcp-spec-generate
 mcp-spec-generate: ## Extracts the requirements from the texts of the MCP spec documents.
@@ -173,19 +182,19 @@ cover: get-envoy ## Runs go test with coverage
 	@# coverage goes to a directory rather than -coverprofile so that tests
 	@# rerun by --rerun-fails add to it instead of overwriting it
 	@rm -rf .coverdata && mkdir -p .coverdata
-	$(GO) tool gotestsum --rerun-fails --packages="./..." -- \
+	$(GO) tool gotestsum --rerun-fails --packages="$(WORKSPACE_PACKAGES)" -- \
 		$(GO_TESTFLAGS) -tags "$(BUILDTAGS)" -cover -args -test.gocoverdir=$(CURDIR)/.coverdata
 	$(GO) tool covdata textfmt -i=.coverdata -o coverage.txt
 	@sed -i.bak '/\.pb\.go\:/d' coverage.txt
 	@sed -i.bak '/\/mock_.*\.go\:/d' coverage.txt
 	@sed -i.bak '/\.gen\.go\:/d' coverage.txt
-	@sed -i.bak '/\/internal\/testenv\/:/d' coverage.txt
-	@sed -i.bak '/\/internal\/testutil\/:/d' coverage.txt
-	@sed -i.bak '/\/internal\/tests\/:/d' coverage.txt
-	@sed -i.bak '/\/storagetest\/:/d' coverage.txt
-	@sed -i.bak '/\/integration\/:/d' coverage.txt
-	@sed -i.bak '/\/examples\/:/d' coverage.txt
-	@sed -i.bak '/\/ssh\/test\/:/d' coverage.txt
+	@sed -i.bak '/\/internal\/testenv\//d' coverage.txt
+	@sed -i.bak '/\/internal\/testutil\//d' coverage.txt
+	@sed -i.bak '/\/internal\/tests\//d' coverage.txt
+	@sed -i.bak '/\/storagetest\//d' coverage.txt
+	@sed -i.bak '/\/integration\//d' coverage.txt
+	@sed -i.bak '/\/examples\//d' coverage.txt
+	@sed -i.bak '/\/ssh\/test\//d' coverage.txt
 	@sort -o coverage.txt coverage.txt
 
 .PHONY: clean

@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Set the modification time of every tracked file from its content hash.
+
+Go reuses a test result only if the files the test opened have the same size
+and modification time. A checkout stamps every file with the current time, so
+without this no test that reads a file is ever reused on a new runner.
+"""
+
+import os
+import subprocess
+
+EPOCH = 946684800  # 2000-01-01, safely in the past for any hash
+
+entries = subprocess.run(
+    ["git", "ls-files", "--stage", "-z"], check=True, stdout=subprocess.PIPE
+).stdout.decode()
+
+# Never stamp local edits with a timestamp derived from the index.
+subprocess.run(["git", "diff", "--quiet", "--"], check=True)
+
+directories = set()
+for entry in filter(None, entries.split("\0")):
+    meta, path = entry.split("\t", 1)
+    mode, blob, _ = meta.split(" ")
+    if mode == "160000" or not os.path.lexists(path):
+        continue
+    mtime = EPOCH * 10**9 + int(blob[:14], 16)
+    os.utime(path, ns=(mtime, mtime), follow_symlinks=False)
+    while path := os.path.dirname(path):
+        directories.add(path)
+
+for directory in directories:
+    os.utime(directory, (EPOCH, EPOCH))

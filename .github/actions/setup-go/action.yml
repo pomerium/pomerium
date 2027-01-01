@@ -1,0 +1,82 @@
+name: Set up Go for CI
+description: Keep downloads and each kind of compiled package in separate caches.
+inputs:
+  profile:
+    description: modules for downloads only, or build, race or lint to add the embedded binaries and that kind of compiled packages.
+    required: true
+  writer:
+    description: Whether this job owns its compilation or lint cache
+    default: "false"
+  save-deps:
+    description: Whether this job owns the dependency caches for its platform
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: .tool-versions
+        cache: false
+
+    # Each cache has a step that saves, for its one writer on main, and a step that
+    # only restores. Keep both here: the runner loses the inputs of a save that is
+    # nested in a second local action (actions/runner#2030), and saves nothing.
+    - name: Go modules
+      if: inputs.save-deps == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.go.outputs.GOMODCACHE }}
+        key: modules-${{ runner.os }}-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum', 'pkg/grpc/*/go.mod', 'pkg/grpc/*/go.sum') }}
+        restore-keys: modules-${{ runner.os }}-
+
+    - name: Go modules
+      if: ${{ !(inputs.save-deps == 'true' && github.ref == 'refs/heads/main') }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.go.outputs.GOMODCACHE }}
+        key: modules-${{ runner.os }}-${{ hashFiles('go.work', 'go.work.sum', 'go.mod', 'go.sum', 'pkg/grpc/*/go.mod', 'pkg/grpc/*/go.sum') }}
+        restore-keys: modules-${{ runner.os }}-
+
+    # A routine Go module bump should not invalidate hundreds of MB of binaries.
+    - id: envoy
+      if: inputs.profile != 'modules'
+      shell: bash
+      run: |
+        version="$(go list -m -f '{{.Version}}' github.com/pomerium/envoy-custom)"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    - name: Envoy
+      if: inputs.profile != 'modules' && inputs.save-deps == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pkg/envoy/files/envoy-*
+        key: embedded-${{ runner.os }}-${{ runner.arch }}-${{ steps.envoy.outputs.version }}-${{ hashFiles('pkg/envoy/get-envoy/**', 'pkg/envoy/envoyversion/**') }}
+
+    - name: Envoy
+      if: ${{ inputs.profile != 'modules' && !(inputs.save-deps == 'true' && github.ref == 'refs/heads/main') }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: pkg/envoy/files/envoy-*
+        key: embedded-${{ runner.os }}-${{ runner.arch }}-${{ steps.envoy.outputs.version }}-${{ hashFiles('pkg/envoy/get-envoy/**', 'pkg/envoy/envoyversion/**') }}
+
+    # Build, race and lint compile differently, so none can reuse another's packages.
+    - name: Compiled packages
+      if: inputs.profile != 'modules' && inputs.writer == 'true' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.GOCACHE }}
+          ${{ inputs.profile == 'lint' && '~/.cache/golangci-lint' || '' }}
+        key: compile-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: compile-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-
+
+    - name: Compiled packages
+      if: ${{ inputs.profile != 'modules' && !(inputs.writer == 'true' && github.ref == 'refs/heads/main') }}
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ steps.go.outputs.GOCACHE }}
+          ${{ inputs.profile == 'lint' && '~/.cache/golangci-lint' || '' }}
+        key: compile-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: compile-${{ inputs.profile }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-

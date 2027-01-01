@@ -1,0 +1,29 @@
+name: Prune Caches
+
+on:
+  workflow_run:
+    workflows: [Test, Lint]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  prune:
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Keep the last write per profile, OS and architecture. Never
+      # check out a workflow_run head or use its artifacts with this token.
+      - shell: bash
+        run: |
+          gh cache list --ref refs/heads/main --limit 1000 --json id,key,createdAt |
+            jq -r 'map(select(.key | test("^(compile|modules)-"))) | group_by(.key | split("-") | if .[0] == "modules" then .[:2] else .[:4] end)[] | sort_by(.createdAt) | reverse | .[1:][] | .id' |
+            xargs -r -n1 gh cache delete

@@ -44,7 +44,7 @@ services:
       dockerfile: Dockerfile
       args:
         - POMERIUM_OFFICIAL_BUILD=1
-    image: pomerium-acceptance:local
+    image: ${POMERIUM_IMAGE:-pomerium-acceptance:local}
     volumes:
       - ./certs:/certs:ro
       - ./pomerium/config.yaml:/pomerium/config.yaml:ro
