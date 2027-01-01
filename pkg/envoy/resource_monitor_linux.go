@@ -30,6 +30,7 @@ import (
 	"github.com/pomerium/pomerium/config"
 	"github.com/pomerium/pomerium/internal/log"
 	"github.com/pomerium/pomerium/internal/telemetry/metrics"
+	"github.com/pomerium/pomerium/pkg/health"
 )
 
 type CgroupFilePath int
@@ -38,6 +39,7 @@ const (
 	RootPath CgroupFilePath = iota
 	MemoryUsagePath
 	MemoryLimitPath
+	MemoryStatPath
 )
 
 type CgroupDriver interface {
@@ -47,6 +49,8 @@ type CgroupDriver interface {
 	MemoryUsage(cgroup string) (uint64, error)
 	MemoryLimit(cgroup string) (uint64, error)
 }
+
+const thresholdStopAcceptingConnections = 0.95
 
 var (
 	overloadActions = []struct {
@@ -70,7 +74,7 @@ var (
 
 		// At 95%, stop accepting new connections, but keep existing ones open.
 		// https://github.com/envoyproxy/envoy/blob/v1.30.1/source/server/worker_impl.cc#L168-L174
-		{"stop_accepting_connections", memUsageThreshold(0.95)},
+		{"stop_accepting_connections", memUsageThreshold(thresholdStopAcceptingConnections)},
 
 		// At 98%, disable HTTP keepalive. This prevents new http/2 streams and
 		// ends all existing ones.
@@ -333,7 +337,15 @@ LOOP:
 						continue
 					}
 					saturation = max(0.0, min(1.0, float64(usage)/float64(limit)))
+
+					if saturation >= thresholdStopAcceptingConnections {
+						health.ReportError(health.EnvoyOverloaded, fmt.Errorf("cgroup memory usage above threshold"))
+					} else {
+						health.ReportRunning(health.EnvoyOverloaded)
+					}
 				}
+			} else {
+				health.ReportRunning(health.EnvoyOverloaded)
 			}
 
 			saturationStr := fmt.Sprintf("%.6f", saturation)
