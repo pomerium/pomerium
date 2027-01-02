@@ -521,6 +521,9 @@ func TestEvaluator_EvaluateInternal(t *testing.T) {
 		"/.pomerium/user",
 		"/.pomerium/webauthn",
 		"/.pomerium/mcp/client/oauth/callback",
+		"/.pomerium/mcp/routes",
+		"/.pomerium/mcp/routes/disconnect",
+		"/.pomerium/mcp/routes/refresh",
 	} {
 		t.Run(path, func(t *testing.T) {
 			req := Request{

@@ -30,6 +30,8 @@ const (
 	PathPomeriumMCPClientCallback    = "/.pomerium/mcp/client/oauth/callback"
 	PathPomeriumMCPConnect           = "/.pomerium/mcp/connect"
 	PathPomeriumMCPRoutes            = "/.pomerium/mcp/routes"
+	PathPomeriumMCPRoutesDisconnect  = "/.pomerium/mcp/routes/disconnect"
+	PathPomeriumMCPRoutesRefresh     = "/.pomerium/mcp/routes/refresh"
 	PathPomeriumRoutes               = "/.pomerium/routes"
 	PathPomeriumSignedOut            = "/.pomerium/signed_out"
 	PathPomeriumSignIn               = "/.pomerium/sign_in"
