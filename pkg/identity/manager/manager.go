@@ -268,6 +268,8 @@ func (mgr *Manager) refreshSession(ctx context.Context, sessionID string) {
 			Str("user-id", s.GetUserId()).
 			Str("session-id", s.GetId()).
 			Msg("failed to update user info")
+		// Save the new token: the identity provider may no longer accept the previous one.
+		mgr.updateSession(ctx, s)
 		return
 	} else if err != nil {
 		log.Ctx(ctx).Error().Err(err).

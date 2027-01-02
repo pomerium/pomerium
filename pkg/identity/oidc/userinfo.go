@@ -31,6 +31,14 @@ func getUserInfo(ctx context.Context, provider *oidc.Provider, tokenSource oauth
 	return provider.UserInfo(ctx, tokenSource)
 }
 
+// A temporaryStatusError is a user info response that says nothing about the validity of the session,
+// such as a rate limit. IsTemporaryError reports true for it.
+type temporaryStatusError string
+
+func (e temporaryStatusError) Error() string { return string(e) }
+
+func (e temporaryStatusError) Temporary() bool { return true }
+
 type userInfoRoundTripper struct {
 	underlying http.RoundTripper
 }
@@ -50,6 +58,10 @@ func (transport *userInfoRoundTripper) RoundTrip(req *http.Request) (*http.Respo
 	bs, err := io.ReadAll(res.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= http.StatusInternalServerError {
+		return nil, temporaryStatusError(fmt.Sprintf("%s: %s", res.Status, bs))
 	}
 
 	var userInfo map[string]any

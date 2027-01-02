@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -71,4 +72,34 @@ func TestUserInfoRoundTrip(t *testing.T) {
 	}
 	assert.True(t, userInfo.EmailVerified)
 	assert.Equal(t, "test@example.com", userInfo.Email)
+}
+
+func TestUserInfoTemporaryError(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		status    int
+		temporary bool
+	}{
+		{http.StatusTooManyRequests, true},
+		{http.StatusInternalServerError, true},
+		{http.StatusBadGateway, true},
+		{http.StatusUnauthorized, false},
+		{http.StatusForbidden, false},
+	} {
+		t.Run(http.StatusText(tc.status), func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				http.Error(w, "RESPONSE", tc.status)
+			}))
+			t.Cleanup(srv.Close)
+
+			provider := (&oidc.ProviderConfig{UserInfoURL: srv.URL}).NewProvider(t.Context())
+			_, err := getUserInfo(t.Context(), provider, oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "A"}))
+			assert.ErrorContains(t, err, strconv.Itoa(tc.status))
+			assert.ErrorContains(t, err, "RESPONSE")
+			assert.Equal(t, tc.temporary, IsTemporaryError(err))
+		})
+	}
 }
